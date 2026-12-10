@@ -1,12 +1,13 @@
 # Store Scan — Technical Design
 
-**Version:** 1.0 (reviewed) · **Date:** 2026-12-10 · **Implements:** SRS v1.2
+**Version:** 1.1 · **Date:** 2026-12-10 · **Implements:** SRS v1.3
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D64 are agreed (D19 replaced by
 D36). The SRS changes the review found are applied in SRS v1.2 (R173–R183, §16). Later changes
-are logged in §18 from V118.
+are logged in §18 from V118; the first M0.5 spike answers are applied in V122–V131
+(`docs/spikes.md`).
 
 ---
 
@@ -174,8 +175,10 @@ accepts their extensionless imports `[confirm at M1]`.
    and sends a runtime message. A panel that was already open gets the message; a panel that is
    just opening reads the value on start. (`storage.session` lives in memory only and holds no
    settings.)
-4. The panel injects the probe into frame 0 of that tab: refused → S0 or S1 (B5); no Shopify
-   signal → S2, no request; Shopify signal → one `/meta.json` request → S3–S6.
+4. The panel injects the probe into frame 0 of that tab: refused → S0 or S1 (B5); the probe
+   reports `document.contentType` `application/pdf` → S0, because Chrome doesn't refuse PDF tabs
+   (spike 7, V124); no Shopify signal → S2, no request; Shopify signal → one `/meta.json` request
+   → S3–S6.
 5. The panel follows `tabs.onActivated` and `tabs.onUpdated` for its own window. Without the `tabs`
    permission these give tab ids and load status, not URLs. On each completed load the probe runs
    again: it reports the origin if we still have access, and is refused if the user went to
@@ -951,15 +954,18 @@ plan → ask → fetch → check → transform → name → write → record →
    origins we lack (F11, §12.2). Refused → the downloads-API route (§9.6).
 3. **Fetch** (panel, through the host's limiter, §5.4): streamed with a byte counter; stops at
    100 MB and asks (F10). `data:` images are decoded locally; `blob:` images are read in the page
-   (§4.4). The bytes are transferred to the image worker without copying.
+   (§4.4). The bytes are transferred to the image worker without copying. Plain `http://`
+   addresses are fetched like any other — Chrome doesn't block them from extension pages
+   (spike 6, V125) — and the manifest marks them "fetched over plain http" (F11).
    - **Memory budget** (D50): at most **128 MB of image data** downloading or waiting for the
      worker at once, across all image jobs; further downloads wait their turn. A single image over
      the budget (the user agreed to a large file, F10) runs on its own.
    - **An image that answers with a redirect** can't be followed (§5.5: we can't see where it
      points, so we can't ask for access). It is listed "this image moves to another address" and
      offered through the downloads-API route (§9.6), where Chrome follows the move itself, as
-     right-click "Save image as" does. The user agrees in the dialog, because that route may send
-     cookies (spike 3). `[check how often image hosts redirect on the matrix stores]`
+     right-click "Save image as" does. The user agrees in the dialog, because that route sends
+     the user's `SameSite=None` and `Lax` cookies for the site (spike 3, V123).
+     `[check how often image hosts redirect on the matrix stores]`
 4. **Check** (image worker) (D51): **the first bytes decide** the type (JPEG, PNG, GIF, WebP, AVIF,
    SVG, BMP, ICO, TIFF, HEIC — F11). The declared `Content-Type` must be an image type or a
    generic binary type (`application/octet-stream`, `binary/octet-stream` — storage services such
@@ -1010,11 +1016,12 @@ writes it once and the manifest points to it (F9).
 
 ### 9.4 Saving to a chosen folder (F11)
 
-- `showDirectoryPicker()` is called in the click handler `[confirm in spike 5]`. The folder handle
+- `showDirectoryPicker()` is called in the click handler `[confirm in manual check M2,
+  docs/spikes.md: the picker opening from the real side panel]`. The folder handle
   is stored in IndexedDB `handles`; when it's reused, `requestPermission` (needs a click) asks
   Chrome's permission again.
-- Files and ZIPs are written with `createWritable()` — in the worker if spike 5 shows that works,
-  otherwise in the panel. ZIPs are split into parts here too (§9.3), so an interrupted job loses
+- Files and ZIPs are written with `createWritable()` **in the worker**: spike 5 showed a Worker
+  writing with it, and file handles can be posted to a Worker (they are serializable). ZIPs are split into parts here too (§9.3), so an interrupted job loses
   at most the part in progress; loose files resume file by file.
 - Chrome writes to a temporary file until `close()`, so each file briefly needs its size free
   twice; the size estimate says so.
@@ -1061,6 +1068,13 @@ writes it once and the manifest points to it (F9).
   `StoreScan/<site>/<YYYY-MM-DD_HHmm>_<scope>/`, with `conflictAction: "uniquify"`.
 - When Chrome fetches the URL itself (the fallback), we can't check the bytes first: after the
   download completes, the type Chrome reports is checked and non-images are flagged (F11).
+- **What Chrome sends** (spike 3, V123): no site access is needed. Chrome treats the request like
+  following a link from another site (`Sec-Fetch-Mode: navigate`) and attaches the user's
+  `SameSite=None` and `Lax` cookies, not `Strict` ones. The dialog says so (F10, F11).
+- **A blob download (a ZIP part) that ends `interrupted` is retried once at once** with a fresh
+  blob URL before it counts as failed (spike 4, V127). Closing the panel doesn't stop it: Chrome
+  reads the blob when the download starts, so "Downloads outlive the panel" above covers blob
+  parts too.
 
 ### 9.7 Page scan in the helper (F10)
 
@@ -1094,10 +1108,19 @@ writes it once and the manifest points to it (F9).
 - **F7 thumbnails:** Shopify CDN images at a small size (the size option is confirmed in the store
   matrix, F7); if the small size fails, the original URL.
 - **F10 previews:** only images the page itself already loaded (F10, B8).
-- `crossorigin="anonymous"` works only if the image host sends CORS headers. If spike 15 (Shopify
-  CDN) or spike 17 (other sites) shows it doesn't, the image is fetched by us through its limiter
-  (§5.4) and shown from a `blob:` URL, released when the row leaves the screen; failing that, a
-  placeholder says "preview not available".
+- **Never a plain `<img>` for a remote address** (spike 17, V122). An extension page counts as
+  the top-level site and Chrome's third-party-cookie blocking never applies to it, so a plain
+  `<img>` sends the user's `SameSite=None` cookies — and every cookie, `Strict` included, once we
+  have access to that site. So, in order:
+  1. `crossorigin="anonymous"`: no cookies; loads when the host sends CORS headers.
+     `cdn.shopify.com` does (spike 15).
+  2. If that fails and we have access to the site (lasting access, or the click's access for the
+     page's own site, §12.3): our own fetch with `credentials: "omit"` through the host's limiter
+     (§5.4), shown from a `blob:` URL that is released when the row leaves the screen.
+  3. Otherwise a placeholder: "preview not available".
+- A lint rule (`no-restricted-syntax`) refuses any `<img>` in panel code without a
+  `crossOrigin` attribute, and the end-to-end privacy test (§13.5) checks that no preview request
+  carries a cookie.
 
 ## 10. Screenshots (F12)
 
@@ -1111,6 +1134,9 @@ writes it once and the manifest points to it (F9).
 | Check the active tab, `chrome.tabs.captureVisibleTab(windowId, {format: "png"})`, check again (§10.2) | Panel |
 | Crop to the content width and the overlaps, using the **actual** scroll position × the measured scale; stitch; encode parts | Image worker (`OffscreenCanvas`) |
 | Save each part as it completes | Panel (§9.4 or §9.6) |
+
+In **"Capture at full width"** (F12, §10.5) the panel is closed, so the service worker takes the
+panel's steps, and stitches too.
 
 ### 10.2 Each frame
 
@@ -1175,17 +1201,33 @@ writes it once and the manifest points to it (F9).
 - **Visible part:** one frame. **Copy to clipboard** starts inside the click: the `ClipboardItem`
   is created at once with a promise of the PNG, so Chrome doesn't refuse the write after the click
   is past.
-- **Full page:** §10.2–§10.4; parts 16,384 px high, or what spike 19 sets, checked against the
-  canvas area limit for the actual width × scale. Each part is encoded and handed off as soon as
+- **Full page:** §10.2–§10.4; parts 16,384 px high (spike 19: reliable up to 32,768 px in software
+  rendering; the graphics-card path is manual check M6), checked against the canvas area limit for
+  the actual width × scale. Each part is encoded and handed off as soon as
   it's full, so frames are never all held at once (F12).
 - **Area:** the rectangle drawn on our overlay is kept in page pixels; one frame is taken and
   cropped at the measured scale.
 - **Element** (picked with the F10 picker): its box (`getBoundingClientRect()`) is read again
   after each scroll, because it can move, and each frame is cropped to it. An element inside an
   inner scroll area scrolls that area.
-- **Spike 18:** if a capture can run with the panel closed, the capture loop would move to the
-  service worker (Chrome 141+ has `sidePanel.close()`). Until then it stays in the panel, and the
-  capture-width warning applies (F12).
+- **Capture at full width** (F12; spike 18, V126): the service worker calls
+  `chrome.sidePanel.close({windowId})` (Chrome 141+), waits for the page to lay out again, and
+  runs the capture loop itself. The click's access survives the panel closing: in spike 18 three
+  captures at 2 a second came back at the window's full width (1,264 px, against 878 px with the
+  panel open). How it works without the panel:
+  - **Helper and restore:** the service worker injects the helper and holds its port, so the
+    undo rules (§10.3) are unchanged.
+  - **Stitching:** a service worker can't start Workers, so it stitches in its own
+    `OffscreenCanvas` (spike 19: up to 126 MP worked; a 42 MP part encodes in about 1.3 s).
+  - **Lifetime:** each extension call resets the service worker's 30 s idle timer, and the loop
+    makes one at least every half second.
+  - **Saving:** a service worker has no `URL.createObjectURL`, so finished parts are kept in
+    IndexedDB and saved by the panel at the next click; a `data:` address handed to
+    `chrome.downloads.download` would save them at once `[confirm in M5: the largest part Chrome
+    accepts that way]`.
+  - **Signals:** the icon's badge shows progress, then "done"; the panel can't reopen itself
+    (`sidePanel.open()` needs a click).
+  - With the panel open, the loop stays in the panel and the capture-width warning applies.
 
 ### 10.6 Privacy (F12, P3)
 
@@ -1236,9 +1278,10 @@ All of this code lives in `panel/dom/` (D28).
   - The frame carries its own policy:
     `default-src 'none'; img-src https://cdn.shopify.com https://<store host> blob:; style-src 'unsafe-inline'`.
   - A DOMPurify hook replaces every other image with the label "external image blocked" (F7), and
-    gives allowed images `crossorigin="anonymous"` so they load without cookies (P9) `[confirm in
-    spike 15 that the CDN sends CORS headers]`.
-  - **If the CDN sends no CORS headers,** we fetch those images ourselves and show them from
+    gives allowed images `crossorigin="anonymous"` so they load without cookies (P9).
+    `cdn.shopify.com` sends `Access-Control-Allow-Origin: *` (spike 15, V128).
+  - **If an image host sends no CORS headers** (the store's own `/cdn/shop/…` address is checked
+    on the matrix stores), we fetch those images ourselves and show them from
     `blob:` addresses. The sandboxed frame has no origin, and Chrome may refuse it a `blob:`
     address the panel created `[confirm in M2]`. If so, the images are shown as `data:`
     addresses instead, and the frame's policy allows `data:` for images only.
@@ -1385,7 +1428,9 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 
 - `platform/permissions.ts`:
   - `planOrigins(items)` runs **when the dialog opens** and works out the exact origin patterns
-    (e.g. `https://cdn.shopify.com/*`).
+    we lack. Two kinds of host are left out because they need no prompt: `cdn.shopify.com`,
+    which lets any page read its images (spike 15, V128), and the connected store's own site
+    while the click's access lasts (§12.3).
   - `requestNow(origins)` is the **first statement** of the Start click handler, before any
     `await` — Chrome requires the click's user gesture (F11, R12). A lint rule can't prove this, so
     each dialog that asks has a test that fails if anything is awaited first.
@@ -1411,9 +1456,13 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 The store's own address is reached through the access the user's click gave (activeTab). Chrome
 ends that access when the tab goes to **another site** or **closes** — not when the user only
 switches tabs (F1). A catalog scan can take many minutes, so:
-- **Spike 2 decides first** whether click-based access covers the panel's requests to the store
-  at all. If it doesn't, every store job asks for access to that one store at Start, under §12.2's
-  rules.
+- **Click access covers the panel's requests to the store** (spike 2, V129): after the click,
+  any extension page can read the clicked site, and `credentials: "omit"` sends no cookies.
+  Store jobs therefore don't ask for access at Start.
+- **`permissions.contains` doesn't see click access:** after the click it still answered false
+  for the clicked site. So it only ever answers "is there lasting access?"; whether the store can
+  be reached right now comes from our own record of the click (§4.2) and whether that access has
+  ended (below).
 - **The panel notices the end of access itself:** when its tab is closed, or a completed load
   refuses the probe (S1, §4.2), and the store has no lasting access (`permissions.contains`), the
   click access is marked ended for that store. Running jobs on it **pause** with: "Store Scan lost
@@ -1459,13 +1508,19 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 
 - Branded Chrome stopped loading unpacked extensions from the command line in Chrome 137, so tests
   use Playwright's bundled Chromium.
-- **Playwright can't open a real side panel.** The panel page is opened as a normal tab
-  (`chrome-extension://<id>/panel/index.html?tabId=…`); test builds take the tab id from the URL.
-  One manual check covers the real panel. `[confirm in M1: Puppeteer's triggerExtensionAction may
-  give a real toolbar click — worth one try]`
-- **activeTab needs a real click,** so the **test build** adds host access for the local fixture
-  server only. The release-build check compares the shipped manifest's permissions with SRS B9's
-  list exactly, so no test-only access can ship (§14.4).
+- **A real toolbar click in tests** (V130; shown in the M0.5 spike run, `docs/spikes.md`):
+  Chromium is started with `--enable-unsafe-extension-debugging`, and the test sends
+  `Extensions.triggerAction` (extension id + the page's **tab** target, listed with
+  `Target.getTargets({filter: [{type: "tab"}]})`) through Playwright's browser-level DevTools
+  session (`browser.newBrowserCDPSession()`). Chrome runs our click handler, grants activeTab and
+  opens the **real side panel**. So end-to-end tests drive the real click path: connect, store
+  access, captures. The flag only exists on the test command line; it never reaches a build.
+- **The panel page opened as a tab** (`chrome-extension://<id>/panel/index.html?tabId=…`, tab id
+  from the URL in test builds) stays for tests that need to read the panel's page directly.
+  Playwright can find the real panel as a page target, but reaching into it is not relied on.
+- **The test build's fixture host access** stays only for flows a click can't set up, such as a
+  second image host. The release-build check compares the shipped manifest's permissions with
+  SRS B9's list exactly, so no test-only access can ship (§14.4).
 - **The fixture server** serves recorded responses on the store's paths, plus scripted trouble:
   429 with `Retry-After`, 430, 200 OK password and challenge pages, pages that shift mid-scan,
   redirects, slow responses, and the cases §4–§12 added:
@@ -2044,3 +2099,13 @@ R numbers.
 | V119 | M1 skeleton: `platform` and `shared` were in neither TypeScript project; tests in none | §3.1: both checked by the page and worker projects; tests in the node project. |
 | V120 | M1 skeleton: the service worker and page scripts must call chrome.* directly | §3: they are the exceptions to "only `platform` calls chrome.*"; lint enforces the rule everywhere else. |
 | V121 | M1 skeleton: the shortcut and icons in the manifest draft | §14.1: `Alt+Shift+S` suggested; `icons` added once the files exist. |
+| V122 | Spike 17: a plain `<img>` sends the user's cookies from extension pages | §9.8: previews use `crossorigin="anonymous"`, then our own cookie-less fetch where we have access, else a placeholder; lint rule and privacy-test check. **SRS R184.** |
+| V123 | Spike 3: the downloads API needs no access and sends `SameSite=None` and `Lax` cookies | §9.1 step 3 and §9.6 say exactly what Chrome sends. **SRS R185.** |
+| V124 | Spike 7: Chrome doesn't refuse the probe in a PDF tab | §4.2 step 4: the probe's `document.contentType` `application/pdf` → S0. **SRS R186.** |
+| V125 | Spike 6: plain `http://` isn't blocked from extension pages | §9.1 step 3: fetched like any other address, marked in the manifest. **SRS R187.** |
+| V126 | Spike 18: the service worker can close the panel and capture at full width | §10.1 and §10.5: "Capture at full width" runs in the service worker, stitches in its own `OffscreenCanvas`, keeps parts in IndexedDB until the next click `[confirm in M5: data: address route]`. **SRS R188.** |
+| V127 | Spike 4: blob downloads finish after the panel closes; one unexplained failed run | §9.6: an interrupted blob part is retried once with a fresh URL. **SRS R189.** |
+| V128 | Spike 15: `cdn.shopify.com` sends `Access-Control-Allow-Origin: *` | §11.3 confirmed; §12.2 `planOrigins` leaves out the CDN and the clicked store. **SRS R190.** |
+| V129 | Spike 2: click access covers the panel's store requests, but `permissions.contains` doesn't see it | §12.3: store jobs don't ask at Start; `permissions.contains` only answers "lasting access?". |
+| V130 | Spike run: `Extensions.triggerAction` gives tests a real toolbar click and the real side panel | §13.2: end-to-end tests drive the real click; the fixture host access stays only for flows a click can't set up. |
+| V131 | Spike answers for the remaining design tags | §9.4: files written in the worker (spike 5), picker still manual check M2; §10.5 part height cites spike 19. Header: implements SRS v1.3. |

@@ -1,14 +1,15 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.2 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.3 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
-review found (R173–R183).
+review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
 **Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
-(R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183).
+(R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
+answers applied (R184–R191).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -52,7 +53,7 @@ permission to copy; product text and photos are the owner's copyright.*
 | P6 | **Every failure has a fallback and a human message.** No raw errors, no dead ends. | Usability. |
 | P7 | **Jobs are resumable.** Long work is saved as it goes; closing the panel pauses, reopening offers resume. | MV3 lifecycles are short; big stores take minutes. |
 | P8 | **Data is labelled.** Every dataset carries store domain, market/currency, locale, time of capture, and source endpoint. | Prices differ by market; data ages. |
-| P9 | **Public view only.** Every request to a store is sent without cookies (`credentials: "omit"`): we see what a new, anonymous visitor sees. Never logged-in, wholesale (B2B) or customer-specific data, and never reuse of a bot check the user passed. Reading the live page the user already has open is not a request and is allowed. Image requests to any other site are also sent without cookies by default (F10). **One exception, always the user's explicit choice:** handing an image URL to Chrome's own downloader ("Save the way right-click 'Save image as' does", F10; the no-access fallback, F11) — the extension never reads or sends cookies itself, and store data never goes that way. | Exports never leak private prices; consistent with "no bypass". A few stores that block anonymous automated requests won't scan (S6). |
+| P9 | **Public view only.** Every request to a store is sent without cookies (`credentials: "omit"`): we see what a new, anonymous visitor sees. Never logged-in, wholesale (B2B) or customer-specific data, and never reuse of a bot check the user passed. Reading the live page the user already has open is not a request and is allowed. Image requests to any other site are also sent without cookies by default (F10), previews included: a plain `<img>` in the panel would send the user's cookies, so previews load only in ways that send none (spike 17, R184). **One exception, always the user's explicit choice:** handing an image URL to Chrome's own downloader ("Save the way right-click 'Save image as' does", F10; the no-access fallback, F11). Chrome then sends the user's `SameSite=None` and `Lax` cookies for that site, as following a link would, but not `Strict` ones (spike 3, R185). The extension never reads or sends cookies itself, and store data never goes that way. | Exports never leak private prices; consistent with "no bypass". A few stores that block anonymous automated requests won't scan (S6). |
 
 ## B3. Users and main use cases
 
@@ -124,7 +125,7 @@ browser build replaces the Node one, so the extension runs that same validator b
 
 | State | How detected | What the panel shows |
 |---|---|---|
-| S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, file:// without access, PDF viewer `[spike]`). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. | "This page can't be scanned." Image tools disabled. |
+| S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, file:// without access). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. **A PDF is not refused** (spike 7, R186): the probe runs in the tab's top document, so the probe reports the document's type and `application/pdf` also means S0. | "This page can't be scanned." Image tools disabled. |
 | S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
 | S3 Shopify online store | Shopify signals + `/meta.json` OK | All features. |
@@ -574,8 +575,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - One-line reminder: "Product photos are the store owner's copyright (see the first-run notice)."
   - Host access: if we lack access to an image host, ask once (F11 rule). The dialog says up front
     what refusing means: **"Without access, files download one by one into folders: no ZIP, no
-    conversion."** Whether Shopify's image CDN already allows the panel to read images without
-    a prompt is checked in M0.5.
+    conversion."** **Shopify's image CDN (`cdn.shopify.com`) needs no prompt:** it lets any
+    page read its images (spike 15, R190). Images on the store's own domain (`/cdn/shop/…`) are
+    covered by the click's access while it lasts; whether that address also allows reading
+    without access is a store-matrix check (B11).
+  - **The CDN may convert images:** it picks the format from what the request says it accepts
+    (a `.png` address came back as JPEG). Which request returns the file exactly as the merchant
+    uploaded it is a store-matrix check (B11); until it's known, "original quality" means the
+    largest size the CDN sends, and the file type is still taken from the bytes.
 - **Request rules:** no cookies (P9). Shopify's image CDN gets **its own limiter, at most 6 at
   once** (a CDN, not the store's server); images served from the store's own domain share the
   store's 2–4 limiter (F5).
@@ -665,15 +672,20 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   site's own page as referrer): listed with the reason — "needs your sign-in to this site" / "site
   blocks downloads from outside its pages". **We never fake headers** (B1). Offered fallback:
   **"Save the way right-click 'Save image as' does"** — Chrome's own downloader, individual files,
-  no ZIP or conversion (F11 fallback). Whether it carries the user's cookies is confirmed in an
-  M0.5 spike.
+  no ZIP or conversion (F11 fallback). It carries the user's `SameSite=None` and `Lax` cookies
+  for that site (spike 3, R185), so the offer says: "Chrome will send your cookies for this site,
+  as when you right-click and save."
 - **SVG safety:** a saved SVG is cleaned — no `<script>`, no `on…` event attributes, no
   `javascript:` links, no external references — because an SVG opened from disk in a browser can
   run scripts. Sprite `<use>` icons are resolved into standalone files. Note shown: "Colours set by
   the page's CSS may differ in the saved file." Previews show SVG only as an image, so its code
   never runs.
 - **Previews in the panel:** only for images the page itself loaded, and only rows on screen (B8).
-  `[spike: can previews load without cookies?]`
+  **Never a plain `<img>`:** it would send the user's `SameSite=None` cookies for that site, and
+  every cookie once we have access to it (spike 17, R184). A preview loads either with
+  `crossorigin="anonymous"` (works when the site allows it, as Shopify's image CDN does) or
+  through our own request without cookies (needs access to the site, e.g. the page's own site
+  under the click's access). Otherwise the row says "preview not available".
 - **Edge cases:** `data:` images decoded locally, max 20 MB each (larger: "too large to read from
   the page"); `blob:` images are read in the page at save time by our page helper (the page's own
   JavaScript world only as a fallback), max 20 MB each (R175) — that save needs the page still
@@ -742,10 +754,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Settings (F14) lists every site we have access to, each with **Revoke**.
   - **Before asking, the dialog says what refusing means:** "Without access, files download one
     by one into folders: no ZIP, no conversion."
-  - **If denied → fallback:** individual downloads via the downloads API (no ZIP/conversion)
-    `[spike M0.5: confirm downloads need no host permission, and whether Chrome's downloader sends
-    the user's cookies]`. The same route serves F10's "Save the way right-click 'Save image as'
-    does" for images that refuse our request.
+  - **If denied → fallback:** individual downloads via the downloads API (no ZIP/conversion).
+    They need no site access; Chrome's downloader sends the user's `SameSite=None` and `Lax`
+    cookies for each site, not `Strict` ones (spike 3, R185), and the dialog says so. The same
+    route serves F10's "Save the way right-click 'Save image as' does" for images that refuse our
+    request.
 - **Where downloads start:** always from the panel (blob URL created in the panel; offscreen
   documents can't call `chrome.downloads`). Filenames: relative paths only, no `..`, our own
   sanitizer (Chrome doesn't document illegal characters), `conflictAction: "uniquify"`.
@@ -755,17 +768,23 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     `name (1).jpg`), and Chrome's failure reason in plain words (no disk space, network failed,
     server refused, blocked by Safe Browsing, …). A **"Retry failed"** button.
   - **A blob URL stays alive until Chrome reports the download complete or interrupted**, then is
-    released. Only **one ZIP part** is held in memory at a time. If the panel closes mid-download,
-    that download fails and its part restarts on resume (F9 rule).
+    released. Only **one ZIP part** is held in memory at a time. A 1 GB part saves in about 9 s
+    (spike 4).
+  - **If the panel closes mid-download, Chrome still finishes it** (spike 4, R189): Chrome reads
+    the blob when the download starts. On resume, a part Chrome reports complete is kept; an
+    interrupted one restarts (F9 rule).
+  - **A part that ends `interrupted` is retried once at once** with a fresh blob URL, then
+    reported with Chrome's reason (R189). One test run saw every blob download fail at the start
+    for no known reason, and later runs didn't repeat it.
 - **Only images are saved:** the file's first bytes must be an image format (JPEG, PNG, GIF, WebP,
   AVIF, SVG, BMP, ICO, TIFF, HEIC), and the server's declared type must be an image type or a
   generic binary type — never HTML, JSON or text. SVG must be declared as SVG and read as valid SVG
   (R180). Anything else — e.g. an HTML error page behind a `.jpg` URL — is **not saved** and listed "not an image (server sent text/html)". In the
   downloads-API fallback we can't look before Chrome saves: afterwards Chrome reports the type,
   non-image files are flagged in the report, and the user may choose to delete them.
-- **Insecure `http://` images:** `[spike: does Chrome block them from the panel?]` If blocked, try
-  the `https://` version once (recorded in the manifest); otherwise list "insecure image blocked
-  by Chrome".
+- **Insecure `http://` images:** Chrome doesn't block them from the panel — reading, showing and
+  downloading all work (spike 6, R187). They are saved like any other image, and the manifest
+  marks each one "fetched over plain http".
 - **Disk space:** free space can't be checked in advance (no API for it), so the size estimate says
   so. A full disk **pauses** the job — "Free some space, then Resume" — keeping finished parts.
 - **Manifest and report (F9 and F10):** every image job ends with the same report (P2): saved /
@@ -784,7 +803,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   beside our panel, so a "desktop" page may show its tablet layout. Every capture states its width
   — "Captured at 1,180 px wide; the side panel narrows the page" — and below **1,280 px** the
   dialog warns and suggests a narrower panel or a wider window.
-  `[spike: can a capture run with the panel closed?]`
+- **"Capture at full width"** (an option for full page and visible part): the panel closes for
+  the capture, so the page is laid out at the window's full width (spike 18, R188). The click's
+  access survives the panel closing. The panel can't reopen itself — Chrome needs a click — so
+  the dialog says first: "The panel will close. Click the Store Scan icon to see the result." The
+  icon's badge shows progress and then "done"; the next click opens the panel with the result.
+  Whether the result can be saved before the panel reopens is decided in DESIGN §10.5. The page
+  is restored as in every mode.
 - **Scale:** the real pixel scale is **measured from each capture** (image width ÷ page width),
   never assumed — on a 150 % Windows display images come out 1.5× larger. It is recorded with the
   file. Option **"1× size"** scales the result down to page pixels. Parts are split by real pixel
@@ -820,8 +845,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   bigger, capture the full page, then crop. Top frame only (F1).
 - **Memory and length:** frames are stitched into parts in a Worker **as they arrive**, and each
   part is saved as soon as it is complete — all frames are never held at once. Length cap **100
-  screens** by default (a setting, F14). Part height **16,384 px** until the canvas-limit spike
-  answers `[spike M0.5]`.
+  screens** by default (a setting, F14). Part height **16,384 px**: spike 19 stitched parts up to
+  32,768 px reliably in software rendering; the check on the machine's graphics card is pending
+  (manual check M6, `docs/spikes.md`).
 - **Privacy:** a screenshot shows whatever is on screen, including the user's own data on signed-in
   pages. It is **saved straight to a file**, not kept in history unless the user chooses, and
   never leaves the browser (P3).
@@ -1117,6 +1143,10 @@ max 1 MB, 7 days.
   headless (Hydrogen) store, store behind a bot challenge, store that **redirects to a per-country
   domain**, store in a **zero-decimal currency (e.g. JPY)**, **site with a Shopify Buy Button**,
   non-Shopify WordPress/WooCommerce site, RTL/Unicode store, store with zero products.
+  **Image checks on matrix stores (R190):** whether images on the store's own domain
+  (`/cdn/shop/…`) can be read without access; and which request to Shopify's image CDN returns
+  the file exactly as uploaded (format and bytes), since the CDN converts by what the request
+  accepts.
 - **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
 - **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
   in-extension validator); headers and value formats match the locked aansa-dev sample
@@ -1311,6 +1341,14 @@ max 1 MB, 7 days.
 | R181 | DESIGN.md D49: parts are what let a resume keep finished work | F11: ZIPs split into parts on every route, including a chosen folder. **Also changed B4.** |
 | R182 | DESIGN.md D56: Chrome ends the click's access when the tab leaves the store or closes | F1: new edge case — the job pauses; resume by clicking the icon again or giving lasting access to that store. |
 | R183 | DESIGN.md D62: going back to an older release after a database upgrade fails with `VersionError` | F0: new edge case — message, no jobs, nothing deleted. |
+| R184 | M0.5 spike 17: a plain `<img>` in the panel sends the user's `SameSite=None` cookies, and all cookies once we have access to the site | P9 and F10: previews load only with `crossorigin="anonymous"` or through our own cookie-less request; otherwise "preview not available". |
+| R185 | M0.5 spike 3: the downloads API needs no site access, and Chrome's downloader sends `SameSite=None` and `Lax` cookies, not `Strict` | P9 exception, F10's "Save the way 'Save image as' does" offer and F11's no-access fallback say which cookies go; the spike tags are gone. |
+| R186 | M0.5 spike 7: Chrome doesn't refuse the probe in a PDF tab | B5 S0: a PDF is recognised by the document type the probe reports. |
+| R187 | M0.5 spike 6: Chrome doesn't block `http://` images from the panel | F11: the "try `https://` once" fallback is gone; the manifest marks images fetched over plain http. |
+| R188 | M0.5 spike 18: the service worker can close the panel and capture at full width; the click's access survives | F12: new "Capture at full width" option for full page and visible part; how the result is saved without the panel is left to DESIGN §10.5. |
+| R189 | M0.5 spike 4: a 1 GB blob saves in about 9 s and finishes even if the panel closes; one unexplained run where every blob download failed at the start | F11 downloads API rules: the "panel closes → download fails" rule corrected; an interrupted part is retried once with a fresh blob URL. |
+| R190 | M0.5 spike 15: `cdn.shopify.com` lets any page read its images, and converts the format by what the request accepts | F9: no access prompt for the CDN; "original quality" explained; B11 adds two image checks on matrix stores. |
+| R191 | First spike run recorded (`docs/spikes.md`) | B13 spike list: answers marked for spikes 1–7, 15, 17–19; F12's part height cites spike 19. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1326,18 +1364,27 @@ max 1 MB, 7 days.
 | M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
 
 **M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
-the answer):
+the answer). Answers so far, with their evidence: `docs/spikes.md` (first run 2026-12-10).
 
 - **Chrome platform**
   1. Does `permissions.request` work from the side panel? (F11)
+     → Not yet answered: Chromium's source says yes; manual check M1 (`docs/spikes.md`).
   2. Does `fetch` from the panel to the store work under activeTab, without cookies? (F5, P9)
+     → **Yes** (2026-12-10): after the click, any extension page can read the clicked site, and
+     no cookies go with `credentials: "omit"`. How Shopify treats cookie-less requests is spike 8.
   3. Does `downloads.download` of a cross-origin URL work without host access, and does Chrome's
      downloader send the user's cookies? (F10, F11, P9)
+     → **Yes, no access needed; it sends `SameSite=None` and `Lax` cookies, not `Strict`** (R185).
   4. Can the panel download a 1 GB ZIP from a blob URL? (F11)
+     → **Yes**, about 9 s, and it finishes even if the panel closes (R189).
   5. Can the side panel use `showSaveFilePicker` / `showDirectoryPicker` and write large files
      straight to the chosen folder, and can a Worker write with `createWritable()`? (F11)
+     → Partly: a Worker can write with `createWritable()`; the pickers from the real panel and a
+     1 GB write to a chosen folder: manual check M2.
   6. Does Chrome block `http://` image fetches or downloads from the panel? (F11)
+     → **No** (R187); confirmed again by hand in branded Chrome (check M3).
   7. Is the PDF viewer refused like other restricted pages? (B5, S0)
+     → **No**: the probe runs in the PDF tab's top document (R186); check M4 in branded Chrome.
 - **Shopify data**
   8. Does a browser-side scan at 2–4 parallel requests trigger 429/430, and do requests without
      cookies get limited more often? (F5)
@@ -1351,15 +1398,19 @@ the answer):
 - **Images and files**
   15. Can the panel read images from Shopify's image CDN without host permission (CORS headers)?
       (F9)
+      → **Yes** for `cdn.shopify.com` (R190); the store's own `/cdn/shop/…` address: matrix (B11).
   16. zip.js is chosen (DESIGN.md D5; it writes Zip64 from 65,535 entries): what memory does it use
       streaming 5,000 images; do its Zip64 files open in Windows Explorer and 7-Zip; and does it
       run in our Worker with no extra workers or WebAssembly under our page rules? (F11, B4)
   17. Can panel previews of any-site images load without cookies? (F10)
+      → **Yes, but never with a plain `<img>`** (R184).
 - **Screenshots**
   18. Can a capture keep running with the side panel closed, so the page isn't narrowed? (F12)
+      → **Yes**: full width, and the click's access survives (R188); check M5 in branded Chrome.
   19. Chrome's canvas limits are known (area ≤ 268,435,456 px, each side ≤ 65,535 px): does a
       16,384 px part at 2× scale stitch reliably in a Worker's OffscreenCanvas on our machines, or
       must the part height be lower? (F12)
+      → **Yes** in software rendering, up to 32,768 px; the graphics-card path: manual check M6.
 
 **Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
 pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).

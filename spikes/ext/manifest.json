@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Store Scan spikes (M0.5, throwaway)",
+  "description": "Test harness for the M0.5 spikes. Not the product; never shipped.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "142",
+  "incognito": "not_allowed",
+  "action": { "default_title": "Store Scan spikes" },
+  "side_panel": { "default_path": "lab.html" },
+  "background": { "service_worker": "sw.js", "type": "module" },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "sidePanel",
+    "contextMenus",
+    "storage",
+    "unlimitedStorage",
+    "downloads"
+  ],
+  "host_permissions": ["http://fixture.test/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self';" }
+}

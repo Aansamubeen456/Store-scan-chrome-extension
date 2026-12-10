@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Store Scan spikes</title>
+    <style>
+      body {
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+        margin: 12px;
+        color: #1d2330;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 14px 0 4px;
+      }
+      p {
+        margin: 2px 0 6px;
+        color: #4b5567;
+      }
+      button {
+        margin: 2px 4px 2px 0;
+        font: inherit;
+        padding: 3px 8px;
+      }
+      input {
+        font: inherit;
+        width: 100%;
+        box-sizing: border-box;
+        margin: 2px 0;
+      }
+      pre {
+        background: #f3f5f8;
+        padding: 8px;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #15181e;
+          color: #e6e9ef;
+        }
+        p {
+          color: #a3acbb;
+        }
+        pre {
+          background: #1f242c;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Store Scan spikes (M0.5)</h1>
+    <p>Throwaway harness. Steps for each spike are in docs/spikes.md. Results print below.</p>
+    <p id="connected">Not connected: click the toolbar icon on a page.</p>
+
+    <h2>1 · permissions.request from the panel</h2>
+    <input
+      id="origin"
+      value="https://theme-dawn-demo.myshopify.com/*"
+      aria-label="Origin pattern"
+    />
+    <button id="s1-direct">Request (no await first)</button>
+    <button id="s1-after-timer">Request after a 50 ms wait</button>
+    <button id="s1-after-api">Request after a storage call</button>
+    <button id="s1-remove">Remove access</button>
+
+    <h2>2 · fetch from the panel under activeTab, no cookies</h2>
+    <button id="s2">Fetch the connected store's JSON</button>
+
+    <h2>5 · Save to a folder you choose</h2>
+    <input id="s5-size" value="1024" aria-label="Size in MB" />
+    <button id="s5-page">Pick folder, write in the panel</button>
+    <button id="s5-worker">Pick folder, write in a Worker</button>
+    <button id="s5-save">Save-file picker</button>
+
+    <h2>6 · http:// from the panel</h2>
+    <input id="s6-url" value="http://neverssl.com/" aria-label="Plain http URL" />
+    <button id="s6">Fetch, show and download it</button>
+
+    <h2>7 · Restricted pages (PDF viewer)</h2>
+    <button id="s7">Probe the connected tab</button>
+
+    <h2>15 · Image from a URL, no host access</h2>
+    <input
+      id="s15-url"
+      value="https://cdn.shopify.com/s/files/1/0533/2089/files/placeholder-images-image_large.png"
+      aria-label="Image URL"
+    />
+    <button id="s15">Fetch and draw it</button>
+
+    <h2>18 · Capture with the panel closed</h2>
+    <button id="s18-open">Capture now (panel open)</button>
+    <button id="s18-closed">Close panel, then capture</button>
+    <button id="s18-show">Show the closed-panel result</button>
+
+    <h2>19 · Tall canvas in a Worker</h2>
+    <button id="s19">Run the canvas sizes</button>
+
+    <pre id="log" aria-live="polite"></pre>
+    <script type="module" src="lab.js"></script>
+  </body>
+</html>

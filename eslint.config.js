@@ -61,6 +61,8 @@ export default defineConfig([
       'fixtures/raw/',
       'keys/',
       'docs/',
+      // M0.5 spike harness: throwaway plain JS, outside the product's layers (docs/spikes.md).
+      'spikes/',
     ],
   },
   js.configs.recommended,

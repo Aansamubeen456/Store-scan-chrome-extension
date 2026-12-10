@@ -19,3 +19,6 @@ fixtures/raw/
 keys/
 *.pem
 .env*
+
+# M0.5 spike output (docs/spikes.md)
+spikes/results/
