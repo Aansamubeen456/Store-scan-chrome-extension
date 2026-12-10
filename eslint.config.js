@@ -1,0 +1,152 @@
+// Written for this repo from docs/DESIGN.md: layer import rules (§3) and banned raw-HTML sinks (§11.2).
+import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
+import reactHooks from 'eslint-plugin-react-hooks';
+import tseslint from 'typescript-eslint';
+
+const LAYERS = [
+  'app',
+  'core',
+  'db',
+  'inject',
+  'panel',
+  'platform',
+  'shared',
+  'sw',
+  'vendor',
+  'welcome',
+  'workers',
+];
+
+/** no-restricted-imports for a layer that may import only `allowed` (§3 import rules). */
+function layerRule(layer, allowed) {
+  const banned = LAYERS.filter((name) => name !== layer && !allowed.includes(name));
+  return {
+    files: [`src/${layer}/**/*.{ts,tsx}`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: `(^|/)(${banned.join('|')})(/|$)`,
+              message: `src/${layer} may import only: ${[layer, ...allowed].join(', ')} (docs/DESIGN.md §3).`,
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+const NO_CHROME = {
+  'no-restricted-globals': [
+    'error',
+    { name: 'chrome', message: 'Only src/platform calls chrome.* (docs/DESIGN.md §3).' },
+  ],
+};
+
+const RAW_HTML =
+  'Raw-HTML sinks are banned outside the sanitiser in src/panel/dom (docs/DESIGN.md §11.2).';
+
+export default defineConfig([
+  {
+    ignores: [
+      'node_modules/',
+      'dist/',
+      'release/',
+      'coverage/',
+      'test-results/',
+      'playwright-report/',
+      'fixtures/raw/',
+      'keys/',
+      'docs/',
+    ],
+  },
+  js.configs.recommended,
+  tseslint.configs.recommended,
+  {
+    rules: {
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
+      'no-restricted-syntax': [
+        'error',
+        { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: RAW_HTML },
+        { selector: "JSXAttribute[name.name='srcDoc']", message: RAW_HTML },
+        {
+          selector: 'AssignmentExpression[left.property.name=/^(innerHTML|outerHTML|srcdoc)$/]',
+          message: RAW_HTML,
+        },
+        {
+          selector: "CallExpression[callee.property.name='insertAdjacentHTML']",
+          message: RAW_HTML,
+        },
+        {
+          selector:
+            "CallExpression[callee.object.name='document'][callee.property.name=/^write(ln)?$/]",
+          message: RAW_HTML,
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name='setAttribute'][arguments.0.value='srcdoc']",
+          message: RAW_HTML,
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/**/*.tsx'],
+    ...reactHooks.configs.flat.recommended,
+  },
+  layerRule('core', ['shared', 'vendor']),
+  layerRule('db', ['core', 'shared']),
+  layerRule('app', ['core', 'db', 'platform', 'shared', 'vendor']),
+  layerRule('workers', ['core', 'db', 'shared', 'vendor']),
+  layerRule('sw', ['shared', 'platform']),
+  layerRule(
+    'panel',
+    LAYERS.filter((name) => name !== 'inject'),
+  ),
+  layerRule(
+    'welcome',
+    LAYERS.filter((name) => name !== 'inject'),
+  ),
+  {
+    // Page scripts are built as self-contained files: shared/limits is the only import (§3, §4.4).
+    files: ['src/inject/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!(\\.\\./)+shared/limits$)',
+              message: 'src/inject may import only shared/limits (docs/DESIGN.md §3).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // chrome.* lives in src/platform; the service worker and page scripts are Chrome glue by nature.
+    files: [
+      'src/app/**',
+      'src/core/**',
+      'src/db/**',
+      'src/panel/**',
+      'src/shared/**',
+      'src/welcome/**',
+      'src/workers/**',
+    ],
+    rules: NO_CHROME,
+  },
+  {
+    // The one place allowed to write raw HTML: the sanitiser itself.
+    files: ['src/panel/dom/sanitize*.ts'],
+    rules: { 'no-restricted-syntax': 'off' },
+  },
+]);

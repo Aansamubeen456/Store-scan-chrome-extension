@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["chrome"],
+    "jsx": "react-jsx",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.page.tsbuildinfo"
+  },
+  "include": ["src/panel", "src/welcome", "src/app", "src/inject", "src/platform", "src/shared"]
+}

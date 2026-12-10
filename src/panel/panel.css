@@ -1,0 +1,50 @@
+/* One set of custom properties drives light and dark (D17). */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --text: #1a1d23;
+  --text-muted: #565d6b;
+  --focus: #1a5fd0;
+  --space: 12px;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17191e;
+    --text: #e8eaee;
+    --text-muted: #a3aab8;
+    --focus: #7aa8ff;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* Focus is always visible (SRS B8). */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.panel {
+  padding: var(--space);
+}
+
+.panel__title {
+  margin: 0 0 var(--space);
+  font-size: 1.25rem;
+}
+
+.panel__state p {
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.panel__muted {
+  color: var(--text-muted);
+}

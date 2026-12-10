@@ -44,11 +44,12 @@ Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are p
 | Signatures | WebCrypto Ed25519, built into Chrome 137+ | — | — | D7 |
 | Unit and browser tests | Vitest, incl. browser mode | 5.1.0 (same as the upload tool) | MIT | D10, D23 |
 | End-to-end tests | Playwright with its bundled Chromium | 1.65.2 | Apache-2.0 | D10 |
-| Lint and format | ESLint, Prettier | 10.15 / 3.10.1 (same as the upload tool) | MIT | — |
-| Lint rules | `typescript-eslint` (8.73.0 in the upload tool); `eslint-plugin-react-hooks` | pinned at M1 | MIT | — |
-| React in Vite | `@vitejs/plugin-react` (JSX; fast refresh only in `dev:ui`, §14.2) | pinned at M1 | MIT | D2 |
-| Browser tests | Vitest's Playwright provider package (name as in Vitest 5's docs) | pinned at M1 | MIT | D23 |
-| Chrome API types | `@types/chrome` (types only, nothing ships) | pinned at M1 | MIT | — |
+| Lint and format | ESLint with `@eslint/js` (its recommended rules, a separate package since ESLint 9), Prettier | 10.15.0 + 10.0.1 / 3.10.1 (same as the upload tool) | MIT | — |
+| Lint rules | `typescript-eslint`; `eslint-plugin-react-hooks` | 8.73.0 (same as the upload tool); 7.1.1 | MIT | — |
+| React in Vite | `@vitejs/plugin-react` (JSX; fast refresh only in `dev:ui`, §14.2) | 6.3.1 | MIT | D2 |
+| Browser tests | Vitest's Playwright provider package (name as in Vitest 5's docs) | pinned when browser tests start | MIT | D23 |
+| Chrome API types | `@types/chrome` (types only, nothing ships) | 0.3.10 | MIT | — |
+| React and Node types | `@types/react`, `@types/react-dom`, `@types/node` (types only, nothing ships) | 19.3.3, 19.3.0, 22.20.5 (Node types same as the upload tool) | MIT | — |
 | Accessibility checks | `@axe-core/playwright` (tests only, nothing ships, §13.9) | pinned at M1 | MPL-2.0 | D60 |
 | Build machine | Node.js | ≥ 22 (same as the upload tool) | — | — |
 
@@ -86,8 +87,9 @@ Shopify Store Scan/
 │   ├── core/                product logic: net, shopify, model, export, images, history,
 │   │                        fingerprints, settings, text — no chrome.*, no DOM, so it also
 │   │                        runs in workers (§3.1)
-│   ├── platform/            the only code that calls chrome.* or the File System Access API;
-│   │                        every module has a fake used by tests and by `dev:ui` (§14.2)
+│   ├── platform/            the only code that calls chrome.* or the File System Access API —
+│   │                        apart from sw/ and inject/, which are Chrome glue by nature; every
+│   │                        module has a fake used by tests and by `dev:ui` (§14.2)
 │   ├── db/                  IndexedDB schema, upgrades and data access (§7)
 │   └── shared/              message types, hard limits, UI strings (English, one catalogue — B8)
 ├── public/icons/            extension icons, copied into the build as they are
@@ -120,9 +122,12 @@ tool's settings target Node. So there are four projects, checked together by `ts
 | Project | Covers | Type libraries | Why |
 |---|---|---|---|
 | `tsconfig.base.json` | Shared settings only | — | The upload tool's strictness: `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `isolatedModules`, `exactOptionalPropertyTypes: false`. Browser settings: target ES2023, `module: ESNext`, `moduleResolution: Bundler`. |
-| `tsconfig.page.json` | `panel`, `welcome`, `app`, `inject` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
-| `tsconfig.worker.json` | `core`, `db`, `workers`, `sw`, `vendor` | ES2023, WebWorker | Code that runs without a document. Checking `core` here makes the compiler refuse DOM-only APIs such as `DOMParser` (D28). |
-| `tsconfig.node.json` | `scripts`, Vite and test configs | ES2023, Node types | The build machine |
+| `tsconfig.page.json` | `panel`, `welcome`, `app`, `inject`, plus `platform` and `shared` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
+| `tsconfig.worker.json` | `core`, `db`, `workers`, `sw`, `vendor`, plus `platform` and `shared` | ES2023, WebWorker | Code that runs without a document. Checking `core` here makes the compiler refuse DOM-only APIs such as `DOMParser` (D28). |
+| `tsconfig.node.json` | `scripts`, Vite and test configs, unit and end-to-end tests | ES2023, Node types | The build machine |
+
+`platform` and `shared` are used from both sides, so both projects check them: code there must
+compile with and without a document.
 
 The copied validator files compile unchanged: the strictness matches, and `Bundler` resolution
 accepts their extensionless imports `[confirm at M1]`.
@@ -1646,7 +1651,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
     "action": { "default_title": "Store Scan" },
     "side_panel": { "default_path": "panel/index.html" },
     "background": { "service_worker": "sw.js", "type": "module" },
-    "commands": { "_execute_action": { "suggested_key": { "default": "<chosen at M1>" } } },
+    "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+S" } } },
     "permissions": ["activeTab", "scripting", "sidePanel", "contextMenus",
                     "storage", "unlimitedStorage", "downloads"],
     "optional_host_permissions": ["https://*/*", "http://*/*"],
@@ -1656,6 +1661,9 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   }
   ```
 
+  `icons` is added once the icon files exist: Chrome refuses to load an extension whose manifest
+  names a missing icon. The suggested shortcut is only a suggestion — if another extension or
+  Chrome already uses it, Chrome leaves it unassigned and Settings shows "none assigned" (§12.4).
   The permissions match SRS B9 exactly, and a test enforces it (§14.4). No
   `web_accessible_resources` are needed: files injected with `executeScript` don't have to be
   web-accessible. `externally_connectable` is declared empty so no other extension or site can
@@ -2032,3 +2040,7 @@ R numbers.
 | V115 | Consistency check: D12–D18 and D20–D26 still proposed, though every section relying on them was agreed | Marked agreed, keeping the refinement notes on D14, D18 and D25; D20 agreed with R173. |
 | V116 | Consistency check: 11 SRS changes waiting in §16 | Applied as SRS v1.2 (R173–R183); §16 and every "proposed in §16" pointer now say "applied". |
 | V117 | Consistency check: the document was still a draft | Version 1.0 (reviewed), implementing SRS v1.2; §1's decision note and §11.4's "500 characters proposed" brought in line. |
+| V118 | M1 skeleton: four development packages the "complete list" didn't name | §2 rows for `@eslint/js`, `@types/react`, `@types/react-dom`, `@types/node`; tools marked "pinned at M1" now show their versions. |
+| V119 | M1 skeleton: `platform` and `shared` were in neither TypeScript project; tests in none | §3.1: both checked by the page and worker projects; tests in the node project. |
+| V120 | M1 skeleton: the service worker and page scripts must call chrome.* directly | §3: they are the exceptions to "only `platform` calls chrome.*"; lint enforces the rule everywhere else. |
+| V121 | M1 skeleton: the shortcut and icons in the manifest draft | §14.1: `Alt+Shift+S` suggested; `icons` added once the files exist. |

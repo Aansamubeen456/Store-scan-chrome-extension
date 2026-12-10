@@ -1,0 +1,9 @@
+dist/
+release/
+coverage/
+test-results/
+playwright-report/
+fixtures/
+keys/
+docs/
+package-lock.json
