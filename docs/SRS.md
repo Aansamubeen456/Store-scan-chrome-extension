@@ -1,0 +1,1411 @@
+# Store Scan — Software Requirements Specification
+
+**Version:** 1.0 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10.**
+From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
+expected to cause some.
+
+**Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
+(R163–R168) · open questions all settled (B14) · signed off (R169).
+
+## B0. Decisions already made (2026-12-10)
+
+| Topic | Decision |
+|---|---|
+| Project folder | `D:\Personal projects\Shopify Store Scan` |
+| Privacy | **Local-first**: everything runs in the browser; only a public fingerprint file may be downloaded from our static URL (and only after the user opts in, F15). No store URL or user data ever leaves the browser. |
+| Scope | **Shopify data + images anywhere**: store data/CSV on Shopify stores; image saving and screenshots on any site. |
+| Audience | **Our team first** (load unpacked), designed so it can go to the Chrome Web Store later without rework. |
+
+## B1. Purpose and scope
+
+**Product working name:** Store Scan.
+**One line:** A private, local-first Chrome extension that turns any Shopify store into clean,
+re-importable data (products, collections, theme, apps) and saves images or screenshots from any
+website.
+
+**In scope (v1):** store detection and profile, theme, apps, full catalog, collections, product
+browser with filters, exports (Shopify CSV, JSON, analysis CSV, collections list), product image
+ZIPs, page image scanner (any site), image download/convert, screenshots (visible / full page /
+area / element), local history.
+
+**Out of scope (v1, by decision):** any server that receives user or store data; accounts; cloud
+backup; payments; scraping behind passwords, logins, CAPTCHAs or bot walls; reviews scraping;
+inventory quantities and other private data Shopify does not publish; automatic import into stores
+(the user imports via Shopify admin or our `shopify-upload-tool`).
+
+**Non-goals that protect us legally:** no bypassing of protections, no proxy rotation, no faking
+identity. The product shows a first-run notice: *use for research, or for stores you own or have
+permission to copy; product text and photos are the owner's copyright.*
+
+## B2. Principles (rules every flow must obey)
+
+| # | Rule | Why |
+|---|---|---|
+| P1 | **Never invent data.** Every exported value comes from a store response. Unknown = blank. Unknown app = "Unknown app (evidence: …)", never a guessed name. | Wrong data costs money and trust. |
+| P2 | **Never silently incomplete.** Every job ends with a completeness report: expected vs received, failed pages, skipped items, and why. | ShopScan treats a failed page as "last page" and exports a short CSV with no warning. |
+| P3 | **Local-first.** No telemetry, no analytics, no remote logging. The only outbound request we make that is not to the page's own sites is the fingerprint-file GET — **off until the user opts in**, signed, at most weekly (no identifiers, no cookies; F15). | User decision; opposite of ShopScan. |
+| P4 | **Polite by default.** Adaptive concurrency, honour 429 and `Retry-After`, hard caps on parallel requests that settings can only lower (F14), cancel at any time. | Avoid getting the user's IP blocked; be a good citizen. |
+| P5 | **Least permission.** No `<all_urls>` content scripts, no `debugger` in v1. Host access is asked only for the exact hosts a job needs, at the moment it needs them, and removed after the job unless the user chooses to keep it (F11). | Clean install, easier Web Store review later. |
+| P6 | **Every failure has a fallback and a human message.** No raw errors, no dead ends. | Usability. |
+| P7 | **Jobs are resumable.** Long work is saved as it goes; closing the panel pauses, reopening offers resume. | MV3 lifecycles are short; big stores take minutes. |
+| P8 | **Data is labelled.** Every dataset carries store domain, market/currency, locale, time of capture, and source endpoint. | Prices differ by market; data ages. |
+| P9 | **Public view only.** Every request to a store is sent without cookies (`credentials: "omit"`): we see what a new, anonymous visitor sees. Never logged-in, wholesale (B2B) or customer-specific data, and never reuse of a bot check the user passed. Reading the live page the user already has open is not a request and is allowed. Image requests to any other site are also sent without cookies by default (F10). **One exception, always the user's explicit choice:** handing an image URL to Chrome's own downloader ("Save the way right-click 'Save image as' does", F10; the no-access fallback, F11) — the extension never reads or sends cookies itself, and store data never goes that way. | Exports never leak private prices; consistent with "no bypass". A few stores that block anonymous automated requests won't scan (S6). |
+
+## B3. Users and main use cases
+
+| Persona | Goal | Key flows |
+|---|---|---|
+| Team researcher | Understand a competitor: theme, apps, catalog size, price ranges, bestsellers, recently added products | F2–F7, F13 |
+| Store builder (our team) | Migrate a client's own store or a supplier's catalog (with permission) into a new store | F5, F6, F8, F9 + `shopify-upload-tool` |
+| Content/design | Save product images or page images at the largest size available; capture full-page screenshots of themes | F9–F12 |
+| Analyst | Track price and availability changes over time for a store | F13 |
+
+## B4. System overview
+
+```
+ Toolbar click / shortcut / right-click menu   (each of these grants activeTab)
+        │
+        ▼
+ Service worker: action.onClicked → chrome.sidePanel.open({tabId})   (router only, no state)
+        │
+        ▼
+ Side panel (UI + job runner; has DOM, DOMParser, canvas, Web Workers, blob URLs, downloads)
+        │  scripting.executeScript (read-only probe; temporary, undoable page changes only for
+        │  auto-scroll and screenshots — F10, F12)  ┌───────────────┐
+        ├─────────────► MAIN-world probe ──────────►│ window.Shopify │
+        │               ISOLATED overlay            │ DOM, images    │
+        │               (picker, area select)       └───────────────┘
+        │  fetch (store origin under activeTab; extension pages bypass CORS)
+        ├─────────────► Store endpoints (/meta.json, /products.json, …)
+        │  postMessage
+        ├─────────────► Web Workers (ZIP streaming, image re-encode, CSV building)
+        ▼
+ IndexedDB (stores, catalogs, snapshots, jobs, history)   chrome.storage.local (settings only)
+ Fingerprint DB (bundled JSON + opt-in signed update, F15)
+```
+
+**Verified platform facts this design rests on** (Chrome docs / Chromium source, checked 2026-12-10):
+- `openPanelOnActionClick: true` makes the toolbar click toggle the panel **without granting
+  activeTab** (Chromium returns before granting tab permissions). So we must **not** use it: the
+  service worker handles `action.onClicked` and calls `sidePanel.open({tabId})` (needs a user
+  gesture; Chrome 116+). Buttons inside the panel never grant activeTab.
+- activeTab is granted by toolbar click, keyboard shortcut (`commands`), context-menu item; kept on
+  same-origin navigation; lost on navigation to another origin or tab close; never on chrome:// or
+  the Web Store.
+- Extension pages with host access bypass CORS, so the panel can fetch the store's JSON directly.
+- MV3 service worker: 30 s idle timeout, 5 min max per event → it holds no job state.
+- Offscreen documents can't call `chrome.downloads` (only `runtime`). The panel can do everything
+  we need, so **v1 has no offscreen document**; jobs run in the panel + Web Workers and **pause when
+  the panel closes** (resume from IndexedDB).
+- `chrome.storage.local` is 10 MB → settings only (never `chrome.storage.sync`, F14); catalogs go
+  to IndexedDB with `unlimitedStorage`.
+- In-memory Blob limit ≈ 2 GB on 64-bit desktop (overflows to disk after) → ZIPs stream, and are
+  split into parts when saved through the downloads API (F11).
+
+**Recommended stack (to confirm in DESIGN.md):** TypeScript, Vite-based MV3 build (WXT or CRXJS),
+Preact or React for the panel, IndexedDB via a small wrapper, streaming ZIP library (fflate or
+client-zip — must write Zip64, F11), Vitest, ESLint, Prettier — matching `shopify-upload-tool` conventions.
+
+**Reuse:** the Shopify CSV column catalog from
+`D:\Personal projects\shopify-upload-tool\packages\core\src\headers\columns.ts` (current template
+names + legacy aliases, metafield and Markets header parsers). Both tools must agree on columns;
+our exports are verified with that repo's `npm run cli -- validate file.csv`. If its
+`packages/core` validator has no Node-only dependencies, the extension runs that same validator
+before download (F8); DESIGN.md records the check.
+
+## B5. Page states (the first thing every flow checks)
+
+| State | How detected | What the panel shows |
+|---|---|---|
+| S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, file:// without access, PDF viewer `[spike]`). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. | "This page can't be scanned." Image tools disabled. |
+| S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
+| S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
+| S3 Shopify online store | Shopify signals + `/meta.json` OK | All features. |
+| S4 Shopify, headless | Shopify signals (CDN, checkout links, `Powered-By: Shopify, Oxygen, Hydrogen` header — community-reported) but `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via Storefront GraphQL / sitemap (F5-FB); clear "headless" label. |
+| S5 Shopify, password/closed | Redirect to `/password`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login | "Store is password-protected / login-only. Nothing to scan." No bypass. |
+| S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later. |
+
+---
+
+## B6. Flows
+
+Each flow: **Trigger → Preconditions → Steps → Output → Edge cases & fallbacks → Acceptance.**
+Flows are reviewed in order; later flows may send changes back to earlier ones (see §B12).
+
+### F0 — Install and first run
+- **Trigger:** extension installed / updated.
+- **Steps:** set default settings; seed bundled fingerprint DB into IndexedDB; on install open a local
+  welcome page (no external URL) with the usage notice (B1), a 3-step how-to, and the opt-in
+  question for app-list updates (F15; no answer = off).
+- **Edge cases:** update with a new IndexedDB schema → run versioned migration; on failure keep old
+  data read-only and show "Data upgrade failed — export your history" (never delete).
+- **Acceptance:** fresh install makes zero network requests.
+
+### F1 — Connect to the current tab
+- **Trigger:** user clicks the toolbar icon, presses the shortcut, or right-clicks the page →
+  "Scan with Store Scan". (All three grant activeTab; nothing inside the panel can.)
+- **Preconditions:** Chrome 116+ (`minimum_chrome_version`).
+- **Steps:**
+  1. Service worker `action.onClicked` → `sidePanel.open({tabId})`; panel binds to tab id + origin.
+  2. Classify page state S0–S6 (B5), **probe first, network second**:
+     a. Inject the MAIN-world probe (F2 step 1). If Chrome refuses → S0 or S1 from the error (B5).
+     b. Probe finds no Shopify signal → S2, with **no request to the site**.
+     c. Probe finds any Shopify signal → one `/meta.json` call decides S3 / S4 / S5 / S6.
+  3. Show the matching panel view.
+  4. Panel listens to `tabs.onActivated` / `tabs.onUpdated`: same-origin navigation keeps the
+     session; another origin or another tab without a grant → S1 "Click the icon to connect".
+     (We don't request the `tabs` permission, so we can't read other tabs' URLs — by design.)
+- **Edge cases & fallbacks:**
+  | Case | Behaviour |
+  |---|---|
+  | Page still loading | Show "Waiting for page…" and retry the probe when the tab reports complete (ShopScan pattern). Timeout 20 s → offer "Scan anyway". |
+  | User switches to another tab while a job runs | Job continues (it fetches by URL, not by tab) unless the job needs the tab (F10 live scan, F12 screenshots) → pause with message. |
+  | User navigates to another store in the same tab | Access lost (other origin) → keep the old store's data, show "Click the icon to scan this store". |
+  | Multiple windows | One panel per window; each bound to its own active tab. |
+  | Incognito | Not supported in v1 (manifest `incognito: "not_allowed"`) — avoids mixing private browsing into local history. |
+  | Page is an iframe-heavy app (e.g. store inside a page builder preview) | Probe top frame only in v1; say so. |
+- **Acceptance:** for each state S0–S6 the correct view appears within 2 s of a loaded page (goal).
+
+### F2 — Shopify detection and store profile
+- **Trigger:** F1's probe found a Shopify store signal (→ S3/S4), unless a special case below
+  applies first.
+- **Steps:**
+  1. **MAIN-world probe (read-only)** returns whatever exists of: `Shopify.shop`, `Shopify.theme`
+     {name, id, handle, role, schema_name, schema_version, theme_store_id}, `Shopify.currency`
+     {active, rate}, `Shopify.country`, `Shopify.locale`, `Shopify.routes.root`,
+     `Shopify.designMode`, `ShopifyAnalytics.meta`. Facts: `schema_name`/`schema_version` are
+     official (Shopify changelog, Oct 2024); `theme_store_id` is null for non-Theme-Store themes;
+     `routes.root` always ends in `/` and carries the market prefix (e.g. `/en-ca/`). The rest come
+     from community typings and `ShopifyAnalytics.meta` is undocumented → every field optional;
+     `Shopify.country` meaning is disputed → shown as "storefront country", not "store location".
+     **The page controls these objects, so they are untrusted input.** A site can fake
+     `window.Shopify` or plant getters that loop, throw or report what we read. The probe
+     therefore reads only the listed fields, copies only strings, numbers and booleans that pass
+     type and length checks (strings ≤ 500 characters), wraps every read in try/catch, stops at a
+     time budget, never calls a page function, and returns plain data only.
+  2. **`/meta.json`** (undocumented; same 16 keys seen on two large stores): `id, name, city,
+     province, country, currency, domain, url, myshopify_domain, description, ships_to_countries,
+     money_format, published_collections_count, published_products_count,
+     shopify_pay_enabled_card_brands, offers_shop_pay_installments`. Every key optional. Fetched
+     from the origin root, not under a market prefix.
+  3. Merge into a **StoreProfile** with each field's source (probe / meta / HTML).
+  4. **Revisit:** if this store has a saved profile (history on, F13), show it at once labelled
+     "as of <time>", then refresh it. Differences (theme, apps, counts) are handed to change tracking (F13).
+- **Output:** profile card: name, domain + myshopify domain, country, base currency vs viewing
+  currency, locale/market, product and collection counts (labelled "store-reported"), theme
+  (F3), apps (F4), **oldest product date** (after F5; labelled as exactly that — it is not the
+  store's founding date).
+- **Special cases (not a store, or not the storefront):**
+  | Case | How recognised | Behaviour |
+  |---|---|---|
+  | Shopify admin | Connected origin is `admin.shopify.com` or a `/admin` page | "This is the Shopify admin. Open the storefront to scan." No request made. |
+  | Theme editor | `Shopify.designMode === true` | "You're in the theme editor. Open the storefront to scan." |
+  | Site with an embedded Shopify Buy Button (e.g. WordPress) | Probe sees the Buy Button SDK script (exact address to confirm in the store matrix) and no storefront `window.Shopify`. The SDK alone is not a store signal, so **no `/meta.json` call** is made. | S2 with label "Site with a Shopify Buy Button"; show the linked `*.myshopify.com` domain if the embed names one. Image tools only; no catalog scan of this site. |
+- **Edge cases & fallbacks:**
+  | Case | Behaviour |
+  |---|---|
+  | `window.Shopify` missing but CDN/checkout signals present | Treat as S4 headless candidate; fetch homepage HTML and regex-parse `Shopify.theme`/`Shopify.currency` as fallback (ShopScan's method). |
+  | Store's requests redirect to another domain (e.g. a separate domain per country) | Our access covers only the current domain. Show the target domain and offer one-click access to it (permission prompt). If declined, stop with a message. Never follow silently. |
+  | Store-written text (name, description, address) | Always displayed as plain text, never as HTML. |
+  | `/meta.json` 404 | Profile from probe only; counts "unknown". |
+  | Market prefix in URL (`/en-gb/`) | Record `routes.root`, locale, currency; all later fetches use the same prefix so data is consistent. Ajax money is in the buyer's presentment currency (documented), but whether a prefix or `?currency=` changes `products.json` prices is **undocumented** → spike M0.5. The dataset's currency comes only from F5 step 0 — confirmed, or "currency not confirmed" — and never claims more. Whether a catalog load uses the prefix or the store's default is the user's choice (F5). |
+  | Viewing currency ≠ base currency | Show three things separately: the store's base currency (`/meta.json`), the user's viewing currency (probe), and the public data currency (F5 step 0, confirmed or not). Exports use only the last. |
+  | Store-reported counts disagree with what we load | Never fail on it; report both in the completeness report (P2). |
+- **Acceptance:** every displayed value shows its source on hover; nothing shown that wasn't
+  returned; a page that fakes or booby-traps `window.Shopify` cannot crash the panel, hang it, or
+  run code in it.
+
+### F3 — Theme detection
+- **Steps:** from `Shopify.theme`: display name (the merchant's own name for it), reported theme
+  (`schema_name`) and version (`schema_version`), Theme Store id, role. Look up the Theme Store id
+  in **our theme list** (part of the fingerprint DB, F15) → official name, developer, Theme Store
+  URL, latest known version, and the date we last checked that entry (`checkedAt`).
+- **Our theme list:** Shopify publishes no list of Theme Store ids, so we build and maintain it
+  ourselves (from matrix stores and Theme Store pages). Until an id is in the list, show the
+  reported name and the id, with no link.
+- **Labels (the wording is part of the requirement):**
+  | Situation | Label |
+  |---|---|
+  | Always, when `schema_name` exists | "Reports itself as <schema_name> <schema_version>". Never "is <name>": a heavily customised theme keeps its base name. |
+  | Theme Store id found in our list | "Theme Store theme: <official name> by <developer>" + link |
+  | Merchant's name ≠ `schema_name` | "Renamed copy: '<merchant's name>'" |
+  | No Theme Store id | "Installed outside the Theme Store". Neutral on purpose: we never suggest a theme is unlicensed. |
+  | No Theme Store id and no `schema_name` | "Custom theme (publishes no theme information)" |
+  | `role` is anything other than `main` | "Not the live theme (role: <role>)". Covers preview links and Shopify CLI development themes. Role names besides `main` to confirm in the store matrix. |
+  | Every theme result | Footnote "Theme served to this browser" — theme A/B testing apps can show different visitors different themes. |
+  | Headless (S4) | "Headless — no Online Store theme" |
+- **Update available:** "vX → vY" only when our entry's `checkedAt` is within the last 60 days;
+  otherwise say nothing about updates.
+- **Edge cases:** old themes missing schema fields → show what exists.
+- **Acceptance:** never claims an official name or link without a match in our list; never states
+  more than "reports itself as".
+
+### F4 — App and technology detection (local engine)
+- **Runs on:** Shopify stores only (S3, S4). Not on other sites in v1.
+- **What we can and can't see (always shown with the results):** "Only apps that add code to the
+  storefront can be detected." Back-office apps (inventory, accounting, server-side email, Shopify
+  Flow…) leave no trace on the storefront, so the result is never presented as the store's full
+  app list.
+- **Signals collected (all local):**
+  1. Script/link URLs on the live page (`src`, `href`).
+  1b. The browser's list of resources the page has loaded (Resource Timing). It keeps scripts
+     that were loaded and then removed from the page, which a DOM snapshot misses.
+  2. Theme app extension assets: `cdn.shopify.com/extensions/<uuid>/<handle-or-version>/assets/<file>`
+     (community-reported). The middle segment changes on every app deploy → match on the **uuid**
+     and the file names, not the version. Shopify now also serves assets from the store's own
+     `/cdn/…` path; whether extensions use it is unknown → match both forms.
+  3. Inline ScriptTag loader list: `asyncLoad` / `var urls=[…]` injected via `content_for_header`
+     (URLs carry `?shop=`). It can still list **uninstalled** apps → an asyncLoad-only match is
+     "Medium — may be leftover".
+  4. Page globals: the MAIN-world probe checks whether known names **exist** (`name in window`).
+     It never reads their values — page objects are untrusted (same rule as F2, R22).
+  5. DOM markers (selectors, meta tags, custom elements).
+  6. Shopify's sandboxed pixel frames (Customer events / Web Pixels): apps' tracking pixels run in
+     sandboxed iframes, invisible to signals 1–5. We read the iframe addresses and list them as
+     "App pixel" evidence. Exact address pattern to confirm in the store matrix.
+  7. Static HTML of up to 3 other pages (home if not already open, one product page, one
+     collection page) — apps often load only on product pages. The product and collection URLs
+     come from links on the current page, else from the sitemap, so **app detection never waits
+     for a catalog load** (F5). These fetches use the polite limiter (F5). Static HTML can't show
+     page globals, so signal 4 runs on the live page only.
+- **Timing:** first pass when the panel connects; an automatic **second pass after 10 s** (apps
+  that load late: on idle, scroll or click); a manual **"Scan again"** button any time.
+- **Matching:** fingerprint DB entries {app name, category, maker, Shopify App Store URL, patterns
+  per signal type}. Confidence: **High** (≥2 signal types), **Medium** (1 strong signal), **Low**
+  (1 weak). Each detected app shows its evidence ("matched script static.klaviyo.com/…").
+- **Shopify's own apps** (e.g. Shopify Inbox, Shopify Forms, Search & Discovery) are labelled
+  "by Shopify" so they are not read as third-party apps.
+- **Also detected:** tracking pixels (Meta, TikTok, GA4, Pinterest…), page builders, review apps,
+  currency converters, chat widgets.
+- **Unknown:** unmatched theme app extension handles, pixel frames and third-party script domains
+  are listed as "Unrecognised" with evidence. The user can **export them to a file** and send it
+  to us to grow the DB. Nothing is ever sent automatically (P3).
+- **Headless stores (S4):** headless storefronts don't use theme app extensions, so results are
+  labelled "Limited: headless store".
+- **Edge cases:** consent banners hold back scripts → we **never accept a banner for the user**;
+  show "Some apps may load only after you accept cookies" and rescan after they do; apps removed but
+  leftover code → Low confidence; huge pages → cap scanned resources at 2,000 and say so; regex
+  patterns from DB time-boxed and length-capped (ReDoS guard).
+- **Change tracking:** each result is saved with its confidence and evidence. F13 reports "app
+  added / removed" only for High and Medium matches, so weak matches never raise false alerts.
+  The raw signals are saved too, so two visits can be re-matched with the same app list (F15).
+- **Seed data for the DB:** `feracommerce/shopify_app_detector` (Apache-2.0, ~300 apps) — usable
+  with attribution. Wappalyzer forks (`enthec/webappanalyzer`, `HTTPArchive/wappalyzer`) are
+  **GPL-3.0** → learn from their approach, do not copy their data (or the extension becomes GPL).
+- **Acceptance:** zero network calls to any app-lookup server; every result has evidence; the
+  "storefront apps only" notice is always visible with the results; app detection completes on a
+  store where the catalog was never loaded.
+
+### F5 — Catalog load (all products)
+- **Primary path:** `/products.json?limit=250&page=N` (+ market prefix pinned from F2), sent
+  **without cookies** (P9).
+- **Market / language prefix choice:** if the user is viewing under a prefix (e.g. `/fr/`,
+  `/en-gb/`), the Load dialog offers **"As you're viewing (/fr/)"** (default) or **"Store
+  default (root)"**, and recommends the root for migrations (F6). The choice is pinned for the
+  whole job and labelled on the dataset (P8).
+- **Known facts (research 2026-12-10):**
+  | Fact | Source / confidence |
+  |---|---|
+  | `limit` max 250 (default 30) | community, widely reported |
+  | Storefront pagination stops at 25,000 objects → **page cap 100** at limit 250 | shopify.dev (Liquid paginate); matches ShopScan |
+  | Product fields: id, title, handle, body_html, published/created/updated_at, vendor, product_type, tags, variants, images, options | observed live |
+  | Variant fields: id, title, option1-3, sku, requires_shipping, taxable, featured_image, **available**, price, grams, compare_at_price, position | observed live |
+  | **Missing:** barcode, inventory quantity; image **alt** appears only in a variant's `featured_image` | observed live |
+  | Prices are decimal strings (`"64.80"`) | observed live |
+  | **Variants cut at 250 per product, with no flag** (products can have up to 2,048) | shopify.dev Ajax docs |
+  | No hard rate limit for Ajax, but bot protection applies; since May 2026 unsigned bots get stricter limits, **430** for suspected abuse; unsigned server requests got **429, Retry-After: 60** on 3 big stores | shopify.dev changelog + observed |
+  | Whether requests from a real browser session count as buyer traffic | **unknown → spike** |
+  0. **Currency check (before page 1).** `products.json` prices carry no currency. Request
+     `/cart.js` in the **same request mode** (no cookies, same market prefix) and read its
+     `currency` `[spike: confirm it matches the products.json prices]`. The dataset is labelled
+     "Public prices in <currency>". If the check fails, or the spike disproves the method, label
+     **"Currency not confirmed"** everywhere (panel, exports, file names). **Never borrow the
+     currency from the page the user is viewing** — our requests can get a different market. If
+     the user's page shows another currency, say "You're browsing in Y; public prices are in X".
+  1. Page 1 first (shows results fast), then remaining pages with **gentle adaptive concurrency**:
+     start 2, +1 per 20 successes, max 4 (lower than ShopScan's 4–12, because Shopify's 2026 bot
+     rules make bursts risky); on 429 wait `Retry-After` (default 60 s) and halve concurrency; 5xx →
+     backoff 1, 2, 4 … 60 s with jitter; max 5 retries per page. **430 → stop at once (S6).**
+     **Planning:** the store-reported count (F2) only decides how many pages to request in
+     parallel at first. If the last planned page is full, keep going page by page.
+  2. **Stop rule:** do not trust the store-reported count. Continue until a page returns fewer
+     than `limit` items or is empty, or page 100 is reached (→ fallback "page cap").
+  2b. **Truncation check:** any product with exactly 250 variants is flagged "variants may be
+     cut off" and goes to the variant fallback below.
+  3. **Response check:** every response must be JSON with a `products` array. A **200 OK HTML
+     page** is classified: password page → S5, bot-challenge page → S6, anything else → the page
+     failed (retried, then reported). It is **never read as "0 products"**.
+  4. Dedupe by product id (pages shift if the store changes during the scan). Keep the order
+     received as **"Store order"** (`fetchIndex`) as well as sorting by id
+     `[spike: what order products.json uses]`.
+  5. Save each page to IndexedDB as it arrives, with its `fetchedAt` (P7). Job state: queued →
+     running → paused → completed | completed_with_gaps | failed | cancelled.
+  6. **Resume window:** a paused scan can resume within 24 h. After that only "Start fresh" is
+     offered — old and new pages mixed would describe a store that never existed. The report shows
+     the scan's start and finish time.
+  7. **Verify completeness (optional, a few requests):** compare our product handles with the
+     product sitemap (`sitemap_products_N.xml`). List "possibly missed: N" and offer to fetch them
+     one by one. This catches products skipped when pages shifted mid-scan, which dedupe can't.
+     The report also lists products found through a collection load (F6) but missing from this
+     scan.
+- **Shared limiter:** one polite limiter per host, shared by every request to that host (F2
+  `/meta.json` and homepage HTML, F4 static pages, F5 incl. `/cart.js`, F6, F7b, F9, F10). The 2–4 limit holds for the total, however many jobs run.
+  Shopify's image CDN is not the store's server and has its own limiter (at most 6 at once, F9).
+  These are **hard limits**: settings can only lower them (F14).
+- **Enrichment (optional, off by default):** per-product `/products/{handle}.js` adds **barcode**
+  (documented field), weight, inventory_management. Its prices are integers in minor units → we
+  take only barcode/weight from it and never mix its prices in. One request per product → before
+  starting, show the request count and an estimated time at the current pace; **above 1,000
+  products, ask first** and suggest enriching only filtered or selected products. Same limiter;
+  per-product failures listed.
+- **Fallbacks (F5-FB), tried in order and shown to the user:**
+  | Problem | Fallback |
+  |---|---|
+  | products.json 404/401/blocked, or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes, works on Hydrogen (it proxies that route); tags need a token → blank. Browser-side use unproven → spike. (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
+  | Page cap reached (> 25,000 products) | Per-collection products.json (F6) merged by id, then sitemap URLs for the rest; report exactly what is still missing. |
+  | Product with 250 variants (may be truncated) | Storefront GraphQL for that product (cursor paging past 250). If unavailable → keep 250, mark "truncated by Shopify" in the panel and in `report.txt` (F8). (`.js` has the same 250 cap, so it does not help.) |
+  | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". |
+  | 430 or bot challenge (S6) | Stop immediately, keep partial data, no automatic retry. |
+  | Store changes mid-scan | Dedupe + completeness report shows expected vs received; offer "rescan changed pages". |
+  | Empty catalog (0 products) | Not an error: "This store publishes no products to its online store." |
+  | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
+  | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
+- **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
+  request count and time first, and runs only if the user agrees.
+- **One converter per source:** `products.json`, `.js`, Storefront GraphQL and the sitemap return
+  different shapes — prices as decimal strings / integer minor units / amount + currency code;
+  images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
+  own converter into the single model (B10), and every product records its `source`. Money is
+  stored as exact decimal strings. Prices from `.js` are marked "price unconfirmed" until the spike
+  on minor units for zero-decimal currencies (e.g. JPY) is done.
+- **Output:** Catalog {products, variants, images, options, tags, vendor, type, created/published/
+  updated dates, availability per variant, prices + compare-at, source per product, store order,
+  currency + whether it was confirmed, request mode (public, no cookies), scan start and finish
+  time}.
+- **Acceptance:** for a store of N published products the report states "N of N" or lists exactly
+  which pages/products failed and why. UI stays responsive at 25,000 products. Prices are never
+  labelled with a currency that wasn't confirmed for the same request mode. A password or
+  challenge page never produces "0 products".
+
+### F6 — Collections and collection membership
+- **Request rules:** the same as F5 — no cookies (P9), the shared per-host limiter, the response
+  check (200 OK HTML → S5/S6, never "empty"), the 24 h resume window, the 50-request consent rule.
+- **Steps:**
+  1. `/collections.json?limit=250&page=N` until a short page → collection list. Each collection's
+     `products_count` is **store-reported: a hint only** (as R48); differences from what we load are
+     reported, never trusted.
+  2. For a chosen collection: `/collections/{handle}/products.json` paged. The order received is
+     kept as **"Collection order"** (often the merchant's hand-picked featured order) and offered
+     as a sort inside that collection.
+  3. **Merge into the catalog:** collection loads return full product data, so those products go
+     into the catalog (converter per source, F5). Loading one collection does **not** require a
+     full catalog load first. A product found through a collection but missing from a completed
+     catalog scan is reported as a completeness gap in F5's report.
+  4. **Product → collections map** only when a feature needs it (export by collection, "Collection"
+     CSV column, collection filter). It costs one request per 250 products in **every** collection
+     (a store with 300 collections → 300+ requests), so the cost estimate and consent rule apply.
+- **Collections export (CSV / JSON):** handle, title, description (plain text), image URL,
+  product count (store-reported), products loaded, and how the collection was found. Needed for
+  migrations; not part of Shopify's product CSV.
+- **Migration warnings (shown in the export dialog):**
+  - **Automated (smart) collections can't be copied.** Their rules aren't public, and Shopify's
+    CSV import creates **manual** collections — a migrated "Sale" collection would stop updating
+    itself.
+  - **"Collection" CSV column:** it holds one collection per product, and filling it creates
+    collections in the target store. **Default: none.** Other choices: "first found", or "most
+    specific" = the smallest collection by product count, ties broken alphabetically.
+- **Translated stores:** under a language prefix (e.g. `/fr/`), titles and even handles may be
+  translated `[spike: does a prefix translate the JSON?]`. Every dataset is labelled with its
+  language (P8); for migrations we recommend scanning the default-language root, and F8 shows the
+  language in the export dialog.
+- **Edge cases:** collections found only through menu links or `sitemap_collections_N.xml` (seen
+  live) are labelled with how they were found; a 404 there means "not published to the online
+  store", not an error; `all` is virtual (= catalog); collection with 0 products; automated
+  collections whose membership changes during the scan (report shows scan time).
+- **Acceptance:** a collection export's count equals the products loaded for it, and the report
+  shows the store-reported count beside it with any gap explained; the "Collection" column is
+  empty unless the user chose a rule.
+
+### F7 — Browse, search, filter, sort, product detail
+- **States of the list:**
+  - Nothing loaded yet → profile + a **"Load catalog"** button showing the request estimate (F5).
+  - Loading → the list fills live; every result, filter count and stat carries a banner
+    **"Results cover 3,250 of ~12,000 products loaded so far"** until the load finishes. A
+    filtered "0 results" during loading never reads as "the store has none".
+- **List:** virtualized grid/table. **Thumbnails:** request a small size from Shopify's image CDN
+  (size option to confirm in the store matrix; fall back to the original if it fails) and load
+  only rows on screen.
+- **Definitions (the same everywhere: list, filters, stats, exports):**
+  | Term | Definition |
+  |---|---|
+  | Product price | Lowest variant price, with the range shown ("$20–$45"). |
+  | Price filter | Matches if **any** variant is in range. |
+  | On sale | A variant with compare-at > price > 0. Compare-at of "0.00", empty, or ≤ price is **not** a sale (messy data). |
+  | Discount % | (compare-at − price) / compare-at per variant; a product's discount is its highest variant discount. |
+  | **Available to buy** | Shopify's `available` flag. It is true when stock is tracked and present, **or** the store keeps selling when out of stock, **or** stock isn't tracked. So the label is "Available to buy" — **never "In stock"**. |
+  | Currency | Every price, filter and stat shows the data currency, or "currency not confirmed" (F5 step 0). Floating-point numbers are used only for sorting and on-screen stats, never in exports. |
+- **Search:** title, handle, vendor, type, tags, SKU — case- and accent-insensitive with Unicode
+  normalisation, so Urdu, Arabic and other non-Latin titles match.
+- **Filters:** collection, vendor, type, tag, available to buy (any variant / none), price range,
+  on sale, discount %, created/published date range, has variants, image count.
+- **Sort:** store order (as received, F5), collection order (inside one collection, F6), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
+  bestseller rank (F7b).
+- **F7b Bestsellers:** parse product order from `/collections/all?sort_by=best-selling` HTML
+  (`var meta = {…}` analytics object — undocumented, ShopScan relies on it). If it's missing,
+  fallback: order of product links in that page's HTML. Same request rules as F5 (no cookies,
+  shared limiter, response check). **First page only by default**, labelled "Top N by the store's
+  best-selling sort — not sales numbers"; more pages on request with an estimate. If both
+  methods fail: hide the feature for that store and say why.
+- **Detail view:** gallery, variants table (options, price, compare-at, SKU, available to buy),
+  tags. **Description:** plain text by default. A "Formatted" toggle shows sanitized HTML in a
+  sandboxed frame (no scripts), loading images **only from Shopify's image CDN and the store's own
+  domain**; any other image (e.g. a tracking pixel in the description) is blocked and marked
+  "external image blocked".
+- **Selection:** checkboxes + "select all filtered" → feeds F8/F9. Kept by product id, so it
+  survives filter changes **and rescans**; products no longer in the store drop out with a notice.
+- **Stats panel:** product count, product price min/median/max (median of each product's lowest
+  price, labelled so), on-sale share, vendors/types/tags top 10, **"Products created per month
+  (store's records)"** — not launches: a bulk import at store setup shows as one big spike —, and
+  the share of products not available to buy.
+- **Acceptance:** filters combine (AND); counts update within 100 ms (B8); selection survives
+  filter changes and rescans; no screen says "in stock"; no price appears without its currency
+  label; the partial-results banner shows whenever loading is unfinished.
+
+### F8 — Export
+- **Scopes:** all / filtered / selected / collection.
+- **Formats:**
+  1. **Shopify import CSV** — current headers by default, legacy headers as an option;
+     one row per variant, extra rows per additional image; Option1 "Title"/"Default Title" for
+     single-variant products; exactly one barcode column (Shopify fails a file with both `Barcode`
+     and `Barcodes` — from upload tool's column notes). UTF-8, LF line endings, no BOM.
+     **Source of truth for headers and value formats:** Shopify's docs table, its 61-column sample
+     template and the legacy names disagree (e.g. "Barcodes" vs "Variant Barcodes"). So in M0 we
+     **export a real CSV from aansa-dev and lock both the headers and the value formats to it**
+     (true/false spelling, weight values, status values, option and tag separators), cross-checked
+     with upload tool `columns.ts`.
+     **Row order:** one product's rows are always together and in Shopify's order — product row,
+     further variant rows, then extra image rows. Never re-sorted (Shopify separates image rows
+     from their product if a file is sorted).
+  2. **Analysis CSV** (one row per variant, flat, Excel-friendly, UTF-8 BOM, formula-injection-safe).
+     Its columns use **F7's definitions**, so the file agrees with the screen: product handle,
+     title, variant options, SKU, price, compare-at, **currency** (or "not confirmed"), on sale,
+     discount %, **available to buy**, vendor, type, tags, created/published dates, product
+     `source`, scan time.
+  3. **JSON** (normalized catalog with a metadata header: store, scan times, request mode,
+     currency status, language).
+  4. **Collections list** (CSV / JSON, defined in F6).
+  5. XLSX — v1.1.
+- **Large exports:** every format is built in a Web Worker, streamed from IndexedDB in chunks,
+  never holding the whole catalog in memory (a 25,000-product export can pass 100 MB).
+- **Export dialog always shows:** data currency (confirmed or not), data language (locale), scan
+  time, and the F6 migration warnings (automated collections; "Collection" column default none).
+  Plus, for Shopify-import CSV:
+  - **Currency:** "Prices are in X. Shopify imports these numbers unchanged, in your target
+    store's own currency." We don't know the target store, so an optional **"Target store
+    currency"** field turns this into a real check (match / mismatch).
+  - **Matching handles:** "If your target store already has products with these handles,
+    Shopify's import replaces them when 'Overwrite products with matching handles' is ticked.
+    Run a dry run in `shopify-upload-tool` first" — it shows create / update / blocked per
+    product.
+- **Gate on incomplete data:** if the catalog finished with gaps, the currency isn't confirmed, or
+  any product has "price unconfirmed" (`.js` source), a Shopify-import export needs an explicit
+  **"Export anyway"**, and the affected products are listed in `report.txt`.
+- **Defaults that protect the target store:** Status = **draft** (Shopify's own default is
+  *active* — we always write the column; "Active" is a setting, F14, and the dialog then warns); "Published on online store" = false; inventory columns
+  blank (not public); cost blank; SEO blank; image alt only where products.json exposes it.
+- **Shopify limits checked before export (warn, never silently drop):** 15 MB per file → split
+  by whole products; 3 options; 250 images; 250 tags; handles letters/numbers/dashes only (flag
+  others); image URLs must be public https; **images larger than 5000 × 5000 px flagged**
+  (Shopify's import limit; width/height come from products.json).
+- **Links back to the source store:** descriptions often link to the source store's pages and
+  embed its images. `report.txt` counts and lists every link and image in descriptions that
+  points at the source store's domain. Nothing is rewritten automatically (it would change the
+  data).
+- **Images stay hosted by the source store:** image URLs in the CSV point at the source store's
+  CDN, and Shopify downloads them at import time. If the source removes them first, those images
+  fail. `report.txt` says so and suggests downloading them first with F9.
+- **Files named** `<domain>_<scope>_<currency or "currency-unconfirmed">_<date>_partX.csv`, plus
+  `report.txt`.
+- **`report.txt` contents:** source store and myshopify domain, scan start and finish, request
+  mode (public, no cookies), currency and whether confirmed, language, product/variant/image
+  counts, completeness gaps (F5), products cut off at 250 variants, skipped fields (and why),
+  products with unconfirmed prices, links to the source domain, oversized images, all warnings
+  shown in the dialog, the user's "Export anyway" choice, extension version.
+- **Edge cases:** HTML bodies with quotes/newlines (proper CSV escaping); protocol-relative image
+  URLs (`//cdn…`) → `https:`; duplicate handles; empty titles; >3 options impossible but guard;
+  variant image mapping via image `variant_ids`; prices kept as strings exactly as returned (no float
+  rounding).
+- **Validation:** every Shopify CSV passes `shopify-upload-tool` `validate` in tests. **In the
+  extension too, if possible:** reuse the upload tool's own validator (`packages/core`) so the user
+  sees the same errors before downloading. This works only if that package has no Node-only
+  dependencies — to check in DESIGN.md; if it does, validation stays test-only.
+- **Acceptance:** re-importing an export into a dev store recreates the same titles, handles,
+  options, variants, prices and images (verified on aansa-dev in M2); an export from incomplete
+  data is impossible without "Export anyway"; `report.txt` lists every warning the dialog showed.
+
+### F9 — Product images (from catalog)
+- **Scopes:** one product / selection / collection / all — including "the products in this
+  export", offered from F8 so images are saved before a migration (the source store may remove
+  them before the target store's import fetches them).
+- **What is saved:** product images only. The dialog and the manifest say **"Images only — videos
+  and 3D models aren't in the store's public product data."**
+- **Size label:** **"Largest size the store's CDN serves"** — never "original file". products.json
+  `src` has no size parameter, but Shopify's CDN may re-encode what the merchant uploaded, so we
+  can't promise the uploaded file. For page-scanned Shopify CDN URLs, a size-param/suffix rule —
+  exact patterns collected from matrix stores in M0, tested before shipping.
+- **File type:** taken from the type the server actually sent (`Content-Type`, checked against the
+  file's first bytes), never from the URL — the CDN may send WebP or AVIF for a `.jpg` URL.
+- **Before the job starts (one dialog):**
+  - Image count, rough total size (from width × height where known) and time estimate; **asks
+    before starting above 500 images**.
+  - One-line reminder: "Product photos are the store owner's copyright (see the first-run notice)."
+  - Host access: if we lack access to an image host, ask once (F11 rule). The dialog says up front
+    what refusing means: **"Without access, files download one by one into folders: no ZIP, no
+    conversion."** Whether Shopify's image CDN already allows the panel to read images without
+    a prompt is checked in M0.5.
+- **Request rules:** no cookies (P9). Shopify's image CDN gets **its own limiter, at most 6 at
+  once** (a CDN, not the store's server); images served from the store's own domain share the
+  store's 2–4 limiter (F5).
+- **Output:** ZIP with a folder per product (`<handle>/01.jpg …`) or flat. **Duplicates** (one image
+  used by several products): downloaded **once**, written into every product folder that uses it
+  (default, so every folder is complete); "store once" stays as an option for smaller ZIPs, with
+  the manifest pointing to the shared file.
+- **Manifest (CSV, optional, on by default):** handle, product title, position, variant options,
+  alt (where exposed), original URL, **local file path, status (saved / failed / skipped + reason),
+  file type, size in bytes, SHA-256**. Enough to check the download or re-upload from it.
+- **Options:** size (largest / max dimension), convert to JPG/PNG/WebP, quality. Naming, conversion
+  and ZIP rules are **F11's**, shared with page images (F10): Windows-safe names, transparency
+  background, animated images left unconverted, never enlarged, Zip64, parts below ~2 GB.
+- **Resume:** ZIP parts already finished stay finished (they're downloaded files); only the part in
+  progress restarts when the panel reopens (P7). The manifest is written per part.
+- **Edge cases:** very large job → parts or individual downloads into a subfolder (F11); failed
+  images listed in the manifest and the job report, never silently dropped.
+- **Acceptance:** a 2,000-image job resumes after the panel is closed without re-downloading
+  finished parts; every manifest row has a status; no file name fails to save on Windows; a
+  transparent PNG converted to JPG shows the chosen background, not black.
+
+### F10 — Page image scanner (any website)
+- **Modes:** (a) Scan page, (b) Pick element (hover outline, click a gallery/section), (c) CSS
+  selector (with history), (d) Area (draw a rectangle).
+- **Sources:** `<img>` (+ `currentSrc`, `srcset`/`<picture>` candidates), CSS backgrounds
+  (including `::before`/`::after` and `image-set()`), lazy attributes (`data-src`, `data-srcset`,
+  `data-lazy`…), `<video poster>`, inline `<svg>` and sprite `<use>`, open shadow DOM, links to
+  image files, favicon/OG/Twitter images.
+- **The scan reads the page only — zero network requests.** Requests start only when the user
+  saves, or asks to measure sizes.
+- **Page data is untrusted (same rule as F2's probe):** only `http(s):`, `data:` and `blob:`
+  addresses are accepted, resolved against the page's base URL, length-capped (8 KB for web
+  addresses); everything else is ignored. The scan has a **3 s time budget**, works in chunks so
+  the page stays responsive, and reports coverage ("scanned 18,000 of 25,000 elements"). More
+  than 5,000 images → capped and paged, and said so.
+- **One entry per image:** all `srcset` / `<picture>` candidates of one element form **one entry**,
+  using the largest (by `w` descriptor, or `x` descriptor × natural size); other sizes kept as
+  alternates. CDN size parameters (from tested URL-rule presets) are ignored when matching
+  entries across elements. Identical bytes are saved once (F9 rule) — content is compared only at
+  save time, never by downloading during the scan.
+- **Sizes:** taken from images the page has already loaded (`naturalWidth` × `naturalHeight`).
+  Unknown sizes are measured only when the user asks ("Measure sizes: N requests"), by decoding
+  in a Worker after download. A size filter shows **"size unknown"** items separately — never
+  silently hidden.
+- **What the list represents:** labelled with the page URL and scan time. A same-origin navigation
+  or in-page route change shows **"Page changed — rescan"**; the list is not silently replaced.
+  Selection is kept across rescans by normalized URL. Images that exist but aren't shown (carousel
+  slides, collapsed sections, `display:none`, zero size) are **included and labelled "hidden on
+  page"**; "visible" means rendered on the page (not only inside the current viewport).
+- **Filters:** format, min width/height (+ "size unknown"), source type, domain, visible / hidden
+  on page; select all / visible / none.
+- **Auto-scroll to load lazy images (optional):**
+  - Never clicks anything (no "load more" buttons).
+  - Stops at once on any user wheel, key or mouse press; otherwise after **60 s**, **200 screens**,
+    or when the page stops growing for 3 steps — whichever comes first. Stop button always shown.
+  - Scrolls the page's inner container when the page scrolls inside one (same detection as F12).
+  - Puts the page back at the user's scroll position afterwards, even on error — and if the panel
+    closes, through F12's in-page undo list.
+  - Needs the tab visible: pauses if the user switches tabs (R7).
+  - Before the first run: "Scrolling may make the page load more content or count as activity."
+- **Picker and area overlay (ISOLATED world):**
+  - A transparent full-page layer catches every pointer event, so the page's links and buttons
+    don't react; the element underneath is found with `document.elementsFromPoint`.
+  - Built inside a closed shadow root (page styles can't leak in) with DOM APIs only, never HTML
+    strings — so it works on pages that restrict HTML injection (Trusted Types).
+  - Esc cancels. The overlay is removed on cancel, finish, navigation, disconnect, or panel close.
+  - Top frame only in v1 (F1), and the overlay says so when the page has iframes.
+- **CSS selector mode:** an invalid selector shows "Not a valid CSS selector", never an error;
+  results capped like the scan.
+- **URL rules (originals):** regex rules (max 5 active per page), scoped to: this site / listed
+  sites / pages matching a CSS selector. Built-in presets (Shopify CDN, WordPress, …) ship only
+  after each is tested on real samples from the store matrix (M0 task). Preview + test before
+  saving. Safety:
+  - Patterns run in a Web Worker with a **time limit per rule** and a pattern length cap (a
+    badly written pattern can't freeze the panel); a rule that times out is switched off with a
+    message.
+  - A rewritten URL must be `http(s):`; anything else is discarded and the original kept.
+  - Hosts of rewritten URLs join the pre-flight host list (F11), so access is asked before the job.
+  - Each rule is **tried on one sample image first**; if it fails there, the job uses originals
+    without trying the rule on every image (no doubled requests). A rewrite that fails on a single
+    image falls back to the original.
+- **Request rules when saving:** no cookies by default (P9). Limiters: the connected Shopify store
+  shares F5's limiter; Shopify's image CDN has F9's (max 6); **any other host at most 4 at once**.
+  30 s timeout (B7). A file over **100 MB** asks first; without a size header the download stops
+  at 100 MB and asks.
+- **Images that refuse our request** (401/403: sign-in needed; or hotlink protection that wants the
+  site's own page as referrer): listed with the reason — "needs your sign-in to this site" / "site
+  blocks downloads from outside its pages". **We never fake headers** (B1). Offered fallback:
+  **"Save the way right-click 'Save image as' does"** — Chrome's own downloader, individual files,
+  no ZIP or conversion (F11 fallback). Whether it carries the user's cookies is confirmed in an
+  M0.5 spike.
+- **SVG safety:** a saved SVG is cleaned — no `<script>`, no `on…` event attributes, no
+  `javascript:` links, no external references — because an SVG opened from disk in a browser can
+  run scripts. Sprite `<use>` icons are resolved into standalone files. Note shown: "Colours set by
+  the page's CSS may differ in the saved file." Previews show SVG only as an image, so its code
+  never runs.
+- **Previews in the panel:** only for images the page itself loaded, and only rows on screen (B8).
+  `[spike: can previews load without cookies?]`
+- **Edge cases:** `data:` images decoded locally, max 20 MB each (larger: "too large to read from
+  the page"); `blob:` images read via the MAIN-world probe at save time, max 20 MB each — that
+  save needs the page still open, and a revoked blob is listed "no longer available on the page";
+  cross-origin canvas (can't read → "canvas, not saveable"); closed shadow roots and cross-origin
+  iframes (not reachable → say so).
+- **Acceptance:** scanning makes zero network requests (network-log test); the page's links never
+  fire while picking; the overlay never remains after cancel or navigation; auto-scroll restores
+  the scroll position; a `srcset` image appears once; a saved SVG contains no script; no image is
+  hidden by a size filter just because its size is unknown.
+
+### F11 — Download, convert, name
+- **Delivery:** ZIP (default for >1 file) or individual files.
+- **Where files go:**
+  - **One folder per job:** `StoreScan/<site>/<YYYY-MM-DD_HHmm>_<scope>/` (site = store domain or
+    the page's domain, sanitized), so jobs on the same site never mix.
+  - **"Save to a folder you choose" (preferred, if the M0.5 spike passes):** the user picks a folder
+    (`showDirectoryPicker`, needs a click). Files and ZIPs are written straight to disk — **no
+    2 GB split, no in-memory ZIP, no download entry per file**. We never write outside that folder.
+    A remembered folder asks Chrome's permission again when needed.
+  - **Otherwise:** Chrome's Downloads folder via the downloads API (rules below).
+- **Naming:** keep original names, or a template. Duplicates within a job get `-2`, `-3`.
+  - **Variables per source:** product images (F9) — `{handle}`, `{title}`, `{position}`,
+    `{variant}` (option values), `{alt}`, `{index}`, `{original}`; page images (F10) — `{site}`,
+    `{page}` (page title), `{alt}`, `{index}`, `{original}`. A variable not available for the
+    source is not offered.
+  - An **empty field** (e.g. no alt text) falls back to `{index}`; `{alt}`, `{title}` and `{page}`
+    are cut to 60 characters.
+  - **Original name** = the last part of the URL path, percent-decoded (`%20` → space), query and
+    fragment removed; no usable name (e.g. `/image?id=5`) → `image-{index}`.
+  - The **extension always comes from the actual file type** (F9 rule), never from the URL.
+  - **Every name is made safe for Windows** (the strictest common case):
+    - characters `< > : " / \ | ? *` and control characters replaced with `-`;
+    - reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without
+      an extension) get a `_` suffix; trailing dots and spaces removed;
+    - Unicode normalised (NFC) and **kept** — Urdu, Arabic, accented handles are not dropped or
+      transliterated;
+    - the whole relative path kept under **150 characters** (Windows' classic limit is 260 for
+      the full path, and the Downloads folder already uses part of it); long names are shortened
+      with a short hash so they stay unique.
+- **Conversion rules (F9 and F10):**
+  - Image with transparency → JPG: the user picks a background colour (**default white**) and the
+    dialog warns that transparency is lost.
+  - **Animated** GIF/WebP: saved **unconverted**, with a note — converting would keep only the
+    first frame.
+  - Resizing **never enlarges** an image; "max dimension" only shrinks.
+  - Converted files lose embedded metadata (EXIF, colour profile) — said in the dialog; "no
+    conversion" keeps the server's bytes exactly.
+  - **Same format and no resize → no re-encode** (no quality loss for nothing).
+  - Formats Chrome can't decode (e.g. HEIC, TIFF) and images beyond the browser's canvas limits
+    are **saved unconverted, with the reason** in the manifest.
+  - Default quality for JPG/WebP: **90 %** (a setting, F14); PNG is lossless.
+  - SVG → PNG: at the chosen scale; an SVG with no size uses **1024 px wide**, stated in the dialog.
+- **ZIP rules:** streamed; through the downloads API, parts below ~2 GB (Blob memory limit) — not
+  needed when writing to a chosen folder; the ZIP library **must write Zip64**, so a part may hold
+  more than 65,535 files.
+- **Host permission rule:** before a job, compute the set of image hosts; if we lack access, ask
+  once with `permissions.request` (must run inside the button's click handler, before any `await`;
+  only prompts if warnings change).
+  - Ask only for the **exact sites** the job needs (e.g. `https://cdn.shopify.com/*`), **never a
+    wildcard** such as "all sites".
+  - Chrome keeps a granted permission until it is removed, so **after the job we remove the access
+    granted for it** (`permissions.remove`), unless the user ticked **"Remember access to these
+    sites"**. Resuming a job later asks again if needed (the Resume click allows it).
+  - Settings (F14) lists every site we have access to, each with **Revoke**.
+  - **Before asking, the dialog says what refusing means:** "Without access, files download one
+    by one into folders: no ZIP, no conversion."
+  - **If denied → fallback:** individual downloads via the downloads API (no ZIP/conversion)
+    `[spike M0.5: confirm downloads need no host permission, and whether Chrome's downloader sends
+    the user's cookies]`. The same route serves F10's "Save the way right-click 'Save image as'
+    does" for images that refuse our request.
+- **Where downloads start:** always from the panel (blob URL created in the panel; offscreen
+  documents can't call `chrome.downloads`). Filenames: relative paths only, no `..`, our own
+  sanitizer (Chrome doesn't document illegal characters), `conflictAction: "uniquify"`.
+- **Downloads API rules:**
+  - **At most 3 downloads at once**, each tracked to the end with `downloads.onChanged`.
+  - The manifest records the **name Chrome actually used** (`uniquify` may make it
+    `name (1).jpg`), and Chrome's failure reason in plain words (no disk space, network failed,
+    server refused, blocked by Safe Browsing, …). A **"Retry failed"** button.
+  - **A blob URL stays alive until Chrome reports the download complete or interrupted**, then is
+    released. Only **one ZIP part** is held in memory at a time. If the panel closes mid-download,
+    that download fails and its part restarts on resume (F9 rule).
+- **Only images are saved:** the response's type **and** its first bytes must be an image format
+  (JPEG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO, TIFF, HEIC). Anything else — e.g. an HTML error page
+  behind a `.jpg` URL — is **not saved** and listed "not an image (server sent text/html)". In the
+  downloads-API fallback we can't look before Chrome saves: afterwards Chrome reports the type,
+  non-image files are flagged in the report, and the user may choose to delete them.
+- **Insecure `http://` images:** `[spike: does Chrome block them from the panel?]` If blocked, try
+  the `https://` version once (recorded in the manifest); otherwise list "insecure image blocked
+  by Chrome".
+- **Disk space:** free space can't be checked in advance (no API for it), so the size estimate says
+  so. A full disk **pauses** the job — "Free some space, then Resume" — keeping finished parts.
+- **Manifest and report (F9 and F10):** every image job ends with the same report (P2): saved /
+  failed / skipped counts with reasons, where the files went, warnings shown. F9's manifest is
+  defined in F9. **F10's manifest:** page URL, where on the page the image came from (source type,
+  hidden on page), original URL, rewritten URL + rule, local file name, status + reason, type,
+  bytes, width × height, SHA-256.
+- **Edge cases:** "Ask where to save each file" Chrome setting may still show a dialog per file
+  (reported) → detect many-file jobs and prefer one ZIP or the chosen-folder route.
+
+### F12 — Screenshots
+- **Modes:** visible part, full page, area, element.
+- **Method (no `debugger`):** scroll-and-capture with `captureVisibleTab` (max 2 calls per second,
+  works under activeTab), wait for lazy images, stitch in a Worker, PNG or JPG.
+- **Capture width (the side panel narrows the page):** the page is laid out at the width left
+  beside our panel, so a "desktop" page may show its tablet layout. Every capture states its width
+  — "Captured at 1,180 px wide; the side panel narrows the page" — and below **1,280 px** the
+  dialog warns and suggests a narrower panel or a wider window.
+  `[spike: can a capture run with the panel closed?]`
+- **Scale:** the real pixel scale is **measured from each capture** (image width ÷ page width),
+  never assumed — on a 150 % Windows display images come out 1.5× larger. It is recorded with the
+  file. Option **"1× size"** scales the result down to page pixels. Parts are split by real pixel
+  height.
+- **Page restore, even if the panel closes:** every change we make to the page (scroll position,
+  hidden elements, paused animations, smooth scrolling turned off) goes on an **undo list kept in
+  the page itself**. The page-side helper holds a connection to the panel; **if the panel
+  disconnects** (closed, crashed, navigated), it restores the page by itself at once. The same
+  happens on finish, cancel and error. **Our own overlay is hidden before every frame**, so it
+  never appears in a screenshot.
+- **Stitching without seams:**
+  - Smooth scrolling (`scroll-behavior`) is turned off during the capture; after each scroll we
+    read the **actual** position and crop overlaps from it.
+  - Inner scroll container: detected and scrolled (same detection as F10 auto-scroll).
+  - If the page won't scroll where told (scroll-snap, scrolling scripts), fall back to a
+    visible-only capture with a message.
+  - If the page height changes **above** the part already captured (content loaded in), restart
+    once; if it happens again, finish and warn "The page changed during capture — there may be
+    seams."
+- **Fixed and sticky elements:** re-checked **every frame** (catches headers that become sticky on
+  scroll) and hidden after the first frame by default. Option **"Hide fixed elements in every
+  frame"**, including the first — removes cookie banners and chat bubbles. We never click consent
+  banners (F4 rule).
+- **Speed and interruptions:** Chrome allows 2 captures per second, so a time estimate is shown
+  ("about 40 s for this page") with progress. A "too many captures" error waits and retries. The
+  capture **stops at once on any user scroll, click or key** (page restored). Switching tabs or
+  minimising the window pauses it.
+- **Animations:** CSS animations and transitions are paused during capture and restored after.
+  The dialog says: "Animations run by scripts and videos can't be paused; parallax effects may
+  look different."
+- **Element mode:** picked with the F10 picker. An element taller than the screen is
+  scroll-captured and cropped to its box. **Area mode:** drawn on the visible screen; for anything
+  bigger, capture the full page, then crop. Top frame only (F1).
+- **Memory and length:** frames are stitched into parts in a Worker **as they arrive**, and each
+  part is saved as soon as it is complete — all frames are never held at once. Length cap **100
+  screens** by default (a setting, F14). Part height **16,384 px** until the canvas-limit spike
+  answers `[spike M0.5]`.
+- **Privacy:** a screenshot shows whatever is on screen, including the user's own data on signed-in
+  pages. It is **saved straight to a file**, not kept in history unless the user chooses, and
+  never leaves the browser (P3).
+- **Output:** names follow F11's rules — `<site>_<page title>_<date-time>[_partN].png`. PNG by
+  default; above 20 MB the dialog suggests JPG. Optional **caption strip** with the page URL and
+  capture time (off by default). **Copy to clipboard** for a visible-part capture.
+- **Acceptance:** the page looks exactly as before after finish, cancel, error and panel close;
+  every capture states its width and scale; no seam or repeated strip on the matrix sites; our
+  overlay never appears in an image; a capture stops on user input.
+- **No `debugger` mode, ever, in this extension:** `debugger` cannot be an optional permission, it
+  adds "Read and change all your data on all websites" at install, shows a warning bar in every
+  window, and lengthens Web Store review. If we later need pixel-perfect captures, that becomes a
+  separate companion extension.
+
+### F13 — Local history, snapshots and change tracking
+- **History:** saved stores list (local). A setting **"Keep a history of stores I open"** (on by
+  default, local only). The user can delete one store with all its data, or all history. History
+  can be **exported and imported** as a backup; Settings warns that **uninstalling the extension
+  deletes all history**.
+- **History off:** nothing is added to the stores list and no profile or catalog snapshots are
+  kept. Loaded catalog data is deleted **24 h after its last use** — long enough to finish,
+  export and resume a job (F5's resume window).
+- **Two kinds of snapshot:**
+  - **Profile snapshot** — theme, apps (High/Medium), store-reported counts, currency, locale, the
+    **raw app signals** (capped, F4) and the app-list version used. Small; saved **automatically on
+    each visit** (if history is on). Theme and app changes come from these; before comparing, both
+    visits are re-matched with the same app list, so an app-list update never shows as a store
+    change (F15).
+  - **Catalog snapshot** — saved when a catalog load (F5) finishes, never automatically started
+    (it costs requests). A single-collection load (F6) is a **collection snapshot**, compared only
+    with the same collection.
+  - Each is labelled with scan start and finish, completeness state, market, currency (confirmed or
+    not), language, data source and extension version.
+- **When two catalog snapshots can be compared:**
+  - Different currency → not compared (R8). Different market, language, data source or extension
+    version → compared on **the fields both have only**, and the comparison lists what differs.
+    Either currency unconfirmed → price changes labelled "currency not confirmed".
+  - **"No longer public" needs two complete scans.** If either scan finished with gaps, a product
+    missing from the newer one shows as **"not seen (scan had gaps)"**, never as gone.
+- **Matching:** products and variants by **id**. A changed handle → **"handle renamed"**, not
+  removed + added. A product re-created with the same handle (new id) → shown as no longer public
+  + newly public, with the note "same handle".
+- **What counts as a change (per variant where it applies):**
+  | Change | Rule |
+  |---|---|
+  | Newly public / No longer public | Product id appears / disappears (complete scans only). Shows created and published dates where known. Wording never says "new" or "removed": we only see the public store, and a product may have been unpublished, archived or restricted to wholesale buyers. |
+  | Price / compare-at price | Exact text comparison of the decimal strings — never floating point. |
+  | Sale starts / ends | F7 definition of "on sale", per variant. |
+  | Not available to buy ↔ available again | F7 definition, per variant. |
+  | Images, title, description, tags | Shown as "changed" (no text comparison in v1). Images matched by image id, then URL. |
+  | Collections | New / no longer public collections; membership changes only if both snapshots built membership (F6). |
+  | Theme, apps | From profile snapshots; apps High and Medium matches only (F4). |
+  | `updated_at` alone | **Never reported** — it can move for reasons that aren't public (reportedly including stock updates). |
+- **Time:** the comparison states the window — "Changes between <scan A finish> and <scan B
+  start>"; we see what changed, not when it happened.
+- **Comparison output:** summary counts first, then a virtualized list. Runs in a **Web Worker**
+  with progress (two 25,000-product snapshots).
+- **Comparison export (CSV and JSON):** type of change, product id, variant id, handle, title,
+  variant options, field, old value, new value, currency, scan A and scan B times. Same rules as
+  the analysis CSV (UTF-8 BOM, formula-injection-safe).
+- **Storage:**
+  - **Unchanged product records are stored once** and shared between snapshots (a snapshot lists
+    which records it holds), so most later snapshots cost little.
+  - Size shown before saving a catalog snapshot; "storage used" meter per store and in total.
+  - Retention: last 5 catalog snapshots per store by default (setting). **Pin** a snapshot to keep
+    it out of clean-up. Clean-up never deletes without asking (B7).
+- **Acceptance:** a scan with gaps never produces "no longer public"; a handle change never shows
+  as removed + added; `updated_at` alone never shows as a change; price comparisons never use
+  floating point; deleting a store removes all its records.
+
+### F14 — Settings
+- **This table is the single list of settings.** A flow that adds a setting adds a row here; the
+  flow column says where its behaviour is defined.
+- **Hard limits:** settings can only make the extension **gentler**. Request limits can be lowered,
+  never raised above the values below. Confirmation thresholds can be lowered (ask more often);
+  the confirmation dialogs themselves can't be switched off.
+
+  | Setting | Default | Allowed | Flow |
+  |---|---|---|---|
+  | **Requests** | | | |
+  | Politeness | Normal (2–4 at once to a store) | Gentle (max 2) / Normal | F5 |
+  | Parallel requests to a store | 4 | 1–4 (hard limit) | F5 |
+  | Parallel requests to Shopify's image CDN | 6 | 1–6 (hard limit) | F9 |
+  | Parallel requests to any other site | 4 | 1–4 (hard limit) | F10 |
+  | Ask before a job of more than N requests | 50 | 0–50 | F5 |
+  | Ask before barcode enrichment of more than N products | 1,000 | 0–1,000 | F5 |
+  | Ask before an image job of more than N images | 500 | 0–500 | F9 |
+  | Ask before a file larger than | 100 MB | 1–100 MB | F10 |
+  | **Product browser** | | | |
+  | Product description view | Plain text | Plain text / Formatted | F7 |
+  | **Export** | | | |
+  | Shopify CSV headers | Current | Current / Legacy | F8 |
+  | Status column in Shopify CSV | Draft | Draft / Active | F8 |
+  | "Collection" column rule | None | None / First found / Most specific | F6 |
+  | Analysis CSV separator | Comma | Comma / Semicolon (Excel in some regions) | F8 |
+  | Target store currency | Empty (no check) | Any currency code | F8 |
+  | **Images** | | | |
+  | Delivery | ZIP for more than 1 file | ZIP / Individual files | F11 |
+  | Save location | Downloads/StoreScan | Downloads / A folder you choose | F11 |
+  | File names | Original names | Original / Template | F11 |
+  | Duplicate images | Written into every product folder | Every folder / Store once | F9 |
+  | Manifest | On | On / Off | F9 |
+  | JPG/WebP quality | 90 % | 50–100 % | F11 |
+  | Background for transparent → JPG | White | Any colour | F11 |
+  | URL rules | None active (presets off) | Max 5 active per page | F10 |
+  | CSS selector history | Kept | Kept / Cleared | F10 |
+  | **Screenshots** | | | |
+  | Length cap | 100 screens | 10–100 screens | F12 |
+  | Hide fixed elements in every frame | Off | On / Off | F12 |
+  | 1× size | Off | On / Off | F12 |
+  | Caption strip (URL + time) | Off | On / Off | F12 |
+  | Format | PNG | PNG / JPG | F12 |
+  | **Site access** | | | |
+  | Remove access after each job | Yes | Yes / No | F11 |
+  | **History** | | | |
+  | Keep a history of stores I open | On | On / Off | F13 |
+  | Catalog snapshots kept per store | 5 | 1–20 (pinned ones exempt) | F13 |
+  | **General** | | | |
+  | App-list (fingerprint) updates | **Off** until the user opts in on the welcome page | On / Off; "Check now" | F15 |
+  | Appearance | Follow system | System / Light / Dark | F14 |
+  | Diagnostics log | On | On / Off | F14 |
+
+- **Panels in Settings that are not settings:**
+  - **Site access:** every site the extension has access to, each with **Revoke** (F11).
+  - **History:** storage used, delete one store / all history, export/import history — with the
+    warning that uninstalling deletes all history (F13).
+  - **Keyboard shortcut:** an extension can't change its own shortcut, and a suggested one may be
+    left unassigned if another extension uses it. So Settings **shows the current shortcut (or
+    "none assigned")** and a button that opens Chrome's shortcut page.
+  - **Diagnostics:** a local log the user can **view, export or clear**. Capped at **1 MB** and
+    **7 days**. It never contains page content, product data, cookies or request headers; it does
+    contain store domains and error messages, and says so. Nothing is sent anywhere — sharing an
+    exported log with us is always the user's choice (P3).
+  - **About:** version; a plain privacy statement ("Everything stays in your browser. The only
+    request outside the sites you use is the optional fingerprint update."); licence credits —
+    including the Apache-2.0 app list we seed from, which requires attribution; a link to reopen
+    the first-run notice (F0).
+- **Where settings live:** `chrome.storage.local` on this computer only — **never
+  `chrome.storage.sync`** (sync would send them through Google's servers, P3). To move them,
+  export and import a file.
+- **Import is untrusted input:** schema version check (older versions migrated), size cap, unknown
+  keys ignored, every value **held to the allowed range and hard limits above**; imported URL
+  rules get F10's safety checks. **Never imported:** site access, a chosen folder (both need a
+  click in Chrome) and history (its own export).
+- **Reset:** "Reset to defaults" for everything or one section, with a confirmation.
+- **Changed safety choices are always visible where they matter**, e.g. the export dialog shows
+  "Status: Active — products go live when imported"; a lowered threshold isn't a warning, a
+  raised risk is.
+- **Jobs keep their settings:** a job uses the settings it started with, also when resumed; its
+  report lists them. Changes apply to the next job.
+- **Acceptance:** no setting or imported file can raise a request limit above the hard limit; an
+  imported file with out-of-range values ends up within range; a running job's settings never
+  change mid-job; settings never appear in `chrome.storage.sync`.
+
+### F15 — Fingerprint DB update
+- Bundled JSON (versioned) with two lists: **apps** (F4) and **themes** (F3: Theme Store id →
+  official name, developer, Theme Store URL, latest version, `checkedAt`). Never executes content.
+- **Updates are off until the user opts in.** The welcome page (F0) asks: "Allow app-list updates?
+  One small file at most once a week, from <host>, with no identifiers." No answer = off. This
+  keeps F0's rule that a fresh install makes zero network requests. Changeable in Settings (F14).
+- **Where the file comes from:** a static HTTPS host chosen in DESIGN.md. The URL is **fixed in the
+  extension package** — the file can't change it — and **redirects to another host are not
+  followed**. The privacy statement (F14 About) names the host and says it sees the user's IP
+  address and the time of each check.
+- **When it checks:** only when the panel opens **and** the last check was more than 7 days ago,
+  plus a **"Check now"** button — so no `alarms` permission is needed (B9). Requests carry no
+  cookies, no referrer, no query string, and no stored cache tags (`cache: "no-store"`), so nothing
+  can tell two checks from the same user apart. A tiny version file is fetched first; the full
+  file only if it is newer.
+- **Authenticity:** the file must carry a **digital signature** made with our private key, which is
+  kept offline. The extension package contains the matching public key and verifies with
+  WebCrypto (algorithm chosen in DESIGN.md from those WebCrypto supports). Unsigned or wrongly
+  signed → rejected. A checksum alone is not enough: whoever controls the host could serve a
+  matching one.
+- **Version rules:** a file **older than the copy we already have is rejected** (stops an attacker
+  re-serving an old, genuinely signed file); the file states the extension versions it works
+  with, and an incompatible file is ignored. In every rejection the last good copy stays in use.
+- **Content limits (checked after the signature):** schema check; caps on number of entries, text
+  lengths and pattern sizes; regexes length- and time-capped (F4). **Links may only point to
+  `apps.shopify.com` and `themes.shopify.com`**; any other link is dropped. All text is shown as
+  plain text (F2 rule).
+- **Web Store rule:** a remote config file is allowed when all logic is in the package; building an
+  interpreter for remote commands is not, "even if fetched as data". So the file may only hold
+  names, URLs, literal strings and bounded regexes read by fixed code — **no expression language,
+  no scripts, no selectors that trigger actions**.
+- **An update must not look like a store change:** profile snapshots keep the raw signals they
+  found (F13). Before two visits are compared, both are re-matched with the **same** app list, so
+  only real store changes show.
+- **Status shown** in Settings and About: list version and date, bundled or updated, result of the
+  last check (e.g. "rejected: signature invalid").
+- **Our publishing process (outside the extension):** every new or changed entry is tested against
+  the recorded matrix-store fixtures; the file is signed offline and published with a changelog;
+  Apache-2.0 attribution for seeded data is kept; GPL data is never added (B14, question 1).
+- **Edge cases:** offline → keep bundled/last good; malformed, unsigned, older or incompatible →
+  reject, recorded in the diagnostics log (F14).
+- **Acceptance:** a fresh install makes no request to the update host until the user opts in; a
+  file with a bad signature, an older version or a link outside the two Shopify hosts never takes
+  effect; a list update alone never produces an app change in F13.
+
+---
+
+## B7. Cross-cutting edge cases (catalogue)
+
+| Area | Case | Fallback / rule |
+|---|---|---|
+| Network | Offline / flaky | Pause job, retry with backoff, resume button; partial data kept. |
+| Network | Slow store (>10 s per page) | Timeout 30 s per request, retry; show slow-store note. |
+| Network | Redirects to another domain (store moved, or a domain per country) | Never follow silently: show the target domain, offer one-click access to it; if declined, stop with a message (same rule as F2). |
+| Shopify | Password page / B2B login wall | S5: stop, no bypass. |
+| Shopify | Bot challenge / repeated 429 | S6: stop politely, keep partial data. |
+| Shopify | Markets/currency changes mid-session | Pin market + currency at job start; never mix in one dataset. |
+| Shopify | Store returns HTML with 200 OK instead of JSON | Classified per F5 step 3 (password → S5, challenge → S6, else failed page); never read as an empty result. |
+| Shopify | Endpoint behaviour changes in future | Each endpoint behind an adapter with contract tests on recorded fixtures; a failing adapter disables only its feature. |
+| Browser | Panel closed mid-job | Job paused, resumable from IndexedDB (catalog scans within 24 h, F5). |
+| Browser | Service worker restarted | Holds no state; panel re-registers. |
+| Browser | Memory pressure on 25k+ products | Stream from IndexedDB, virtualized UI, chunked CSV generation. |
+| Browser | Storage quota exceeded | Warn at 80 %, prune old snapshots with consent, never silently drop. |
+| Browser | Disk full while saving files | Job pauses: "Free some space, then Resume"; finished parts kept (F11). |
+| Security | Server sends a non-image behind an image URL | Not saved; in the downloads-API fallback flagged afterwards, deletion is the user's choice (F11). |
+| Data | Unicode, RTL, emoji in titles | UTF-8 everywhere; tested in fixtures. |
+| Data | Huge `body_html` (100 KB+) | Kept intact in exports; truncated only in UI previews. |
+| Data | Prices as strings, zero-decimal currencies (JPY) | Never parse to float for export; format per currency only in UI. |
+| Security | Store HTML in descriptions | Sanitize before rendering; never inject into the page. |
+| Security | CSV formula injection | Analysis CSV: escape leading `= + - @`; Shopify import CSV: unchanged (would corrupt) but warn if found. |
+| Security | Malicious fingerprint file | Signature verified against the bundled public key; older versions rejected; schema validation, size and entry caps, regex length/time caps, links only to Shopify's App and Theme Stores, data-only (F15). |
+| Security | Our update host taken over or the domain lost | Without our offline private key nothing takes effect; last good copy stays (F15). |
+| Security | SVG with scripts saved from a page | Cleaned before saving (F10); previews render SVG only as an image. |
+| Security | User-written regex or CSS selector | Regex in a Worker with time and length limits; invalid selector → message (F10). |
+| Security | Our overlay on a hostile or fragile page | Closed shadow root, DOM APIs only, swallows clicks, always removed (F10). |
+| Browser | Panel closes while we've changed the page (screenshot, auto-scroll) | Undo list kept in the page; restores itself when the panel disconnects (F12; same helper for F10 auto-scroll). |
+| UX | User clicks twice / starts two jobs | One heavy job per store at a time; second request queues. |
+| UX | Tab closed during job | Fetch jobs continue; tab-bound jobs (F10 scan, auto-scroll, `blob:` saves; F12) cancel with message. |
+
+## B8. Non-functional requirements
+
+- **Performance goals (to measure in M2, not promises):** profile visible ≤ 2 s after connect;
+  UI interactions ≤ 100 ms with 25,000 products; panel memory ≤ 300 MB on a 25k store.
+- **Privacy:** no outbound requests except to the connected store, the store's Shopify image CDN
+  (thumbnails, product images, formatted descriptions), image hosts the user approved, previews
+  of image URLs the page itself already loaded (F10, visible rows only), and the optional
+  fingerprint GET (only after opt-in, F15). The F10 scan itself makes none. Verified by a
+  network-log test.
+- **Reliability:** every job ends in one of the defined final states with a report.
+- **Accessibility:** full keyboard use, visible focus, WCAG AA contrast, `aria-live` progress.
+- **Maintainability:** endpoint adapters, column catalog shared with upload tool, ≥ 80 % unit-test
+  coverage on parsers/exporters, recorded fixtures for 10+ real store types.
+- **Language:** English UI in v1; all strings in one catalog so translation is possible later.
+
+## B9. Permissions (planned) and justification
+
+| Permission | Why | When |
+|---|---|---|
+| `activeTab` | Temporary access to the store the user clicked on | Install |
+| `scripting` | Read-only probes; picker and area overlay; temporary, undoable page changes for auto-scroll and screenshots (F10, F12) | Install |
+| `sidePanel` | Main UI | Install |
+| `contextMenus` | "Scan with Store Scan" right-click item (also grants activeTab) | Install |
+| `storage`, `unlimitedStorage` | Settings; large catalogs and snapshots in IndexedDB | Install |
+| `downloads` | Save exports, images, screenshots | Install |
+| optional host permissions (`https://*/*`, `http://*/*` declared so exact sites can be asked for) | Only the exact sites a job needs, asked per job, **removed after the job** unless the user chose to remember them (F11); never requested as a wildcard | Runtime |
+
+**Deliberately not requested:** `tabs` (would show "Read your browsing history"), `<all_urls>`
+content scripts, `debugger`, `offscreen` (not needed in v1), `webRequest`, `alarms` (F15 checks
+for updates when the panel opens instead).
+Manifest: `minimum_chrome_version: "116"`, `incognito: "not_allowed"`.
+
+## B10. Data model (summary)
+
+Store(domain, myshopifyDomain, name, country, baseCurrency, profileSources, firstSeen, lastScan) ·
+Snapshot(id, store, kind: profile|catalog|collection, collectionHandle?, market, currency,
+currencyConfirmed, locale, source, extensionVersion, startedAt, finishedAt, status, report, pinned,
+recordIds[] → shared product records stored once by content hash) · Product(id, handle,
+title, bodyHtml, vendor, type, tags, createdAt, publishedAt, updatedAt, options[], images[],
+collections[]) · Variant(id, productId, title, options[], sku, barcode?, price, compareAtPrice,
+available, grams, requiresShipping, taxable, imageId) · Image(id, src, width, height, alt, position,
+variantIds[], origin: catalog|page) · SavedFile(imageId, localPath (name actually used), status, reason, contentType,
+bytes, width, height, sha256, sourceUrl, rewrittenUrl?, ruleId?, jobId, part) ·
+HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, productsCountReported, productsLoaded, foundVia: list|menu|sitemap, locale) ·
+Job(id, type, scope, state, progress, cursor, errors[]) · AppMatch(appId, confidence, evidence[]) ·
+Fingerprint(version, publishedAt, compatibleExtensionVersions, signature, source: bundled|updated,
+lastCheck {time, result}, apps[], themes[]) · ProfileSnapshot adds (rawSignals[], fingerprintVersion) ·
+Settings(schemaVersion, values — F14 table) ·
+JobSettings (copy pinned at job start, F14) · DiagnosticEntry(time, area, message, storeDomain?) —
+max 1 MB, 7 days.
+
+## B11. Test strategy and acceptance
+
+- **Store matrix** (to collect before coding; real public stores + our dev store): Dawn-based small
+  store, large store (> 25k products), multi-market store, **multi-language store (language
+  prefix)**, store with a product of **250+ variants** (truncation), password-protected store,
+  headless (Hydrogen) store, store behind a bot challenge, store that **redirects to a per-country
+  domain**, store in a **zero-decimal currency (e.g. JPY)**, **site with a Shopify Buy Button**,
+  non-Shopify WordPress/WooCommerce site, RTL/Unicode store, store with zero products.
+- **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
+- **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
+  in-extension validator, if reused); headers and value formats match the locked aansa-dev sample
+  export byte for byte; one full re-import into aansa-dev per milestone that touches export.
+- **Privacy check:** automated test that the extension makes no request outside the allowed set.
+- **Manual QA script** per flow, run in a clean Chrome profile.
+
+## B12. Revision log (changes later flows forced on earlier ones)
+
+| # | Found while writing | Change made |
+|---|---|---|
+| R1 | F5: store-reported product count can be wrong | F2 labels counts "store-reported"; F5 stop rule ignores them. |
+| R2 | F8 needs product → collection membership | F6 builds membership lazily, only when a feature asks. |
+| R3 | F10 page images and F9 catalog images overlap | One Image entity with `origin`; dedupe by normalized URL. |
+| R4 | F4: apps often load only on product pages | F4 also scans static HTML of a product page → needs one handle from F5 page 1, so F4 finishes after F5 starts. **Superseded by R34.** |
+| R5 | F11: host-permission prompt needs a user click | Ask before the job starts (pre-flight host list), never mid-job. |
+| R6 | F1: activeTab lost on cross-origin navigation | Global "Disconnected — click icon to reconnect" state used by all flows. |
+| R7 | F12 needs the tab visible | Jobs declare `needsVisibleTab`; scheduler pauses them on tab switch. |
+| R8 | F2: user can change market mid-session | F5 pins market + currency at job start; F13 never compares mixed-currency snapshots. |
+| R9 | Research: auto-open panel on icon click skips activeTab | F1 opens the panel from `action.onClicked`; added shortcut + right-click entry points. |
+| R10 | Research: `debugger` can't be optional | F12 high-fidelity mode removed; B9 lists it as never requested. |
+| R11 | Research: offscreen docs can't download; panel can do everything | Offscreen removed from v1; P7 "pause when panel closes" is now the only lifecycle rule. |
+| R12 | Research: `permissions.request` must run before any `await` in a click | F11 pre-flight host check runs synchronously inside the Start button handler. |
+| R13 | Research: products.json and `.js` both cut variants at 250, silently | F5 truncation check + Storefront GraphQL fallback; F8 report lists truncated products. |
+| R14 | Research: Shopify's 2026 bot rules (429 Retry-After 60, 430) | F5 concurrency lowered to 2–4; 430 added to S6; spike to measure browser-side behaviour. |
+| R15 | Research: atom feed may expose B2B-restricted products | Atom excluded from F5-FB on purpose. |
+| R16 | Research: image alt mostly absent from products.json | F8/F9 alt only where exposed; never generated. |
+| R17 | Research: Hydrogen proxies `/api/{v}/graphql.json` | S4 headless stores get a real catalog path instead of "not supported". |
+| R18 | Research: CSV header names disagree across Shopify's own sources | F8 locks headers to a real aansa-dev export in M0. |
+| R19 | Research: sitemap has `lastmod` per product | F13 can refresh only changed products (cheap re-scan) — added to backlog. |
+| R20 | Review of F1: `/meta.json` was called on every connected site | F1 probes the page first; non-Shopify sites get no request at all (B5 S2). |
+| R21 | Review of F1: S0 relied on reading URLs we can't read without `tabs` | S0/S1 detected from Chrome's injection refusal; unknown errors default to S1. |
+| R22 | Review of F2: the page controls `window.Shopify` | Probe treats it as untrusted: listed fields only, type/length checks, try/catch, time budget, plain data. |
+| R23 | Review of F2: Buy Button sites look like headless stores | Buy Button SDK alone is not a store signal; new S2 label; no `/meta.json` call. |
+| R24 | Review of F2: admin and theme editor showed "not Shopify" | Special-case messages pointing to the storefront. |
+| R25 | Review of F2: redirects to another domain fall outside our access | Show domain, one-click access or stop. **Also changed B7**, which said "follow once". |
+| R26 | Review of F2: store-written text could carry HTML | Always displayed as plain text. |
+| R27 | Review of F2: "store age hint" implied a founding date | Renamed "oldest product date". |
+| R28 | Review of F2: revisits started from nothing | Saved profile shown at once with "as of", then refreshed; differences go to F13. |
+| R29 | Review of F3: customised themes keep their base name | Label "Reports itself as …", never "is …". |
+| R30 | Review of F3: no public Theme Store id list exists | We maintain the theme list (now named in F15); no link until an id is in it; "update available" only if checked ≤ 60 days ago. |
+| R31 | Review of F3: preview and development themes aren't live | Any role other than `main` → "Not the live theme (role: X)". |
+| R32 | Review of F3: theme A/B tests vary by visitor | Footnote "Theme served to this browser". |
+| R33 | Review of F3: themes outside the Theme Store could look suspicious | Neutral label "Installed outside the Theme Store". |
+| R34 | Review of F4: app detection waited for F5 for a product page | Product/collection URLs come from page links or the sitemap; F4 runs without a catalog load. Supersedes R4. Page count corrected to "up to 3". |
+| R35 | Review of F4: back-office apps are invisible | "Only apps that add code to the storefront can be detected" always shown with results. |
+| R36 | Review of F4: scripts loaded then removed were missed | Resource Timing added as signal 1b. |
+| R37 | Review of F4: some apps load late | Automatic second pass after 10 s + "Scan again" button. |
+| R38 | Review of F4: cookie banners hold back apps | Never accept a banner for the user; show a notice and rescan after they accept. |
+| R39 | Review of F4: pixels moving into Shopify's sandboxed frames | Signal 6 lists pixel iframe addresses as "App pixel" evidence. |
+| R40 | Review of F4: Shopify's own apps looked third-party | "by Shopify" label; DB entries gain a `maker` field. |
+| R41 | Review of F4: global checks read page-controlled values | Existence check only (`name in window`), per R22. |
+| R42 | Review of F4: "grow the DB" had no defined path | User-initiated export of unrecognised signals; nothing sent automatically. |
+| R43 | Review of F4: sites it runs on were undefined | Shopify stores only; headless results labelled "Limited". |
+| R44 | Review of F4: weak matches would cause false change alerts | F13 app changes use High/Medium only. **Also changed F13.** |
+| R45 | Review of F5: products.json prices carry no currency | Step 0 currency check via `/cart.js` in the same request mode; otherwise "Currency not confirmed". **Also changed F2** (three currencies shown separately) **and F8** (file names, warning). |
+| R46 | Review of F5: cookie use was undecided | New principle **P9**: no cookies on any store request — public view only. |
+| R47 | Review of F5: page shifts can silently skip products | Optional "Verify completeness" against the product sitemap. |
+| R48 | Review of F5: parallel paging needed a page count we don't trust | Store-reported count is a planning hint only; keep paging past it. |
+| R49 | Review of F5: 200 OK HTML pages looked like an empty store | Response check; password → S5, challenge → S6. **Also changed B5 and B7.** |
+| R50 | Review of F5: jobs could add up past the request limit | One limiter per host shared by all jobs. |
+| R51 | Review of F5: fallbacks could cost thousands of requests unannounced | Estimate shown and consent needed above 50 requests. |
+| R52 | Review of F5: barcode enrichment costs one request per product | Time estimate; ask above 1,000 products; suggest enriching a subset. |
+| R53 | Review of F5: late resumes mix old and new pages | Resume only within 24 h; report shows scan start/finish. |
+| R54 | Review of F5: four sources, four data shapes | One converter per source; `source` recorded per product; money as exact decimal strings. |
+| R55 | Review of F5: sorting by id lost the store's order | "Store order" kept. **Also changed F7** (new sort). |
+| R56 | Found while applying R54: `.js` minor units for zero-decimal currencies are unknown | Prices from `.js` marked "price unconfirmed" until a new M0.5 spike settles it. |
+| R57 | Review of F6: collections didn't follow F5's request rules | Same rules: no cookies, shared limiter, response check, resume window, consent above 50 requests. |
+| R58 | Review of F6: the membership map can cost hundreds of requests | Cost estimate and consent before building it. |
+| R59 | Review of F6: collection loads discarded full product data | Merged into the catalog; one collection loads without a full catalog. **Also changed F5** (report lists products found only via collections). |
+| R60 | Review of F6: `products_count` is store-reported | Hint only; report shows it beside what was loaded. |
+| R61 | Review of F6: automated collections can't be migrated | Export-dialog warning that Shopify's import creates manual collections. |
+| R62 | Review of F6: "Collection" column default and "most specific" undefined | Default none; "most specific" = smallest by product count, ties alphabetical. |
+| R63 | Review of F6: no way to export the collection list | Collections export (CSV/JSON). **Also changed F8** (format 4, export-dialog contents) **and B10.** |
+| R64 | Review of F6: translated stores may change titles and handles | Language labelled on every dataset; migrations recommend the root; new M0.5 spike. |
+| R65 | Review of F6: the merchant's collection order was lost | "Collection order" sort. **Also changed F7.** |
+| R66 | Review of F6: collections found via menu/sitemap may be unpublished | Labelled by how found; 404 = "not published", not an error. |
+| R67 | Review of F7: filtering a half-loaded catalog misleads | Partial-results banner; "Load catalog" button with estimate. |
+| R68 | Review of F7: `available` ≠ in stock | Label "Available to buy", never "In stock". **Also changed F13** (change wording) **and B13b** (variant matrix). |
+| R69 | Review of F7: product price undefined for multi-price products | Lowest variant price + range; filter matches any variant. |
+| R70 | Review of F7: "on sale" and discount undefined; messy compare-at data | compare-at > price > 0 per variant; product discount = highest variant discount. |
+| R71 | Review of F7: prices shown without currency | Currency (or "not confirmed") on every price, filter and stat; floats never in exports. |
+| R72 | Review of F7: descriptions can carry tracking images | Plain text default; formatted view sandboxed, images only from Shopify CDN and the store. |
+| R73 | Review of F7: full-size thumbnails; Shopify CDN not allowed by B8 | Small thumbnail sizes, visible rows only. **Also changed B8** (store's image CDN allowed). |
+| R74 | Review of F7: bestseller fetch ignored request rules; scope undefined | F5 request rules; first page by default; more on request. |
+| R75 | Review of F7: exact-match search fails on accents and non-Latin titles | Case/accent-insensitive, Unicode-normalised search. |
+| R76 | Review of F7: "new products per month" implied launches | Renamed "Products created per month (store's records)"; median definition stated. |
+| R77 | Review of F7: selection after rescan undefined | Kept by product id; removed products drop out with a notice. |
+| R78 | Review of F8: "target store currency" was unknowable | Always state data currency; optional "Target store currency" field for a real check. |
+| R79 | Review of F8: import can overwrite the target store's products | Matching-handles warning; recommend upload-tool dry run first. |
+| R80 | Review of F8: descriptions link back to the source store | Links and images pointing at the source domain counted and listed in `report.txt`; no rewriting. |
+| R81 | Review of F8: images hosted by the source; > 5000 px rejected by Shopify | Oversized images flagged; report suggests F9 first. **Also changed F9** (scope "products in this export"). |
+| R82 | Review of F8: only headers were locked, not value formats | Lock both from the aansa-dev sample. **Also changed M0 and B11.** |
+| R83 | Review of F8: no gate on exporting incomplete data | "Export anyway" required; affected products listed. |
+| R84 | Review of F8: `report.txt` undefined | Contents defined. |
+| R85 | Review of F8: Shopify breaks if a product's rows are separated | Fixed row order; never re-sorted. |
+| R86 | Review of F8: analysis CSV columns undefined | Columns follow F7 definitions. |
+| R87 | Review of F8: very large exports | Built in a Worker, streamed from IndexedDB. |
+| R88 | Review of F8: validation only in tests | Reuse upload-tool validator in the extension if it has no Node-only deps. **Also changed B4, M0.** |
+| R89 | Review of F9: "original size" can't be promised; URL extension unreliable | "Largest size the store's CDN serves"; file type from `Content-Type` + first bytes. |
+| R90 | Review of F9: image downloads had no request rules | No cookies; Shopify image CDN limiter max 6; store-domain images share the store limiter. **Also changed F5** (shared limiter note). |
+| R91 | Review of F9: big jobs started unannounced | Count, size and time estimate; ask above 500 images; copyright reminder. |
+| R92 | Review of F9: "stored once" left product folders incomplete | Default: download once, write into every folder; "store once" optional. |
+| R93 | Review of F9: names that break on Windows | Windows-safe sanitizer, 150-char paths, Unicode kept. **Written into F11** (shared with F10). |
+| R94 | Review of F9: conversion loses transparency and animation | Background colour (default white); animated saved unconverted; never enlarge; metadata loss stated. **Written into F11.** |
+| R95 | Review of F9: resume can't continue a half-written ZIP | Finished parts kept; only the part in progress restarts. |
+| R96 | Review of F9: ZIP limits of 65,535 files / 4 GB | Library must write Zip64. **Written into F11; also changed B4** and a new M0.5 spike. |
+| R97 | Review of F9: videos and 3D models silently absent | "Images only" stated in dialog and manifest. |
+| R98 | Review of F9: manifest too thin | Local path, status + reason, type, bytes, SHA-256, variant options. **Also changed B10** (SavedFile). |
+| R99 | Review of F9: what refusing access means was unstated | Message shown before asking. **Also changed F11.** |
+| R100 | Found while applying R90/R99: unknown whether Shopify's image CDN lets the panel read images without host access | New M0.5 spike; decides whether image jobs prompt at all. |
+| R101 | Review of F10: sizes "measured in offscreen" contradicted R11 (no offscreen in v1) | Sizes from loaded images; unknown measured on request in a Worker; "size unknown" never hidden by filters. |
+| R102 | Review of F10: scan network behaviour undefined | Scan makes zero requests; saving uses per-host limiters, 30 s timeout, ask above 100 MB, no cookies. |
+| R103 | Review of F10: sign-in and hotlink-protected images had no fallback | Reason listed; no header faking; "Save the way 'Save image as' does" via Chrome's downloader. **Also changed P9** (the one user-chosen exception) **and F11** (spike now covers cookies). |
+| R104 | Review of F10: `srcset`/`<picture>` sizes listed as separate images | One entry per image, largest candidate, alternates kept; content compared only at save time. |
+| R105 | Review of F10: auto-scroll had only a stop button | Never clicks; stops on user input, 60 s, 200 screens or no growth; restores position; pauses on tab switch. |
+| R106 | Review of F10: picker and area overlay could break the page | Click-swallowing layer, closed shadow root, DOM APIs only, always removed. **Also changed B7.** |
+| R107 | Review of F10: user regex and selectors could freeze or misfire | Regex in a Worker with limits; http(s) results only; hosts pre-flighted; one-sample test; invalid selector message. **Also changed B7.** |
+| R108 | Review of F10: saved SVGs can run scripts | SVGs cleaned; sprites resolved; previews as images only. **Also changed B7.** |
+| R109 | Review of F10: page data not treated as untrusted | Accepted schemes and length caps; `data:`/`blob:` 20 MB caps; 3 s budget with coverage report; pseudo-elements and `image-set()` covered. **Also changed B7** (`blob:` saves are tab-bound). |
+| R110 | Review of F10: previews broke the privacy rule | Previews only for URLs the page loaded, visible rows only. **Also changed B8** and a new M0.5 spike (cookie-less previews). |
+| R111 | Review of F10: list meaning after page changes; hidden images | Page URL and scan time shown; "Page changed — rescan"; selection kept; hidden images labelled; "visible" defined. |
+| R112 | Review of F11: granted site access stays forever | Exact sites only, never wildcards; removed after the job unless remembered. **Also changed F14** (Site access list with Revoke), **B9 and B10** (HostGrant). |
+| R113 | Review of F11: Downloads folder only; 2 GB split | "Save to a folder you choose", written straight to disk, if the new M0.5 spike passes; downloads API otherwise. |
+| R114 | Review of F11: one-by-one mode untracked; Chrome renames clashes | Max 3 at once, tracked to the end; manifest records the name Chrome used and failure reasons; "Retry failed". **Also changed B10.** |
+| R115 | Review of F11: blob URL released too early breaks downloads | Released only after Chrome reports the end; one ZIP part in memory; part restarts on resume. |
+| R116 | Review of F11: a `.jpg` URL can return any file | Type and first bytes must be an image; otherwise not saved. **Also changed B7.** |
+| R117 | Review of F11: naming templates undefined | Variables per source, empty-field fallback, decoded original names, extension from actual type. |
+| R118 | Review of F11: conversion edge cases | No re-encode for same format; undecodable or oversized images saved unconverted; default quality 90 %; SVG default width. **Also changed F14.** |
+| R119 | Review of F11: jobs mixed in one folder | One folder per job. |
+| R120 | Review of F11: no manifest for page-image jobs; reports not shared | F10 manifest defined; one shared job report. **Also changed B10.** |
+| R121 | Review of F11: insecure `http://` images | New M0.5 spike; one `https://` retry if blocked. |
+| R122 | Review of F11: free disk space can't be checked | Estimate says so; full disk pauses the job. **Also changed B7.** |
+| R123 | Found while applying R116: the downloads-API fallback can't inspect a file before Chrome saves it | Non-image files flagged afterwards; deleting them is the user's choice. |
+| R124 | Review of F12: the side panel narrows the page being captured | Capture width stated; warning below 1,280 px; new M0.5 spike (capture with panel closed). |
+| R125 | Review of F12: panel closing mid-capture left the page changed | In-page undo list restores on disconnect; overlay hidden before every frame. **Also changed F10** (auto-scroll uses it) **and B7.** |
+| R126 | Review of F12: screen scaling unhandled | Scale measured per capture and recorded; "1× size" option; parts split by real pixels. |
+| R127 | Review of F12: stitching seams | Smooth scroll off; actual position used; scroll-hijack fallback; restart once if the page shifts above. |
+| R128 | Review of F12: sticky-on-scroll headers and first-frame banners | Re-checked every frame; "hide fixed elements in every frame" option; never click consent banners. |
+| R129 | Review of F12: slow captures without estimate | Time estimate and progress; retry on Chrome's limit; stop on user input; pause when minimised. |
+| R130 | Review of F12: "pause animations" overpromised | CSS paused and restored; script animations, videos and parallax limits stated. |
+| R131 | Review of F12: element and area modes undefined | Tall elements scroll-captured and cropped; big areas via full page then crop. |
+| R132 | Review of F12: memory on long pages | Stitched into parts as frames arrive; 100-screen cap; 16,384 px parts until the spike. **Also changed F14.** |
+| R133 | Review of F12: screenshots can show personal data | Saved straight to file; not in history unless chosen; never leaves the browser. |
+| R134 | Review of F12: output undefined | F11 naming; PNG default, JPG suggested above 20 MB; optional caption strip; copy to clipboard. **Also changed F14.** |
+| R135 | Review of F13: a scan with gaps made products look removed | "No longer public" only between two complete scans; otherwise "not seen (scan had gaps)". |
+| R136 | Review of F13: comparability checked currency only | Also market, language, source, extension version; common fields only; unconfirmed currency labelled. **Also changed B10.** |
+| R137 | Review of F13: matching undefined | By id; "handle renamed"; same-handle re-creation noted. |
+| R138 | Review of F13: "changed" undefined; `updated_at` misleading | Change table per variant; exact text price comparison; `updated_at` alone never reported. |
+| R139 | Review of F13: snapshots fill storage | Unchanged records stored once; size shown; meter; pinning; no deletion without asking. **Also changed B10.** |
+| R140 | Review of F13: theme/app changes need per-visit records | Automatic profile snapshots; catalog snapshots never automatic. **Settles open question 4 (B14).** |
+| R141 | Review of F13: "removed" overstated what we know | "No longer public" / "Newly public" wording; time window stated. **Also changed B13b** (change badge follows the same rules). |
+| R142 | Review of F13: comparison CSV undefined | Columns defined; analysis-CSV safety rules; JSON too. |
+| R143 | Review of F13: history is a browsing record; lost on uninstall | History on/off setting, delete one/all, export/import backup, uninstall warning. **Also changed F14.** |
+| R144 | Review of F13: large comparisons could freeze the panel | Runs in a Worker with progress; summary first. |
+| R145 | Review of F14: settings could undo safety limits | Hard limits (store 4, CDN 6, other sites 4); settings only gentler; confirmation dialogs can't be turned off. **Also changed F5.** |
+| R146 | Review of F14: storage location unstated | `chrome.storage.local` only, never sync; move via export/import. **Also changed B4.** |
+| R147 | Review of F14: imported settings are untrusted | Schema, size cap, values clamped, URL-rule checks; site access, folders and history never imported. |
+| R148 | Review of F14: settings scattered across flows | F14 is the single table: default, allowed range, owning flow. |
+| R149 | Review of F14: no reset; safety changes silent | Reset all or per section; changed safety choices shown where they matter. |
+| R150 | Review of F14: settings changing mid-job | Jobs pin their settings; report lists them. **Also changed B10** (JobSettings). |
+| R151 | Review of F14: extensions can't set their own shortcut | Show current shortcut or "none assigned"; button opens Chrome's shortcut page. |
+| R152 | Review of F14: "log locally" undefined | Local diagnostics log (1 MB, 7 days, no page/product data or cookies), view/export/clear. **Also changed F15 and B10.** |
+| R153 | Review of F14: no version, privacy statement or licence credits | About section incl. Apache-2.0 attribution and first-run notice link. **Also changed M6.** |
+| R154 | Review of F15: a checksum can't stop a malicious file | Signed file; public key bundled, private key offline. **Also changed B7.** |
+| R155 | Review of F15: update host undecided; it sees IPs | Static HTTPS host chosen in DESIGN.md; URL fixed in the package; no cross-host redirects; host named in the privacy statement. |
+| R156 | Review of F15: default undecided; "on" broke F0's zero-request rule | Off until opt-in on the welcome page. **Also changed F0, F14, P3 and B8.** |
+| R157 | Review of F15: schedule needed the `alarms` permission | Check on panel open after 7 days + "Check now"; no cookies, referrer or cache tags; version file first. **Also changed B9** (`alarms` not requested). |
+| R158 | Review of F15: replayed old files; incompatible formats | Older versions rejected; compatibility declared; last good copy kept. |
+| R159 | Review of F15: a tampered file could inject phishing links | Entry, length and pattern caps; links only to `apps.shopify.com` / `themes.shopify.com`; plain text. **Also changed B7.** |
+| R160 | Review of F15: list updates looked like store changes | Raw signals kept per visit; both visits re-matched with the same list. **Also changed F4, F13 and B10.** |
+| R161 | Review of F15: no publishing process | Test against matrix fixtures, sign offline, changelog, attribution kept, no GPL data. |
+| R162 | Review of F15: list version and update result invisible | Shown in Settings and About. **Also changed B10.** |
+| R163 | Consistency pass: stale wording left by later decisions | B0 (opt-in), B1 (collections export, element screenshots), P4 (parallel-request caps), P5 (access removed after job), B3 ("largest size available", "availability", "recently added"), B4 (diagram labels, ZIP split), F2 (revisit needs history; currency only from F5 step 0), F5 (`report.txt`, full limiter list), F8 (Status "Active" setting), B7, B9 (`scripting` justification). |
+| R164 | Consistency pass: F11 bullets broken by earlier edits | Windows-name rules and host-permission rules re-nested; no content change. |
+| R165 | Consistency pass: F6 recommends scanning the root, but nothing let the user choose | F5 Load dialog: "As you're viewing" (default) or "Store default (root)"; pinned per job. **Also changed F2.** |
+| R166 | Consistency pass: "history off" left loaded data undefined | No snapshots; catalog data deleted 24 h after last use (F13). |
+| R167 | Consistency pass: spikes labelled M0.5, M1 and M5; "1–2 days" for 19 spikes | One numbered M0.5 list grouped by area, each spike half a day at most; matrix checks listed separately. **Also changed F10, F11, F12.** |
+| R168 | Consistency pass: store matrix lacked stores the spikes need; F15 signing had no milestone | Matrix adds multi-language, 250+ variants, per-country redirect, JPY, Buy Button sites (B11); M3 adds signing and publishing. |
+| R169 | Sign-off by the user (2026-12-10) | Version 1.0. Later changes are logged here from R170. |
+
+## B13. Milestones (after SRS sign-off)
+
+| M | Deliverable | Done when |
+|---|---|---|
+| M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats) | User approves |
+| M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
+| M1 | Skeleton, side panel, F1 connect, F2 profile, F3 theme | All page states S0–S6 shown correctly on matrix stores |
+| M2 | F5 catalog, F6 collections, F7 browser, F8 CSV/JSON export | Exports validate + re-import on aansa-dev |
+| M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
+| M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
+| M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |
+| M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
+
+**M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
+the answer):
+
+- **Chrome platform**
+  1. Does `permissions.request` work from the side panel? (F11)
+  2. Does `fetch` from the panel to the store work under activeTab, without cookies? (F5, P9)
+  3. Does `downloads.download` of a cross-origin URL work without host access, and does Chrome's
+     downloader send the user's cookies? (F10, F11, P9)
+  4. Can the panel download a 1 GB ZIP from a blob URL? (F11)
+  5. Can the side panel use `showSaveFilePicker` / `showDirectoryPicker` and write large files
+     straight to the chosen folder? (F11)
+  6. Does Chrome block `http://` image fetches or downloads from the panel? (F11)
+  7. Is the PDF viewer refused like other restricted pages? (B5, S0)
+- **Shopify data**
+  8. Does a browser-side scan at 2–4 parallel requests trigger 429/430, and do requests without
+     cookies get limited more often? (F5)
+  9. Does tokenless Storefront GraphQL work from the panel, on a normal and a Hydrogen store? (F5-FB)
+  10. Does a market prefix or `?currency=` change `products.json` prices? (F2)
+  11. Does `/cart.js` (no cookies) report the same currency as the `products.json` prices? (F5 step 0)
+  12. In what order does `products.json` return products? (F5 step 4)
+  13. How do `.js` integer prices map for zero-decimal currencies (JPY)? (F5 converters)
+  14. Does a language prefix (e.g. `/fr/`) translate `products.json` / `collections.json` titles and
+      handles? (F6)
+- **Images and files**
+  15. Can the panel read images from Shopify's image CDN without host permission (CORS headers)?
+      (F9)
+  16. Which ZIP library (client-zip, fflate, …) writes Zip64 while streaming, and what memory does
+      it use on 5,000 images? (F11, B4)
+  17. Can panel previews of any-site images load without cookies? (F10)
+- **Screenshots**
+  18. Can a capture keep running with the side panel closed, so the page isn't narrowed? (F12)
+  19. What canvas size limits apply when stitching (sets the part height)? (F12)
+
+**Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
+pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).
+
+## B13b. Idea backlog (beyond both extensions), prioritised
+
+**Should (v1.1, after the core is solid)**
+| Idea | Value | Note |
+|---|---|---|
+| Change badge on revisit ("14 prices changed since your last scan") | Competitor monitoring with zero effort | Uses F13 snapshots and F13's comparability rules (no badge from a scan with gaps); local only |
+| Compare two stores side by side | Pricing, catalog size, apps, theme at a glance | Same currency required |
+| Variant matrix (e.g. size × colour grid of "available to buy") | See which variants can't be bought | From `available` per variant (F7 definition) |
+| Price histogram, discount distribution, vendor/type/tag clouds | Fast catalog insight | F7 stats panel |
+| XLSX export; WooCommerce CSV | Analysts; migrations away from Shopify | Library choice in DESIGN.md; WooCommerce confirmed for v1.1, not v1 (B14 Q3) |
+| "Send to upload tool" export (CSV + manifest in its library format) | One-step migration into our own pipeline | Shares columns.ts |
+| Image SEO audit (missing alt %, oversized images) | Competitor/own-store audit | From catalog + page scan |
+| Homepage section inventory (which theme sections a store uses) | Theme cloning research | Section ids in HTML — check on matrix stores first |
+| Cheap re-scan using sitemap `lastmod` | Refresh only changed products | Sitemap seen live with `lastmod` |
+| Third-party script weight (count, bytes, domains) | Speed audit next to app list | Resource Timing via MAIN probe |
+
+**Later (v2)**
+| Idea | Note |
+|---|---|
+| Batch scan a list of store URLs | Needs a host permission per domain (user-approved list) and strict rate limits |
+| Scheduled re-scans | `chrome.alarms` + persistent host permission; still local |
+| Translations of the UI | Strings already in one catalog |
+
+**Won't do (protects users and us)**
+| Idea seen in other tools | Why not |
+|---|---|
+| "Estimated revenue / sales" numbers | Invented figures — breaks P1 |
+| Stock discovery via add-to-cart quantity tricks | Abuses the store's cart; manipulative |
+| Email / phone harvesting from stores | Spam enabler, privacy law risk |
+| Review scraping | Third-party content, app terms |
+| Password, login, CAPTCHA or bot-wall bypass | Unauthorised access |
+| Sending visited stores to any server | Breaks local-first decision |
+
+## B14. Open questions (to settle during review)
+
+1. ~~Fingerprint DB: seed from the Apache-2.0 `shopify_app_detector` list?~~ **Settled during
+   review (F4, F15, R161):** seed from the Apache-2.0 list (~300 apps) with attribution, verify the
+   top 50 by hand on matrix stores, never copy GPL data.
+2. ~~Shopify CSV default?~~ **Settled during review (F8, R18, R82):** current headers and value
+   formats locked from a real aansa-dev export; legacy headers as an option.
+3. ~~Should exports also support WooCommerce CSV?~~ **Decided 2026-12-10 (user):** later, in v1.1
+   (stays in the B13b backlog); v1 exports only for Shopify and analysis.
+4. ~~Snapshot retention default (5?) and whether to auto-snapshot on every visit.~~ **Settled in
+   F13 (R140):** retention 5 catalog snapshots per store (setting, pinning exempt); profile
+   snapshots automatic on each visit, catalog snapshots never automatic.
+5. ~~Do we ever want a team-shared library?~~ **Decided 2026-12-10 (user):** no — stay fully
+   local; teammates share exports and history backups as files (F8, F13).
+6. ~~Web Store single-purpose risk~~ **Decided 2026-12-10 (user):** one extension, framed as "Save
+   a website's content: Shopify product data, images and screenshots". Split the image and
+   screenshot tools into a second extension sharing the same code only if Web Store review rejects
+   it. (Not a v1 blocker — team-first.)
+7. ~~Should big image jobs keep running when the panel is closed?~~ **Decided 2026-12-10 (user):**
+   no — v1 pauses and resumes (P7); no offscreen document. "Save to a folder you choose" (F11)
+   reduces the need if its spike passes.
+
+**No open questions remain.** Everything still unknown is a numbered M0.5 spike or a store-matrix
+check (B13).
+
+## B15. Sources (checked 2026-12-10)
+
+- Chrome: activeTab — developer.chrome.com/docs/extensions/develop/concepts/activeTab · side panel
+  — …/reference/api/sidePanel · service worker lifecycle — …/concepts/service-workers/lifecycle ·
+  offscreen — …/reference/api/offscreen · downloads — …/reference/api/downloads · permissions —
+  …/reference/api/permissions · tabs.captureVisibleTab — …/reference/api/tabs · debugger —
+  …/reference/api/debugger · Chromium `extension_action_runner.cc` (panel click skips activeTab).
+- Web Store: MV3 remote-code rules — developer.chrome.com/docs/webstore/program-policies/mv3-requirements
+  · quality/single purpose — …/program-policies/quality-guidelines · Limited Use —
+  …/program-policies/limited-use · user-data FAQ — …/program-policies/user-data-faq.
+- Shopify: Ajax API (250-variant cap, no hard rate limit) — shopify.dev/docs/api/ajax · product
+  `.js` fields — shopify.dev/docs/api/ajax/reference/product · pagination depth (25,000) —
+  shopify.dev/docs/storefronts/themes/best-practices/performance/limit-pagination-depth · bot
+  rules / 430 — shopify.dev/changelog/posts/bots-and-agents-should-identify-themselves-via-web-bot-auth
+  · Hydrogen routes — shopify.dev/docs/storefronts/hydrogen/request-handlers · tokenless Storefront
+  API — shopify.dev/docs/storefronts/headless/building-with-the-storefront-api · CSV columns and
+  15 MB limit — help.shopify.com/en/manual/products/import-export/using-csv and …/import-products ·
+  common import issues — …/import-export/common-import-issues · sitemap —
+  help.shopify.com/en/manual/promoting-marketing/seo/find-site-map.
+- App fingerprints: github.com/feracommerce/shopify_app_detector (Apache-2.0);
+  github.com/enthec/webappanalyzer (GPL-3.0, reference only).
+- Observed live (not documented): `/meta.json` keys, products.json field list, sitemap structure,
+  429 with Retry-After 60 on server-side requests.
