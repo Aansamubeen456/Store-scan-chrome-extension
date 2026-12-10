@@ -1,11 +1,14 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.0 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10.**
+**Version:** 1.2 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10**
+(v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
+review found (R173–R183).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
 **Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
-(R163–R168) · open questions all settled (B14) · signed off (R169).
+(R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
+(R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -88,7 +91,8 @@ permission to copy; product text and photos are the owner's copyright.*
 - `openPanelOnActionClick: true` makes the toolbar click toggle the panel **without granting
   activeTab** (Chromium returns before granting tab permissions). So we must **not** use it: the
   service worker handles `action.onClicked` and calls `sidePanel.open({tabId})` (needs a user
-  gesture; Chrome 116+). Buttons inside the panel never grant activeTab.
+  gesture; available since Chrome 116 — our minimum is 142, F1). Buttons inside the panel never
+  grant activeTab.
 - activeTab is granted by toolbar click, keyboard shortcut (`commands`), context-menu item; kept on
   same-origin navigation; lost on navigation to another origin or tab close; never on chrome:// or
   the Web Store.
@@ -100,18 +104,21 @@ permission to copy; product text and photos are the owner's copyright.*
 - `chrome.storage.local` is 10 MB → settings only (never `chrome.storage.sync`, F14); catalogs go
   to IndexedDB with `unlimitedStorage`.
 - In-memory Blob limit ≈ 2 GB on 64-bit desktop (overflows to disk after) → ZIPs stream, and are
-  split into parts when saved through the downloads API (F11).
+  split into parts below ~2 GB on every route (F11, R181).
 
-**Recommended stack (to confirm in DESIGN.md):** TypeScript, Vite-based MV3 build (WXT or CRXJS),
-Preact or React for the panel, IndexedDB via a small wrapper, streaming ZIP library (fflate or
-client-zip — must write Zip64, F11), Vitest, ESLint, Prettier — matching `shopify-upload-tool` conventions.
+**Stack (decided in DESIGN.md D1–D11, R171):** TypeScript (strict); plain Vite 8 with a
+hand-written manifest; React 19 + TanStack Virtual for the panel; `idb` for IndexedDB; zip.js
+(streaming, writes Zip64, run in our own Worker); DOMPurify; Ed25519 signatures via WebCrypto; the
+app list hosted on GitHub Pages; Vitest + Playwright; ESLint, Prettier — matching
+`shopify-upload-tool` conventions.
 
 **Reuse:** the Shopify CSV column catalog from
 `D:\Personal projects\shopify-upload-tool\packages\core\src\headers\columns.ts` (current template
 names + legacy aliases, metafield and Markets header parsers). Both tools must agree on columns;
-our exports are verified with that repo's `npm run cli -- validate file.csv`. If its
-`packages/core` validator has no Node-only dependencies, the extension runs that same validator
-before download (F8); DESIGN.md records the check.
+our exports are verified with that repo's `npm run cli -- validate file.csv`. **Checked
+(DESIGN.md D11):** its validation code (16 files in `packages/core`) needs only `csv-parse`, whose
+browser build replaces the Node one, so the extension runs that same validator before download
+(F8).
 
 ## B5. Page states (the first thing every flow checks)
 
@@ -134,17 +141,21 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 
 ### F0 — Install and first run
 - **Trigger:** extension installed / updated.
-- **Steps:** set default settings; seed bundled fingerprint DB into IndexedDB; on install open a local
-  welcome page (no external URL) with the usage notice (B1), a 3-step how-to, and the opt-in
-  question for app-list updates (F15; no answer = off).
+- **Steps:** on install open a local welcome page (no external URL) with the usage notice (B1), a
+  3-step how-to, and the opt-in question for app-list updates (F15; no answer = off). Default
+  settings apply until changed; the bundled app list is stored, and any IndexedDB upgrade runs,
+  the first time the panel opens (R174).
 - **Edge cases:** update with a new IndexedDB schema → run versioned migration; on failure keep old
-  data read-only and show "Data upgrade failed — export your history" (never delete).
+  data read-only and show "Data upgrade failed — export your history" (never delete). An older
+  Store Scan finds data from a newer version → "This data was made by a newer Store Scan (version
+  X). Install that version or newer." No jobs start; nothing is deleted (R183).
 - **Acceptance:** fresh install makes zero network requests.
 
 ### F1 — Connect to the current tab
 - **Trigger:** user clicks the toolbar icon, presses the shortcut, or right-clicks the page →
   "Scan with Store Scan". (All three grant activeTab; nothing inside the panel can.)
-- **Preconditions:** Chrome 116+ (`minimum_chrome_version`).
+- **Preconditions:** Chrome 142+ (`minimum_chrome_version`; R170 — gives built-in Ed25519
+  signatures for F15 and the side panel's open/close events).
 - **Steps:**
   1. Service worker `action.onClicked` → `sidePanel.open({tabId})`; panel binds to tab id + origin.
   2. Classify page state S0–S6 (B5), **probe first, network second**:
@@ -161,6 +172,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Page still loading | Show "Waiting for page…" and retry the probe when the tab reports complete (ShopScan pattern). Timeout 20 s → offer "Scan anyway". |
   | User switches to another tab while a job runs | Job continues (it fetches by URL, not by tab) unless the job needs the tab (F10 live scan, F12 screenshots) → pause with message. |
   | User navigates to another store in the same tab | Access lost (other origin) → keep the old store's data, show "Click the icon to scan this store". |
+  | Tab goes to another site or closes while a job on the store runs | The access from the click ends: the job pauses — "Store Scan lost access to <store> when the tab left it." Resume after clicking the icon on the store again, or give lasting access to that one store (F11 rules: exact site, removed after the job unless remembered). (R182) |
   | Multiple windows | One panel per window; each bound to its own active tab. |
   | Incognito | Not supported in v1 (manifest `incognito: "not_allowed"`) — avoids mixing private browsing into local history. |
   | Page is an iframe-heavy app (e.g. store inside a page builder preview) | Probe top frame only in v1; say so. |
@@ -205,7 +217,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Case | Behaviour |
   |---|---|
   | `window.Shopify` missing but CDN/checkout signals present | Treat as S4 headless candidate; fetch homepage HTML and regex-parse `Shopify.theme`/`Shopify.currency` as fallback (ShopScan's method). |
-  | Store's requests redirect to another domain (e.g. a separate domain per country) | Our access covers only the current domain. Show the target domain and offer one-click access to it (permission prompt). If declined, stop with a message. Never follow silently. |
+  | Store's requests redirect to another domain (e.g. a separate domain per country) | Our access covers only the current domain, and Chrome hides a redirect's target unless it is followed. Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (R173). |
   | Store-written text (name, description, address) | Always displayed as plain text, never as HTML. |
   | `/meta.json` 404 | Profile from probe only; counts "unknown". |
   | Market prefix in URL (`/en-gb/`) | Record `routes.root`, locale, currency; all later fetches use the same prefix so data is consistent. Ajax money is in the buyer's presentment currency (documented), but whether a prefix or `?currency=` changes `products.json` prices is **undocumented** → spike M0.5. The dataset's currency comes only from F5 step 0 — confirmed, or "currency not confirmed" — and never claims more. Whether a catalog load uses the prefix or the store's default is the user's choice (F5). |
@@ -490,7 +502,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      Its columns use **F7's definitions**, so the file agrees with the screen: product handle,
      title, variant options, SKU, price, compare-at, **currency** (or "not confirmed"), on sale,
      discount %, **available to buy**, vendor, type, tags, created/published dates, product
-     `source`, scan time.
+     `source`, scan time. With the semicolon separator (F14), prices and discount % use a decimal
+     comma — text only, never recalculated (R179).
   3. **JSON** (normalized catalog with a metadata header: store, scan times, request mode,
      currency status, language).
   4. **Collections list** (CSV / JSON, defined in F6).
@@ -524,8 +537,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Images stay hosted by the source store:** image URLs in the CSV point at the source store's
   CDN, and Shopify downloads them at import time. If the source removes them first, those images
   fail. `report.txt` says so and suggests downloading them first with F9.
-- **Files named** `<domain>_<scope>_<currency or "currency-unconfirmed">_<date>_partX.csv`, plus
-  `report.txt`.
+- **Files named** `<domain>_<scope>_<currency or "currency-unconfirmed">_<date>-<time>_partN.csv`
+  (`_partN` only when there are several parts), plus a report with the same name ending
+  `_report.txt` (R178). Wherever this document says `report.txt`, it means the export's report.
 - **`report.txt` contents:** source store and myshopify domain, scan start and finish, request
   mode (public, no cookies), currency and whether confirmed, language, product/variant/image
   counts, completeness gaps (F5), products cut off at 250 variants, skipped fields (and why),
@@ -536,9 +550,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   variant image mapping via image `variant_ids`; prices kept as strings exactly as returned (no float
   rounding).
 - **Validation:** every Shopify CSV passes `shopify-upload-tool` `validate` in tests. **In the
-  extension too, if possible:** reuse the upload tool's own validator (`packages/core`) so the user
-  sees the same errors before downloading. This works only if that package has no Node-only
-  dependencies — to check in DESIGN.md; if it does, validation stays test-only.
+  extension too:** the upload tool's own validator (`packages/core`) runs before download, so the
+  user sees the same errors (checked in DESIGN.md D11).
 - **Acceptance:** re-importing an export into a dev store recreates the same titles, handles,
   options, variants, prices and images (verified on aansa-dev in M2); an export from incomplete
   data is impossible without "Export anyway"; `report.txt` lists every warning the dialog showed.
@@ -662,8 +675,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Previews in the panel:** only for images the page itself loaded, and only rows on screen (B8).
   `[spike: can previews load without cookies?]`
 - **Edge cases:** `data:` images decoded locally, max 20 MB each (larger: "too large to read from
-  the page"); `blob:` images read via the MAIN-world probe at save time, max 20 MB each — that
-  save needs the page still open, and a revoked blob is listed "no longer available on the page";
+  the page"); `blob:` images are read in the page at save time by our page helper (the page's own
+  JavaScript world only as a fallback), max 20 MB each (R175) — that save needs the page still
+  open, and a revoked blob is listed "no longer available on the page";
   cross-origin canvas (can't read → "canvas, not saveable"); closed shadow roots and cross-origin
   iframes (not reachable → say so).
 - **Acceptance:** scanning makes zero network requests (network-log test); the page's links never
@@ -678,7 +692,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     the page's domain, sanitized), so jobs on the same site never mix.
   - **"Save to a folder you choose" (preferred, if the M0.5 spike passes):** the user picks a folder
     (`showDirectoryPicker`, needs a click). Files and ZIPs are written straight to disk — **no
-    2 GB split, no in-memory ZIP, no download entry per file**. We never write outside that folder.
+    in-memory ZIP, no download entry per file**; ZIPs are still split into parts below ~2 GB so a
+    resume only redoes the part in progress (R181). We never write outside that folder.
     A remembered folder asks Chrome's permission again when needed.
   - **Otherwise:** Chrome's Downloads folder via the downloads API (rules below).
 - **Naming:** keep original names, or a template. Duplicates within a job get `-2`, `-3`.
@@ -713,9 +728,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     are **saved unconverted, with the reason** in the manifest.
   - Default quality for JPG/WebP: **90 %** (a setting, F14); PNG is lossless.
   - SVG → PNG: at the chosen scale; an SVG with no size uses **1024 px wide**, stated in the dialog.
-- **ZIP rules:** streamed; through the downloads API, parts below ~2 GB (Blob memory limit) — not
-  needed when writing to a chosen folder; the ZIP library **must write Zip64**, so a part may hold
-  more than 65,535 files.
+- **ZIP rules:** streamed; parts below ~2 GB on every route — through the downloads API because of
+  the Blob memory limit, in a chosen folder so a resume keeps finished parts (R181); the ZIP library
+  **must write Zip64**, so a part may hold more than 65,535 files.
 - **Host permission rule:** before a job, compute the set of image hosts; if we lack access, ask
   once with `permissions.request` (must run inside the button's click handler, before any `await`;
   only prompts if warnings change).
@@ -742,9 +757,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - **A blob URL stays alive until Chrome reports the download complete or interrupted**, then is
     released. Only **one ZIP part** is held in memory at a time. If the panel closes mid-download,
     that download fails and its part restarts on resume (F9 rule).
-- **Only images are saved:** the response's type **and** its first bytes must be an image format
-  (JPEG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO, TIFF, HEIC). Anything else — e.g. an HTML error page
-  behind a `.jpg` URL — is **not saved** and listed "not an image (server sent text/html)". In the
+- **Only images are saved:** the file's first bytes must be an image format (JPEG, PNG, GIF, WebP,
+  AVIF, SVG, BMP, ICO, TIFF, HEIC), and the server's declared type must be an image type or a
+  generic binary type — never HTML, JSON or text. SVG must be declared as SVG and read as valid SVG
+  (R180). Anything else — e.g. an HTML error page behind a `.jpg` URL — is **not saved** and listed "not an image (server sent text/html)". In the
   downloads-API fallback we can't look before Chrome saves: afterwards Chrome reports the type,
   non-image files are flagged in the report, and the user may choose to delete them.
 - **Insecure `http://` images:** `[spike: does Chrome block them from the panel?]` If blocked, try
@@ -826,8 +842,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   can be **exported and imported** as a backup; Settings warns that **uninstalling the extension
   deletes all history**.
 - **History off:** nothing is added to the stores list and no profile or catalog snapshots are
-  kept. Loaded catalog data is deleted **24 h after its last use** — long enough to finish,
-  export and resume a job (F5's resume window).
+  kept. Loaded catalog data is **no longer used 24 h after its last use**, and is deleted the next
+  time Store Scan opens — long enough to finish, export and resume a job (F5's resume window).
+  (There is no background timer, B9, so deletion waits for the panel; from the 24 h mark the data
+  is never shown, exported or resumed — R177.)
 - **Two kinds of snapshot:**
   - **Profile snapshot** — theme, apps (High/Medium), store-reported counts, currency, locale, the
     **raw app signals** (capped, F4) and the app-list version used. Small; saved **automatically on
@@ -900,7 +918,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Shopify CSV headers | Current | Current / Legacy | F8 |
   | Status column in Shopify CSV | Draft | Draft / Active | F8 |
   | "Collection" column rule | None | None / First found / Most specific | F6 |
-  | Analysis CSV separator | Comma | Comma / Semicolon (Excel in some regions) | F8 |
+  | Analysis CSV separator | Comma | Comma / Semicolon, with decimal commas (Excel in some regions; R179) | F8 |
   | Target store currency | Empty (no check) | Any currency code | F8 |
   | **Images** | | | |
   | Delivery | ZIP for more than 1 file | ZIP / Individual files | F11 |
@@ -966,7 +984,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Updates are off until the user opts in.** The welcome page (F0) asks: "Allow app-list updates?
   One small file at most once a week, from <host>, with no identifiers." No answer = off. This
   keeps F0's rule that a fresh install makes zero network requests. Changeable in Settings (F14).
-- **Where the file comes from:** a static HTTPS host chosen in DESIGN.md. The URL is **fixed in the
+- **Where the file comes from:** a static HTTPS host — **GitHub Pages** (DESIGN.md D8; which
+  account is decided at M3). The URL is **fixed in the
   extension package** — the file can't change it — and **redirects to another host are not
   followed**. The privacy statement (F14 About) names the host and says it sees the user's IP
   address and the time of each check.
@@ -977,7 +996,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   file only if it is newer.
 - **Authenticity:** the file must carry a **digital signature** made with our private key, which is
   kept offline. The extension package contains the matching public key and verifies with
-  WebCrypto (algorithm chosen in DESIGN.md from those WebCrypto supports). Unsigned or wrongly
+  WebCrypto **Ed25519** (DESIGN.md D7). Unsigned or wrongly
   signed → rejected. A checksum alone is not enough: whoever controls the host could serve a
   matching one.
 - **Version rules:** a file **older than the copy we already have is rejected** (stops an attacker
@@ -1012,8 +1031,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | Area | Case | Fallback / rule |
 |---|---|---|
 | Network | Offline / flaky | Pause job, retry with backoff, resume button; partial data kept. |
-| Network | Slow store (>10 s per page) | Timeout 30 s per request, retry; show slow-store note. |
-| Network | Redirects to another domain (store moved, or a domain per country) | Never follow silently: show the target domain, offer one-click access to it; if declined, stop with a message (same rule as F2). |
+| Network | Slow store (>10 s per page) | Timeout: 30 s without progress (no answer, or no new data while downloading), then retry; show slow-store note (R176). |
+| Network | Redirects to another domain (store moved, or a domain per country) | Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (same rule as F2, R173). |
 | Shopify | Password page / B2B login wall | S5: stop, no bypass. |
 | Shopify | Bot challenge / repeated 429 | S6: stop politely, keep partial data. |
 | Shopify | Markets/currency changes mid-session | Pin market + currency at job start; never mix in one dataset. |
@@ -1069,7 +1088,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 **Deliberately not requested:** `tabs` (would show "Read your browsing history"), `<all_urls>`
 content scripts, `debugger`, `offscreen` (not needed in v1), `webRequest`, `alarms` (F15 checks
 for updates when the panel opens instead).
-Manifest: `minimum_chrome_version: "116"`, `incognito: "not_allowed"`.
+Manifest: `minimum_chrome_version: "142"` (R170), `incognito: "not_allowed"`.
 
 ## B10. Data model (summary)
 
@@ -1100,7 +1119,7 @@ max 1 MB, 7 days.
   non-Shopify WordPress/WooCommerce site, RTL/Unicode store, store with zero products.
 - **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
 - **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
-  in-extension validator, if reused); headers and value formats match the locked aansa-dev sample
+  in-extension validator); headers and value formats match the locked aansa-dev sample
   export byte for byte; one full re-import into aansa-dev per milestone that touches export.
 - **Privacy check:** automated test that the extension makes no request outside the allowed set.
 - **Manual QA script** per flow, run in a clean Chrome profile.
@@ -1278,6 +1297,20 @@ max 1 MB, 7 days.
 | R167 | Consistency pass: spikes labelled M0.5, M1 and M5; "1–2 days" for 19 spikes | One numbered M0.5 list grouped by area, each spike half a day at most; matrix checks listed separately. **Also changed F10, F11, F12.** |
 | R168 | Consistency pass: store matrix lacked stores the spikes need; F15 signing had no milestone | Matrix adds multi-language, 250+ variants, per-country redirect, JPY, Buy Button sites (B11); M3 adds signing and publishing. |
 | R169 | Sign-off by the user (2026-12-10) | Version 1.0. Later changes are logged here from R170. |
+| R170 | DESIGN.md D1: Ed25519 (Chrome 137) and side panel open/close events (141–142) | Minimum Chrome raised from 116 to 142 (F1, B4, B9). |
+| R171 | DESIGN.md D2–D11: stack chosen; the upload tool's validator checked and found browser-safe | B4 stack and reuse lines; F8 validation runs in the extension; F15 names Ed25519 and GitHub Pages; B11 export check. |
+| R172 | DESIGN.md D5 and research on Chrome's canvas limits narrowed two spikes | M0.5 spikes 16 (zip.js memory and Zip64 compatibility) and 19 (part height), and 5 adds Worker writes. |
+| R173 | DESIGN.md D20, §5.5: with `redirect: "manual"` Chrome hides a redirect's target; following it would contact a site the user never approved (B8) | F2 and B7: never follow silently; say the store sends our requests elsewhere and ask the user to open the store at the address they want and click the icon there. |
+| R174 | DESIGN.md D30: defaults apply when read; app list and database upgrade at the first panel start | F0 Steps reworded; same result for the user, and zero requests on install still holds. |
+| R175 | DESIGN.md D32: in the page's own world the page can replace `fetch` | F10: `blob:` images read by our page helper, the page's world only as a fallback. |
+| R176 | DESIGN.md §5.4: a literal 30 s limit would always fail large images on slow connections | B7: timeout means 30 s without progress; F11 keeps "30 s timeout (B7)". |
+| R177 | DESIGN.md D44: no background timer (B9), so deletion can only run while the panel is open | F13: history-off data no longer used after 24 h and deleted at the next opening. |
+| R178 | DESIGN.md §8.6: a fixed `report.txt` name loses its link to its CSV | F8: time in the file name, `_partN` only with several parts, report named after the CSV. |
+| R179 | DESIGN.md D48: Excel in semicolon regions may misread `64.80` | F14 separator option and F8 analysis CSV: decimal commas with semicolons, text only. |
+| R180 | DESIGN.md D51: storage services often send images as `application/octet-stream` | F11: the first bytes decide; the declared type must be an image or generic binary type, never HTML, JSON or text. |
+| R181 | DESIGN.md D49: parts are what let a resume keep finished work | F11: ZIPs split into parts on every route, including a chosen folder. **Also changed B4.** |
+| R182 | DESIGN.md D56: Chrome ends the click's access when the tab leaves the store or closes | F1: new edge case — the job pauses; resume by clicking the icon again or giving lasting access to that store. |
+| R183 | DESIGN.md D62: going back to an older release after a database upgrade fails with `VersionError` | F0: new edge case — message, no jobs, nothing deleted. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1302,7 +1335,7 @@ the answer):
      downloader send the user's cookies? (F10, F11, P9)
   4. Can the panel download a 1 GB ZIP from a blob URL? (F11)
   5. Can the side panel use `showSaveFilePicker` / `showDirectoryPicker` and write large files
-     straight to the chosen folder? (F11)
+     straight to the chosen folder, and can a Worker write with `createWritable()`? (F11)
   6. Does Chrome block `http://` image fetches or downloads from the panel? (F11)
   7. Is the PDF viewer refused like other restricted pages? (B5, S0)
 - **Shopify data**
@@ -1318,12 +1351,15 @@ the answer):
 - **Images and files**
   15. Can the panel read images from Shopify's image CDN without host permission (CORS headers)?
       (F9)
-  16. Which ZIP library (client-zip, fflate, …) writes Zip64 while streaming, and what memory does
-      it use on 5,000 images? (F11, B4)
+  16. zip.js is chosen (DESIGN.md D5; it writes Zip64 from 65,535 entries): what memory does it use
+      streaming 5,000 images; do its Zip64 files open in Windows Explorer and 7-Zip; and does it
+      run in our Worker with no extra workers or WebAssembly under our page rules? (F11, B4)
   17. Can panel previews of any-site images load without cookies? (F10)
 - **Screenshots**
   18. Can a capture keep running with the side panel closed, so the page isn't narrowed? (F12)
-  19. What canvas size limits apply when stitching (sets the part height)? (F12)
+  19. Chrome's canvas limits are known (area ≤ 268,435,456 px, each side ≤ 65,535 px): does a
+      16,384 px part at 2× scale stitch reliably in a Worker's OffscreenCanvas on our machines, or
+      must the part height be lower? (F12)
 
 **Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
 pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).

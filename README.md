@@ -4,8 +4,9 @@ A private, local-first Chrome extension for our team. It turns any Shopify store
 re-importable data (products, collections, theme, apps) and saves images or screenshots from any
 website.
 
-**Status: requirements signed off (SRS v1.0, 2026-12-10). Next: `docs/DESIGN.md`, the test-store
-matrix and the M0.5 spikes. There is no code yet.**
+**Status: requirements signed off (SRS v1.0, 2026-12-10; v1.1 adds the agreed design choices).
+Technical design drafted in [docs/DESIGN.md](docs/DESIGN.md) (v0.1, in review). Next: the
+test-store matrix and the M0.5 spikes. There is no code yet.**
 
 ## How we are building it
 

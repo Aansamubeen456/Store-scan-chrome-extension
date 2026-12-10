@@ -1,0 +1,2034 @@
+# Store Scan — Technical Design
+
+**Version:** 1.0 (reviewed) · **Date:** 2026-12-10 · **Implements:** SRS v1.2
+(`docs/SRS.md`)
+
+**Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D64 are agreed (D19 replaced by
+D36). The SRS changes the review found are applied in SRS v1.2 (R173–R183, §16). Later changes
+are logged in §18 from V118.
+
+---
+
+## 1. How to read this document
+
+- The SRS says **what** Store Scan does and the rules it must keep. This document says **how** it
+  is built. Where the two disagree, the SRS wins.
+- A design finding that needs the SRS to change is listed in §16 and applied only after the user
+  agrees; it is then logged in the SRS Revision Log (B12).
+- Every decision has a number (D1, D2, …), a reason and what was rejected (§15). D1–D11 were agreed
+  before the review; D12–D26 were proposed in the first draft and agreed in the consistency check;
+  D27 onwards came out of the review — all on 2026-12-10.
+- **An agreed decision is never edited in place.** A change gets a new number whose row says
+  "Replaces Dn", and the old row's status becomes "Replaced by Dm". Every change made during or
+  after review is logged in §18 (V1, V2, …), like the SRS Revision Log.
+- `[confirm: …]` marks a detail that an M0.5 spike or a milestone must prove before we rely on it.
+  §17 lists the ones that are not SRS spikes.
+- Flow numbers (F0–F15), principles (P1–P9) and page states (S0–S6) refer to the SRS.
+
+## 2. Stack
+
+Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are pinned in
+`package.json` at M1, and updated only on purpose (§11.6).
+
+| Role | Choice | Version checked | Licence | Decision |
+|---|---|---|---|---|
+| Language | TypeScript, strict — the upload tool's strictness options, browser settings otherwise (§3.1) | 5.9.3 | Apache-2.0 | D2, D29 |
+| Build | Vite, plain, with a hand-written manifest | 8.4.2 | MIT | D2 |
+| Panel UI | React + React DOM | 19.3.1 | MIT | D3 |
+| Long lists | `@tanstack/react-virtual` | 3.14.33 | MIT | D3 |
+| IndexedDB | `idb` | 8.0.4 | ISC | D4 |
+| ZIP | `@zip.js/zip.js` | 2.25.1 | BSD-3-Clause | D5 |
+| HTML and SVG cleaning | DOMPurify | 3.5.1 | MPL-2.0 or Apache-2.0 (we use it under Apache-2.0) | D6 |
+| CSV parsing (validator only) | `csv-parse`, its browser build | 7.0.3 (same as the upload tool) | MIT | D11 |
+| Signatures | WebCrypto Ed25519, built into Chrome 137+ | — | — | D7 |
+| Unit and browser tests | Vitest, incl. browser mode | 5.1.0 (same as the upload tool) | MIT | D10, D23 |
+| End-to-end tests | Playwright with its bundled Chromium | 1.65.2 | Apache-2.0 | D10 |
+| Lint and format | ESLint, Prettier | 10.15 / 3.10.1 (same as the upload tool) | MIT | — |
+| Lint rules | `typescript-eslint` (8.73.0 in the upload tool); `eslint-plugin-react-hooks` | pinned at M1 | MIT | — |
+| React in Vite | `@vitejs/plugin-react` (JSX; fast refresh only in `dev:ui`, §14.2) | pinned at M1 | MIT | D2 |
+| Browser tests | Vitest's Playwright provider package (name as in Vitest 5's docs) | pinned at M1 | MIT | D23 |
+| Chrome API types | `@types/chrome` (types only, nothing ships) | pinned at M1 | MIT | — |
+| Accessibility checks | `@axe-core/playwright` (tests only, nothing ships, §13.9) | pinned at M1 | MPL-2.0 | D60 |
+| Build machine | Node.js | ≥ 22 (same as the upload tool) | — | — |
+
+The development tools above are the complete list. Every one is pinned exactly (D26); adding one
+means adding a row here.
+
+- **Minimum Chrome 142** (D1, SRS R170): WebCrypto Ed25519 (Chrome 137); `sidePanel.close()` and
+  `onOpened` (141); `onClosed` (142). Chrome 142 shipped on 2025-10-28, and Chrome updates itself.
+- **No GPL code or data anywhere** (SRS B14, question 1). Every licence above is permissive; the
+  About panel (F14) credits them.
+- **Licence notices ship with the code** (D31). MIT, ISC, BSD and Apache-2.0 all require their
+  notice to travel with copies. The build writes `THIRD_PARTY_NOTICES.txt` from each runtime
+  library's own licence file, plus the Apache-2.0 attribution for the seeded app list (F4), and
+  About shows it. **The build fails** if a runtime library's licence isn't on the allowed list:
+  MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, or MPL-2.0 offered together with Apache-2.0
+  (DOMPurify). That enforces "no GPL" without relying on anyone remembering.
+- **Nothing else runs in the extension** without a new decision in §15. Each runtime library sits
+  in the path of store data and user files, so the bar is high.
+
+## 3. Folder layout
+
+```
+Shopify Store Scan/
+├── manifest.json            hand-written; version filled in from package.json at build (§14.1)
+├── src/
+│   ├── sw/                  service worker: opens the panel, menu item, welcome page (§4.2)
+│   ├── panel/               side panel React app: one view per flow, components, styles
+│   │   └── dom/             the only code that needs a document: HTML/XML parsing, DOMPurify,
+│   │                        SVG rasterising (§6, §9.5, §11.3)
+│   ├── welcome/             first-run page (F0)
+│   ├── app/                 job runner, queue, locks, checkpoints, start-up tasks; joins
+│   │                        core to db and platform (§4.6, §5)
+│   ├── inject/              page scripts, each built as one self-contained file (§4.4)
+│   ├── workers/             csv, zip, image, regex and diff workers (§4.5)
+│   ├── core/                product logic: net, shopify, model, export, images, history,
+│   │                        fingerprints, settings, text — no chrome.*, no DOM, so it also
+│   │                        runs in workers (§3.1)
+│   ├── platform/            the only code that calls chrome.* or the File System Access API;
+│   │                        every module has a fake used by tests and by `dev:ui` (§14.2)
+│   ├── db/                  IndexedDB schema, upgrades and data access (§7)
+│   └── shared/              message types, hard limits, UI strings (English, one catalogue — B8)
+├── public/icons/            extension icons, copied into the build as they are
+├── vendor/upload-tool-core/ copied validator files + SOURCE.json (§8.5)
+├── data/                    bundled app and theme list (F15)
+├── fixtures/                recorded store responses, trimmed (§13.3)
+├── scripts/                 sync/check the validator copy, sign the app list, package,
+│                            generate the synthetic store, check traceability (§13.8, §13.11)
+├── tests/                   unit/, browser/, e2e/, perf/, live/ (§13)
+└── docs/                    SRS.md, DESIGN.md; later MATRIX.md, qa/, perf.md, trace-exempt.md
+```
+
+**Import rules** — enforced by ESLint `no-restricted-imports`, so the layers can't drift:
+
+| Code in | May import | Never imports |
+|---|---|---|
+| `core` | `core`, `shared`, `vendor` | `app`, `db`, `platform`, `panel`, `chrome.*`, DOM-only APIs (the compiler refuses them, §3.1) |
+| `db` | `core` (model types), `shared` | `app`, `platform`, `panel` |
+| `app` | `core`, `db`, `platform`, `shared`, `vendor` | `panel` — the UI calls `app`, never the reverse |
+| `workers` | `core`, `db`, `shared`, `vendor` | `app`, `platform`, `panel` |
+| `inject` | `shared/limits` only (inlined at build) | everything else — each page script must be one small file |
+| `sw` | `shared`, `platform` | `core`, `app`, `db`, `panel` |
+| `panel`, `welcome` | everything except `inject` source | — |
+
+### 3.1 TypeScript projects (D29)
+
+DOM and Web Worker type libraries can't be combined in one TypeScript project, and the upload
+tool's settings target Node. So there are four projects, checked together by `tsc -b`:
+
+| Project | Covers | Type libraries | Why |
+|---|---|---|---|
+| `tsconfig.base.json` | Shared settings only | — | The upload tool's strictness: `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `isolatedModules`, `exactOptionalPropertyTypes: false`. Browser settings: target ES2023, `module: ESNext`, `moduleResolution: Bundler`. |
+| `tsconfig.page.json` | `panel`, `welcome`, `app`, `inject` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
+| `tsconfig.worker.json` | `core`, `db`, `workers`, `sw`, `vendor` | ES2023, WebWorker | Code that runs without a document. Checking `core` here makes the compiler refuse DOM-only APIs such as `DOMParser` (D28). |
+| `tsconfig.node.json` | `scripts`, Vite and test configs | ES2023, Node types | The build machine |
+
+The copied validator files compile unchanged: the strictness matches, and `Bundler` resolution
+accepts their extensionless imports `[confirm at M1]`.
+
+## 4. Runtime architecture
+
+### 4.1 Where code runs
+
+```
+ Toolbar click / shortcut / right-click item        (each grants activeTab)
+        │
+        ▼
+ Service worker ── sidePanel.open ──┐   (no state; install tasks; never fetches store data)
+        │ runtime message +         │
+        │ storage.session           ▼
+        └──────────────────► Side panel, one per window
+                              UI · job runner · all fetches · downloads · permission prompts
+                              DOMPurify · SVG rasterising · HTML/XML parsing
+             ┌────────────────┼──────────────────────┬───────────────────────┐
+   executeScript        tabs.connect port       postMessage              fetch, no cookies
+             ▼                ▼                      ▼                       ▼
+   probe (MAIN world,    helper (ISOLATED,     Workers: csv · zip ·     store · Shopify CDN ·
+   one shot)             until disconnect)     image · regex · diff     approved image hosts
+                                                     │
+        IndexedDB "storescan" (panel + workers)      chrome.storage.local (settings only)
+```
+
+| Context | Does | Never |
+|---|---|---|
+| Service worker | Toolbar click, shortcut and right-click item → open the panel; on install: create the menu item and open the welcome page — nothing else (D30) | Hold job state; fetch store data; touch IndexedDB; listen for page connections |
+| Side panel | Everything the user sees; start-up tasks (§4.6); runs jobs (`app`); every network request; downloads; permission prompts; DOMPurify, SVG rasterising, HTML and XML parsing (`panel/dom`) | Run work longer than ~50 ms on its main thread — that goes to a worker |
+| Probe (MAIN world) | Reads `window.Shopify` and related objects, F4 page signals; the `blob:` fallback (§4.4) | Change the page; call page functions or getters |
+| Helper (ISOLATED world) | F10 scan, picker and area overlay, auto-scroll, F12 page changes, the undo list, `blob:` image reads | Make network requests; stay active after the panel disconnects |
+| Workers | CSV/JSON building, ZIP writing, image check/convert/hash, screenshot stitching, regex with time limits, snapshot comparison | Touch the page or `chrome.*` |
+
+### 4.2 Connect sequence (F1)
+
+1. The user clicks the icon, presses the shortcut (`_execute_action` fires `action.onClicked`) or
+   picks "Scan with Store Scan" (`contextMenus.onClicked`). Chrome grants activeTab for that tab.
+2. The service worker calls `chrome.sidePanel.open({tabId})` **synchronously** inside the handler —
+   the user gesture is lost after an `await`. The manifest's `side_panel.default_path` gives one
+   panel per window (D12).
+3. Then it writes `{tabId, windowId, at}` to `chrome.storage.session` under `connect:<windowId>`
+   and sends a runtime message. A panel that was already open gets the message; a panel that is
+   just opening reads the value on start. (`storage.session` lives in memory only and holds no
+   settings.)
+4. The panel injects the probe into frame 0 of that tab: refused → S0 or S1 (B5); no Shopify
+   signal → S2, no request; Shopify signal → one `/meta.json` request → S3–S6.
+5. The panel follows `tabs.onActivated` and `tabs.onUpdated` for its own window. Without the `tabs`
+   permission these give tab ids and load status, not URLs. On each completed load the probe runs
+   again: it reports the origin if we still have access, and is refused if the user went to
+   another site (→ S1).
+
+- **Clicking the icon while the panel is open always means "connect to this tab"** — it never
+  closes the panel (D35). The click is the only thing that grants access, so it can't mean anything
+  else; the panel is closed with Chrome's own close button. The service worker's message to a
+  window with no panel listening fails; that failure is expected and ignored.
+- **A panel opened without our click** — from Chrome's own side-panel menu, or restored by Chrome
+  after a restart — has no hand-off and maybe no access. It binds to its window's active tab and
+  tries the probe anyway (an earlier click may still give access). If the probe is refused, it
+  shows S1: "Click the Store Scan icon to connect this page."
+
+### 4.3 Messages
+
+- **One file, `shared/protocol.ts`,** defines every message as a TypeScript union with a protocol
+  version `v` and a `type`.
+- **Everything received is checked at run time before use** — including results from our own page
+  scripts, because they run inside a page that may have replaced JavaScript built-ins before we
+  arrived. Unknown or malformed messages are dropped and noted in the diagnostics log (F14).
+- **Every handler checks the sender** (our own extension; for page messages, the bound tab's top
+  frame) before reading the message (§11.8).
+
+| From → to | How | Used for |
+|---|---|---|
+| Service worker → panel | `runtime.sendMessage` + `storage.session` | "Connect to tab N" |
+| Panel → page | `scripting.executeScript` (files, world, args) | Probe; injecting the helper; the MAIN-world `blob:` fallback (§4.4) |
+| Panel ↔ helper | A port opened by the panel with `chrome.tabs.connect(tabId, {frameId: 0})` | Scan, picker, scrolling, screenshot steps. **When the panel closes, crashes or reloads, the port closes and the helper restores the page** (D13). |
+| Panel ↔ worker | `postMessage({id, type, payload})` with transferred buffers; progress events; a cancel message, then `terminate()` if the worker hasn't stopped within 2 s | All heavy work |
+
+- **Several windows:** each panel talks only to tabs in its own window, and every port name carries
+  that panel's session id.
+- **When the helper's port drops on the panel's side** (the tab navigated, closed, or went into the
+  back/forward cache; the helper was replaced):
+  - an F10 image list shows "Page changed — rescan" (F10) and is never silently replaced;
+  - jobs that need the tab pause or cancel as B7 says (scan and auto-scroll cancel; `blob:` saves
+    pause until the page is back; screenshots cancel), each with a message;
+  - a tab dragged to another window (`tabs.onDetached`) counts as gone for its tab-bound job.
+- **Size and format limits:**
+  - Messages to and from the page (ports, runtime messages, script results) carry **JSON only**,
+    and Chrome caps one message at 64 MiB `[confirm]`. `shared/protocol.ts` fixes the batch sizes
+    (e.g. 500 scanned images per message), so no message comes near the cap.
+  - Binary data crosses this boundary only as base64, and only for `blob:` images (≤ 20 MB, about
+    27 MB as text).
+  - Workers use normal structured cloning with transferred buffers — no copies, no base64.
+
+### 4.4 Page scripts
+
+Each page script is built as **one self-contained file** (an IIFE, §14.1): `executeScript({files})`
+can't load modules, and a small file injects fast.
+
+- **`probe.main.js`** — MAIN world, runs once, returns plain data (D14):
+  - Reads only **own data properties through property descriptors**
+    (`Object.getOwnPropertyDescriptor`). A getter is **skipped, never called**, and the probe never
+    calls a page function. Every read is wrapped in try/catch.
+  - **What this can't prevent:** a page can make `window.Shopify` (or anything under it) a
+    `Proxy`, whose traps run page code even when we only ask for a property's descriptor — and
+    JavaScript can't reliably tell a Proxy apart. The page also owns this JavaScript world and can
+    replace built-ins before we run. Those are bounded, not prevented:
+    - the panel gives the probe **2 s**; a probe that takes longer is treated as failed ("the page
+      didn't answer");
+    - the panel **checks the result again** (types, lengths) and treats it as untrusted (F2);
+    - a page that loops forever freezes only its own tab — the probe runs in the page's process,
+      not ours.
+  - Copies only strings (≤ 500 characters), finite numbers and booleans; walks at most the listed
+    fields (F2) and the F4 signal lists (capped at 2,000 resources).
+  - Global keys to look for (F4) arrive as arguments, taken from the app list.
+- **`blob:` images** (F10), at save time only, max 20 MB each (D32):
+  - read by the **helper** in the ISOLATED world, where the page can't replace `fetch` or feed us
+    other bytes, and sent over the port as base64 (§4.3) `[confirm in M4: the ISOLATED world can
+    read a `blob:` URL the page created]`;
+  - **fallback**, only if that fails: `blob-reader.main.js` in the MAIN world, whose result is
+    treated like any other page data — and like every saved file, its bytes must pass the image
+    check (§9.1 step 4).
+- **`helper.isolated.js`** — ISOLATED world, lives until the port closes:
+  - F10 scan (§9.7), picker and area overlay (closed shadow root on a host element with a random
+    name, §11.8; DOM APIs only — F10),
+    auto-scroll, F12 page changes (§10).
+  - Keeps an **undo list** of every change it makes to the page, and undoes all of it on finish,
+    cancel, error, `pagehide` and **port disconnect**.
+  - Injected once per page: a second injection finds the running instance (a global in the
+    isolated world, which the page can't see) and reuses it **only if it is current** (D33):
+    - every helper carries the extension's build id;
+    - after an extension update or reload, an old helper can linger in the page, cut off from the
+      extension (`chrome.runtime.id` is gone). An instance from another build, or a cut-off one,
+      restores the page, removes its listeners and overlay, and stands down; the new helper takes
+      its place `[confirm in M1]`;
+    - a cut-off helper also notices on its own: its port closes, so it restores the page then.
+
+### 4.5 Workers
+
+| Worker | Does | Notes |
+|---|---|---|
+| `csv.worker` | Shopify CSV, analysis CSV, JSON, collections export, comparison export; runs the copied upload-tool validator | Reads IndexedDB itself; streams in chunks (F8) |
+| `zip.worker` | zip.js writer, parts, writing to a chosen folder or building part files | One per job (§9.3) |
+| `image.worker` | Type check, SHA-256, decode, animation check, resize, encode, screenshot stitching | SVG is handled in the panel (§9.5) |
+| `regex.worker` | User URL rules and app-list patterns, under a watchdog | Killed and restarted when a pattern hangs (§11.4) |
+| `diff.worker` | F13 comparisons | Reads IndexedDB itself |
+
+Workers are module workers loaded from our own files
+(`new Worker(new URL("…", import.meta.url), {type: "module"})`), which our page rules allow. No
+blob-URL workers.
+
+- **How many at once** (D34), so the panel stays within the SRS's 300 MB goal (B8):
+
+  | Worker | At most |
+  |---|---|
+  | `csv.worker` | 1 (exports run one after another) |
+  | `zip.worker` | 1 per running image job |
+  | `image.worker` | 2, shared by all jobs |
+  | `regex.worker` | 1 |
+  | `diff.worker` | 1 |
+
+  And **at most 2 heavy jobs run at once across all stores** — on top of B7's one heavy job per
+  store. Further jobs wait in the queue B7 already defines (§5.7), showing "Waiting — 2 jobs
+  running". Both limits are browser locks, so they hold across windows (§5.2).
+  Both numbers live in `shared/limits.ts` and are checked against B8's memory goal in M2.
+- **A worker that crashes or runs out of memory** (`error` / `messageerror` events, or a missing
+  heartbeat during long work):
+  - its job **pauses** with the reason in plain words ("Ran out of memory while building the
+    ZIP");
+  - the worker is replaced; on Resume only the unfinished item or ZIP part is redone (§5.3);
+  - the event goes to the diagnostics log (F14).
+
+### 4.6 Panel lifecycle
+
+- Jobs run only in the panel (SRS B4). Closing the panel stops them; their state is already saved
+  at every checkpoint (§5.3), so nothing has to happen at close time.
+- **Start-up tasks** (`app/startup.ts`, D30), each time a panel opens, in this order:
+  1. Open IndexedDB. A database from an older extension version is upgraded here (§7.3) — this is
+     where F0's "data upgrade" runs — followed by any data steps. **Workers are started only after
+     this step** (D42). Settings upgrade steps run here too, under the `settings` lock (§12.1).
+  2. If the bundled app list is newer than the stored one, store it (F0 "seed"; F15 version rules).
+  3. Mark any `running` job whose `job:<id>` lock nobody holds as **paused** (§5.2) and offer
+     Resume.
+  4. Clean-up, at most once an hour (§7.4), including deletes left unfinished (§7.2).
+
+  Each step is safe to run twice, so two windows opening at once do no harm. Settings need no
+  install step: missing values take their defaults when read (§12.1).
+- `pagehide`: best effort only — stop workers, release blob URLs. Correctness never depends on it.
+
+## 5. Job engine
+
+The job engine lives in `src/app/` (D27): it uses `core` for the logic, `db` for saving and
+`platform` for Chrome, and runs in the panel.
+
+### 5.1 Job record (IndexedDB `jobs`)
+
+`{id, type, storeKey, scope, state, stateReason?, progress {done, total?, unit}, cursor (per
+type), errorSummary {countsByReason, first50[]}, settings (copy pinned at start, F14), owner
+{windowId} (for display only — ownership itself is a lock, §5.2), snapshotId?, createdAt,
+startedAt, finishedAt?, lastUsedAt}`
+
+- **Errors don't pile up in the job record** (a 25,000-image job could fail thousands of items).
+  Each item's result lives with the item (`jobItems`, §7.2, or the catalog's page records); the
+  job record keeps counts per reason and the first 50 messages. The report is built from both.
+
+States, as in F5: `queued → running ⇄ paused → completed | completed_with_gaps | failed |
+cancelled`. Every final state comes with a report (P2).
+
+| Type | Flow | Heavy | Resume | Needs the tab |
+|---|---|---|---|---|
+| `profile` | F2–F4 | no | re-run | probe at start only |
+| `catalog` | F5 | yes | yes, within 24 h | no |
+| `enrich` (barcodes) | F5 | yes | yes, within 24 h | no |
+| `verify` (sitemap check) | F5 step 7 | no | re-run | no |
+| `collections-list` / `collection` | F6 | no / yes | yes, within 24 h | no |
+| `bestsellers` | F7b | no | re-run | no |
+| `export` | F8 | yes (CPU) | restart | no |
+| `product-images` | F9 | yes | yes, by finished part | no |
+| `page-images` | F10, F11 | yes | yes, by finished part; `blob:` items need the page open | partly |
+| `screenshot` | F12 | yes | no | yes |
+| `compare` | F13 | yes (CPU) | restart | no |
+| `update-check` | F15 | no | no | no |
+
+**One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
+further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
+
+### 5.2 Ownership and shared limits: browser locks (D36)
+
+Every panel and worker of the extension shares one origin, so they share Chrome's **Web Locks**
+(`navigator.locks`). A lock is held for as long as its holder wants it, and **Chrome releases it
+by itself the moment the holding panel closes or crashes** — no timers, nothing that background
+timer throttling can break `[confirm in M1]`.
+
+| Lock name | Held by | Guarantees |
+|---|---|---|
+| `job:<jobId>` | The panel running that job, for as long as it runs | A job runs in exactly one panel |
+| `heavy:<storeKey>` | A running heavy job on that store | One heavy job per store (B7) |
+| `heavy-slot:0`, `heavy-slot:1` | Each running heavy job takes one | At most 2 heavy jobs across all stores (D34) |
+| `req:<host>:0` … `req:<host>:<max − 1>` | Each request in flight to that host takes one | The hard request limit holds **in total**, across every window (F5, F14) |
+| `cleanup` | The panel running clean-up (§7.4) | Two windows never clean up at once |
+| `permissions` | A panel checking and removing site access (§12.2) | No site is removed while another window is checking or starting to use it |
+| `settings` | A panel running settings upgrade steps (§12.1) | Two windows can't upgrade settings over each other |
+| `snapshot:<snapshotId>` | **Shared** by an export reading it; **exclusive** for a scan writing it and for a delete (D46) | An export never sees the snapshot change. A scan and an export of one store can't overlap anyway (one heavy job per store); this lock also makes a delete wait |
+
+- **Starting a job:** take `job:<id>`, then (if heavy) `heavy:<storeKey>`, then a free heavy
+  slot, then (if it reads or writes a snapshot) `snapshot:<snapshotId>`, each with `ifAvailable`. If any is taken, release what was taken and queue the job (§5.7)
+  — taking them in a fixed order means two panels can never block each other forever.
+- **Detecting a closed panel** (P7): at start-up (§4.6) a panel lists the held locks
+  (`navigator.locks.query()`). A job whose state is `running` but whose `job:<id>` lock nobody
+  holds was left by a closed or crashed panel → **paused** ("Paused — the panel was closed").
+  Reopening the panel in the same window therefore works at once; another window that really is
+  running the job still holds the lock and is shown as "Running in another window".
+- **Request slots:** a request takes one of its host's slot locks below the limiter's current
+  target (§5.4), waiting in Chrome's lock queue if all are busy. Slot names never go above the
+  hard maximum, so two windows together still can't exceed it.
+- **Shared limiter state:** when a host answers 429, the "wait until" time and the lowered target
+  are sent to every panel over a `BroadcastChannel` and kept in `chrome.storage.session`, so a
+  panel opened later also respects them.
+
+### 5.3 Checkpoints
+
+- Each job type saves at natural boundaries: a catalog page stored, a ZIP part finished, a download
+  completed. **The data and the cursor are written in one IndexedDB transaction,** so a crash never
+  leaves the cursor ahead of the data.
+- Resume windows come from the SRS: catalog-type jobs within 24 h of their last checkpoint (F5
+  step 6); image jobs from the last finished part (F9); everything else restarts.
+
+### 5.4 Requests and limiters
+
+`core/net/request.ts` is the **only** way to make a network request. Every call names its limiter
+and gets back a classified result (below) instead of an exception. The one exception is panel
+thumbnails, which the browser loads itself through `<img>`; they go through a queue that obeys
+these same limits (§9.8).
+
+- **Request options, always:** `credentials: "omit"` (P9), `referrerPolicy: "no-referrer"`,
+  `cache: "no-store"`, `redirect: "manual"` (§5.5), and a signal that combines the job's cancel
+  signal with the timeout below (`AbortSignal.any`).
+- **Timeout = 30 s without progress** (B7): no response within 30 s, or no new bytes for 30 s
+  while a body arrives. It is **not** a limit on total time — a 100 MB image on a slow connection
+  may take minutes and that's fine; the user can always cancel. For a small JSON page the two
+  mean the same.
+- **Size limits per response,** counted while the body streams in, so a huge answer can't use up
+  the panel's memory: JSON pages 20 MB, HTML pages 10 MB, sitemaps 50 MB (Sitemaps' own limit),
+  images per F10's 100 MB rule. Over the limit → stopped, "response too large", reported like a
+  failed page.
+- **Limiters** — one per host, shared by every job (F5):
+
+  | Limiter | Hosts | Starts at | Hard maximum (F14) |
+  |---|---|---|---|
+  | Store | The connected store's host, including its own `/cdn/…` images | 2 | 4 (Gentle: 2) |
+  | Shopify CDN | `cdn.shopify.com` | 2 | 6 |
+  | Other | Each other host, separately | 2 | 4 |
+
+  - **Growth:** +1 after 20 successes in a row, up to the user's setting (never above the hard
+    maximum).
+  - **429:** wait for `Retry-After` (seconds or an HTTP date; 60 s if missing), then halve
+    (minimum 1). The wait and the new target are shared with every window (§5.2).
+  - **Long waits pause the job** instead of holding it open (F5 "repeated 429"): a `Retry-After`
+    over **5 minutes**, or **3 answers of 429 in a row at a target of 1**, pauses every job on
+    that host with "The store is limiting us — resume in N min". If the panel is still open when
+    the time is up, the job resumes **once** by itself; if it is limited again, it stays paused
+    until the user clicks Resume.
+  - **5xx or network error:** retry after 1, 2, 4 … 60 s with ±20 % jitter, at most 5 retries.
+  - **Offline** (Chrome reports `navigator.onLine === false`, or the `offline` event fires):
+    failed requests **don't use up retries**; running jobs pause with "You're offline" and resume
+    by themselves on the `online` event, if the panel is still open.
+  - **430, or a challenge page:** stop every job on that host (S6).
+  - Limits live in `shared/limits.ts`, and every value from settings or an import is clamped
+    there — nothing can exceed them (F14 acceptance).
+- **Response classification** (F5 step 3, B5):
+
+  | Response | Result |
+  |---|---|
+  | 200 + JSON of the expected shape | ok |
+  | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
+  | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
+  | 401, or a redirect to `/password` | S5 |
+  | 403 with challenge markers | S6 |
+  | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried |
+  | 404 | "not available" (the caller picks a fallback) |
+  | 410 and other 4xx | "not available (status N)" — not retried |
+  | 429 | limiter waits (above) |
+  | 430; 503 challenge | S6 |
+  | Other 5xx | retried with backoff (above), then a failed page |
+  | Opaque redirect | §5.5 |
+  | Network error, timeout | retried (offline doesn't count), then failed |
+  | Network error while the store's click access is marked ended (§12.3) | "access ended" — the job pauses; not retried |
+  | Body over the size limit | "response too large" — not retried |
+
+  The markers that identify password and challenge pages are collected from the matrix stores and
+  kept in one table, each with a fixture (§13.3).
+
+### 5.5 Redirects (D20)
+
+- Store requests use `redirect: "manual"`, so **no request ever reaches a site the user didn't
+  connect to or approve** (B8). The price: Chrome then hides where the redirect points (the
+  response is an "opaque redirect").
+- So the panel can't name the target domain, which F2 and B7 ask for. The message becomes: "This
+  store sends our requests to another address. Open the store at the address you want to scan,
+  then click the Store Scan icon." The user's own tab usually shows that address already. → **SRS
+  change applied in SRS v1.2 (§16, item 1).**
+- `[confirm while running spike 2 (§17): how often matrix stores redirect their JSON endpoints,
+  including redirects within the same site, which this rule also stops]`. If same-site redirects turn out to be common,
+  the alternative is `redirect: "follow"` and discarding any answer whose final address is another
+  site — which means that site does receive one request without cookies. That choice would come
+  back to the user.
+
+### 5.6 State changes (D37)
+
+| From → to | Cause |
+|---|---|
+| new → queued | The user starts a job while one of its locks is taken (§5.2) |
+| new or queued → running | Its locks are taken, and any site permission it needs was granted (a click, F11) |
+| running → paused | Pause button; panel closed or crashed (found at the next start-up, §5.2); a long wait from the store or "offline" (§5.4); disk full (F11), including the database (§7.4); a database upgrade requested by another window, briefly (§7.3); a crashed worker (§4.5); a tab-bound job's tab hidden or switched away (R7); store access from the click ended, or a site's access removed (§12.2, §12.3) |
+| paused → running | Resume click; or by itself, only while the same panel is open: back online, or a store's wait is over (once, §5.4) |
+| running → completed | All work done, nothing missing |
+| running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
+| paused → completed_with_gaps | Not resumed within its window (24 h for catalog-type jobs, F5 step 6): "Not resumed in time". Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
+| running → failed | **Nothing usable was saved** — e.g. the first page refused, S5/S6 at the start, an error that can't be retried |
+| queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7) |
+
+- **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
+  stays, marked incomplete, and the export gate (F8 "Export anyway") applies. The user can delete
+  it.
+- `stateReason` holds the cause in plain words; the report and the jobs list show it.
+
+### 5.7 Queue
+
+- Jobs wait in the order they were started (first in, first out, per panel).
+- **While the panel is open,** a queued job starts by itself when its locks free up — unless it
+  needs a site permission it doesn't have: then it shows "Ready — press Start", because only a
+  click lets Chrome ask (F11).
+- **After the panel is reopened, nothing starts by itself.** Queued and paused jobs wait for a
+  Start or Resume click, which also lets Chrome show any permission prompt (F11 "the Resume click
+  allows it").
+- Panels learn that a lock freed up from a `BroadcastChannel` message ("jobs changed").
+
+## 6. Shopify readers (adapters)
+
+- One module per source in `core/shopify/`. Each builds its URL (with the job's pinned prefix,
+  F5; rules in §6.4), requests it through §5.4, and converts the answer into the single model
+  (SRS B10) with its own converter (F5, "one converter per source").
+- **Converters are hand-written, not a schema library** (D15):
+  - Every field is optional (F2); unknown fields are ignored.
+  - **Stored data is never shortened** (D38). Values that are saved or exported — descriptions,
+    titles, tags, URLs — are kept whole however long they are (B7: "huge `body_html` kept intact
+    in exports"); the response size limits (§5.4) already bound memory. Length caps apply only to
+    values from the probe and page signals (F2, F4) and to what the screen shows.
+  - Numbers are range-checked. A value out of range (e.g. negative grams) is left blank with a
+    warning — never corrected (P1).
+  - Ids are stored as exact decimal strings (§6.2).
+  - Money stays the exact decimal string; `.js` integer prices are never mixed in (F5).
+  - A converter **never throws** on missing data: it returns the value plus warnings. Warnings
+    are **counted by kind** for the job, with the first few examples of each (like errors, §5.1),
+    not stored per product.
+
+### 6.1 The readers
+
+| Adapter | Request | Flow | Converter notes |
+|---|---|---|---|
+| `meta` | `/meta.json` (origin root) | F1, F2 | 16 known keys, all optional |
+| `cart` | `/[prefix]cart.js` | F5 step 0 | `currency` only |
+| `productsPage` | `/[prefix]products.json?limit=250&page=N` | F5 | Decimal-string prices; variant `available`; flags products with exactly 250 variants |
+| `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | |
+| `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | Membership and collection order |
+| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer minor units → only barcode and weight taken; prices "unconfirmed" (§6.2) |
+| `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` (§6.3) |
+| `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
+| `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5) |
+
+### 6.2 One product from several sources (D39)
+
+F5's fallbacks can load the same product from up to four readers (`products.json`, a
+collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handle only.
+
+- **One key: the product id as an exact decimal string.** `gid://shopify/Product/123` → `"123"`.
+  A JSON number above 2^53 loses digits inside `JSON.parse`, before any converter sees it, so the
+  readers take ids from the raw text with `JSON.parse`'s source-text reviver (Chrome 114+)
+  `[confirm in M1]`. A product known only from the sitemap is keyed by its handle until its id is
+  read.
+- **Which value wins.** Another source only **fills a blank**; it never overwrites.
+
+  | Field | Taken from, in this order | Note |
+  |---|---|---|
+  | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices stay "price unconfirmed" (F5). |
+  | Barcode | `.js` (enrich) or GraphQL | `products.json` has none |
+  | Weight | `products.json` `grams` → `.js` | |
+  | Tags | `products.json` | GraphQL needs a token → blank (F5-FB) |
+  | Variants past 250 | GraphQL, only once its cursor paging finished for that product | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
+  | Everything else | The product's main source | |
+
+- **Sources are recorded.** Every product keeps its main `source` (F5); a field filled from
+  another source records that source too (P8).
+- **A handle that points to two ids** (a product renamed or replaced during the scan): both are
+  kept, never merged, and the report lists them.
+
+### 6.3 Storefront GraphQL (D40)
+
+From Shopify's Storefront API reference (checked 2026-12-10):
+- tokenless access has a **query complexity limit of 1,000**, and a query over it fails with
+  `MAX_COMPLEXITY_EXCEEDED`;
+- the `@inContext` directive sets the country of the answer, and with it the currency;
+- answers carry `X-Shopify-API-Version`, the version that actually answered. Shopify "falls
+  forward" to a newer version when the requested one is no longer available.
+
+What we do:
+
+- **Market:** every query names the job's pinned country and language with
+  `@inContext(country:, language:)` — country from the probe (`Shopify.country`, F2), language
+  from `Shopify.locale`. Every price arrives with its currency code and is checked against the
+  job's pinned currency. **A product in another currency stays out of the dataset** and is listed
+  in the report ("answered in EUR; this scan is in GBP"), so one dataset never mixes currencies
+  (B7). With no country from the probe, the query runs without `@inContext` and the currency
+  check alone protects the dataset. `[confirm in spike 9: @inContext works without a token]`
+- **Errors inside a 200 answer** are read before §5.4's table:
+
+  | GraphQL answer | Result |
+  |---|---|
+  | `MAX_COMPLEXITY_EXCEEDED` | Halve the page size and retry, down to one product per page; then "this product is too large to read" |
+  | `THROTTLED` | Treated like a 429 (§5.4) |
+  | A field refused because it needs a token `[code to confirm in spike 9]` | That field is removed from the query for the rest of the job and left blank, labelled |
+  | `data` and `errors` together | The good records are kept; the rest count as failed |
+  | `errors` only, any other code | "Unexpected answer" (§5.4) — never "0 results" |
+
+- **Page size:** the starting number of products per query is set from spike 9's measurements
+  (in `core/shopify/graphql.ts`), and complexity errors shrink it at run time. A product with
+  more variants than one query can carry finishes them with its own cursor queries (F5's
+  truncation fallback).
+- **Version:** each release pins **one** stable Storefront API version in
+  `core/shopify/versions.ts`, reviewed at every release (§14.4); the recorded fixtures use that
+  version (§13.3). No guessing among several versions — each guess would be another request to a
+  store that may be limiting us. If `X-Shopify-API-Version` names a different version, that goes
+  to the diagnostics log (F14), and the shape checks (§6.7) guard the answer
+  `[confirm in spike 9: the panel can read this header]`.
+
+### 6.4 Addresses and paging
+
+- **Addresses are built only with the `URL` API.** Every path part that comes from store data
+  (product and collection handles) goes through `encodeURIComponent`. After building, the address
+  must still be on the store's origin and under the job's pinned prefix; otherwise the item is
+  skipped and reported ("unusable handle"). So a handle containing `?`, `#`, `/` or `..` can't
+  change which address we request.
+- **Paging, per reader:**
+
+  | Reader | Paging | Page size | Stops when | Cap |
+  |---|---|---|---|---|
+  | `productsPage` | `page=N` | 250 | A page has fewer than 250, is empty, or adds no new ids | 100 pages (Shopify's 25,000-object limit, F5) |
+  | `collectionsPage` | `page=N` | 250 | Same | 100 pages |
+  | `collectionProductsPage` | `page=N` | 250 | Same | 100 pages per collection |
+  | `storefrontGraphql` | Cursor | §6.3 | `hasNextPage` is false | F5's fallback cost rule (asks before 50+ requests) |
+  | `sitemap` | Index → files | — | All files read | 50,000 addresses per file (§6.6) |
+  | `meta`, `cart`, `productJs`, `pageHtml` | None | — | — | — |
+
+- **A page that adds no new ids stops the reader.** A store, or a proxy in front of it, that
+  ignores `page=` returns page 1 again and again. Removing duplicates would hide that, while the
+  scan made useless requests and looked complete. So the job ends `completed_with_gaps`: "The
+  store ignored paging — loaded N products."
+
+### 6.5 Parsing HTML and XML
+
+- **HTML and XML are parsed in the panel** by `panel/dom/` (workers have no `DOMParser`). The
+  adapters in `core` receive the parsing function from the panel, so they stay free of DOM code
+  and testable without a document (D28). A parsed document is inert: its scripts don't run and
+  nothing in it is fetched.
+- **Broken XML is an error, never "empty."** `DOMParser` doesn't throw on bad XML; it returns a
+  document containing a `<parsererror>` element. The parsing function checks for it and reports
+  "couldn't read the sitemap" — never 0 products.
+- **Data embedded in page scripts** (F2's `Shopify.theme` fallback, F7b's `var meta = {…}`): a
+  small scanner in `core` finds the object's matching closing brace — respecting quotes and
+  escapes, reading at most 2 MB — and passes the text to `JSON.parse`. It is never run (`eval` is
+  forbidden by our CSP anyway, §11.1). Text that isn't valid JSON → that feature is unavailable
+  for this store, with the reason (F7b's own fallback still applies).
+- **The panel's UI thread does the parsing,** so pages are parsed one at a time, only the listed
+  values are kept, and each document is dropped right after (at most 10 MB per page, §5.4). Parse
+  time is measured in M2 against B8's 100 ms goal.
+
+### 6.6 Sitemaps
+
+- `/sitemap.xml` is an index; it lists the `sitemap_products_N.xml` and
+  `sitemap_collections_N.xml` files.
+- **Only addresses on the connected origin are used.** A sitemap can list another domain — the
+  store's primary domain, or a per-country domain. Those addresses are counted in the report ("the
+  sitemap lists N addresses on another domain") and never requested (B8, §5.5).
+  `[check on the matrix stores how often this happens]`
+- Handles are read from `/products/{handle}` and `/collections/{handle}` paths after removing a
+  market or language prefix (e.g. `/en-ca/`); other addresses are ignored. Each handle keeps its
+  `lastmod`.
+- At most **50,000 addresses per file** (the Sitemaps protocol's own limit) and 50 MB (§5.4).
+  Addresses past the limit are counted in the report, not read.
+
+### 6.7 When Shopify's answers change (D41)
+
+- **Contract tests:** every adapter has recorded fixtures from the matrix stores (§13.3). A change
+  that alters a converter's output for a fixture fails the test, so a change in Shopify's
+  responses shows up in one place.
+- **At run time,** each reader lists its essential fields: products and collections need `id` and
+  `handle`, variants need `id`, `meta` needs at least one of its known keys. A single record
+  without them is skipped and counted. **A page that has records but none with the essential
+  fields** means the format changed: the reader stops with "Shopify's answer for <feature>
+  changed — this feature is off for now", the event goes to the diagnostics log (F14), and the
+  reader stays off until the panel is reopened. Every other feature keeps working (B7: "a failing
+  adapter disables only its feature").
+
+## 7. Data layer
+
+### 7.1 Where data lives
+
+| Data | Where | Why |
+|---|---|---|
+| Settings, URL rules, CSS selector history | `chrome.storage.local`, **one key per setting** (§12.1, D45) | Small; never `chrome.storage.sync` (F14). Two windows changing different settings can't overwrite each other; every panel follows `storage.onChanged` |
+| Connect hand-off from the service worker | `chrome.storage.session` | Memory only, gone at browser restart |
+| Everything else | IndexedDB database `storescan` | Large; usable from workers; `unlimitedStorage` |
+| Chosen save folder (F11) | IndexedDB (folder handles can be stored there) | Chrome asks for permission again when it's used |
+
+### 7.2 IndexedDB schema, version 1
+
+| Store | Key | Indexes | Holds |
+|---|---|---|---|
+| `stores` | `storeKey` | `lastUsedAt`, `myshopifyDomain` | Store (B10) and its history flag |
+| `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog and collection snapshot headers (B10), incl. the report |
+| `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
+| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order, `source` and the price-confirmed flag |
+| `collections` | `[snapshotId, collectionId]` | — | Collection (B10) |
+| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6) |
+| `jobs` | `id` | `state`, `storeKey` | §5.1 |
+| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6) |
+| `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
+| `fingerprints` | `"active"` | — | The current app list — the bundled copy seeded at start-up (§4.6), or a newer signed update — and the last check's result (F15) |
+| `diagnostics` | auto id | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
+| `handles` | `name` | — | The chosen folder handle (F11) |
+
+- **`storeKey`** is the storefront's host as the browser shows it. A store reached through two
+  domains gets two entries, linked by `myshopifyDomain` and shown together in History.
+- **Ids** of snapshots, jobs and diagnostics entries are random UUIDs (`crypto.randomUUID()`), so
+  history imported from another computer can't collide with ours (§7.5).
+- **Record hash** (D43) = `v1:` + SHA-256 of the normalised product written in the **JSON
+  Canonicalization Scheme (RFC 8785)**, which fixes key order, number format and string escaping.
+  Missing fields are left out, never written as `null`; arrays keep their order. The `v1:` prefix
+  names the scheme: if it ever changes, old and new records are told apart instead of silently
+  stored twice. Our records hold only strings, numbers, booleans, arrays and objects, so the
+  canonical writer is a small hand-written function, tested against RFC 8785's own examples.
+  Everything that changes from scan to scan (store order, source, flags) sits in
+  `snapshotProducts`, so an unchanged product really is stored once (D18).
+- **Transactions never wait on anything but the database** (V40). IndexedDB commits a
+  transaction as soon as the code waits on something else — a SHA-256 digest, a fetch, a worker —
+  and later writes then fail. So every writer prepares first (hashes, converted records), then
+  opens one transaction and only issues database requests until it finishes. A browser test
+  guards this (§13.1).
+- **A catalog load writes as it goes:** its snapshot exists from the start with status "in
+  progress"; each page's records, membership rows and the job cursor are saved in one transaction
+  (§5.3).
+- **A record is always written together with its reference** (V41): the writer `put`s the record
+  (same content, same key — harmless if it exists) in the same transaction as its
+  `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
+  overlapping write transactions one after the other, so a clean-up in another window can never
+  delete a record between the check and the link.
+- **Deleting a snapshot or a store** (F13):
+  1. the delete takes `snapshot:<snapshotId>` exclusively (§5.2) — it waits for an export
+     reading that snapshot ("Deleting after the export finishes") — then marks the snapshot
+     `status: "deleting"`, hidden everywhere from then on;
+  2. its rows are removed in chunks of 500, each chunk in one transaction that also deletes the
+     records no other snapshot uses (found through the `hash` index);
+  3. the header goes last.
+
+  A delete cut off halfway (panel closed, crash) is finished by the next start-up's clean-up
+  (§4.6). Deleting a store removes all of its rows this way (F13 acceptance).
+
+### 7.3 Opening and upgrading (F0, D42)
+
+- **Only the panel's start-up creates or upgrades the database** (§4.6, step 1), when a panel
+  first opens after install or an extension update.
+- **Workers open it only after start-up has finished** — the panel tells each worker so when it
+  starts it — and always at the exact `DB_VERSION` from shared code. Opening without a version
+  would create a blank database with no tables if none existed yet, and the panel's real setup
+  would then never run. If a worker's open would trigger an upgrade, the worker aborts it, stops
+  and reports; it never upgrades.
+- **Every connection closes itself when an upgrade is requested** (the `versionchange` event):
+  panels and workers then reopen at the new version, and a job in progress pauses for that moment.
+  If an older connection still blocks the upgrade (the `blocked` event — e.g. a window left from
+  before the update): "Close Store Scan in your other windows to finish updating."
+- **Upgrade steps change only the layout** (tables and indexes), in numbered steps in
+  `db/upgrades.ts`, each tested on a database created by the previous version (§13.1). The upgrade
+  transaction can't wait on anything else (§7.2), so **data changes** (e.g. recomputing hashes)
+  run afterwards as resumable steps in normal transactions, with a progress marker; until they
+  finish, the panel shows "Updating your data…" and starts no jobs.
+- **If an upgrade fails,** IndexedDB rolls it all back and the old database stays exactly as it
+  was. The panel opens it at the old version, **read-only**, and shows "Data upgrade failed —
+  export your history" (F0). The export here is a **plain dump of every table** (§7.5 format), so
+  it works on any older layout — the new code never has to understand the old one. Nothing is
+  deleted.
+- **An older version meets newer data** (D62) — a teammate goes back to an earlier release after
+  a database upgrade: opening fails with IndexedDB's `VersionError`. The panel shows "This data was
+  made by a newer Store Scan (version X). Install that version or newer." It starts no jobs and
+  **deletes nothing**. Older code can only do this if it already knows how, so **this handling
+  ships from the first release**. Releases that upgrade the database say so in `CHANGELOG.md`
+  (§14.4). → **SRS change applied in SRS v1.2 (§16, item 11).**
+
+### 7.4 Clean-up and storage
+
+- Runs when the panel opens, at most once an hour, holding the browser lock `cleanup` (§5.2) so
+  two windows never clean up at once. **It skips any store with a running job** (its
+  `heavy:<storeKey>` or `job:<id>` lock is held). It removes:
+  - data kept while history is off, past its `deleteAfter` (24 h after last use, F13);
+  - deletes left unfinished (§7.2);
+  - diagnostics beyond 1 MB or 7 days;
+  - finished jobs past their resume window.
+- **Expired data is gone on read, even before it is deleted** (D44). There is no background timer
+  (no `alarms` permission, B9), so data kept while history is off is physically deleted the next
+  time a panel opens. Until then, every read in `db/` filters out rows past their `deleteAfter`:
+  never shown, exported or resumed. → **SRS change applied in SRS v1.2 (§16, item 5).**
+- Catalog snapshots beyond the retention setting are **offered** for clean-up, never deleted
+  without asking (F13, B7).
+- **Running out of space:** a write that fails with `QuotaExceededError` is rolled back whole —
+  nothing half-written. The job pauses with "Not enough disk space for Store Scan's data" and the
+  panel offers clean-up (§5.6).
+- `navigator.storage.estimate()` feeds the "storage used" meter; the panel warns at 80 % (B7).
+  With `unlimitedStorage`, its `quota` may describe the whole disk rather than a fixed allowance
+  `[confirm in M1 what it reports]`; the 80 % warning is set from that check.
+
+### 7.5 History export and import (F13)
+
+- **Export:** a ZIP (zip.js) holding `history.json` (format version, extension version, date) and
+  one NDJSON file per store (store, snapshots, records, membership).
+- **What the file never holds** (it is meant to be shared): settings (F14 has its own export),
+  site permissions (`hostGrants`), the chosen folder (`handles`), jobs, and the diagnostics log.
+  Data past its `deleteAfter` is left out too (§7.4).
+- **Import is untrusted input:**
+  - runs in a worker, reading the ZIP and each NDJSON file **one line at a time** — never the whole
+    file in memory; format version check; size caps per file and per line;
+  - **zip-bomb limits,** checked while unpacking: total unpacked size, number of entries, and the
+    ratio between packed and unpacked size (values in `shared/limits.ts`). Passing any of them
+    stops the import at once: "This file is not a Store Scan history export";
+  - every record re-checked by the same converter checks (§6); hashes recomputed — a record whose
+    content doesn't match its hash is dropped and reported; records merged by hash;
+  - **a snapshot whose id already exists** is skipped and reported as "already imported" — ids
+    are UUIDs (§7.2), so the same id means the same snapshot.
+
+## 8. Exports (F8)
+
+### 8.1 Pipeline
+
+1. The export dialog collects scope and options and shows the SRS warnings (currency, language,
+   gaps, the "Export anyway" gate).
+2. **The export holds the browser lock `snapshot:<id>` in shared mode** for its whole run (§5.2,
+   D46). A scan writing to that snapshot, and a delete, take the same lock exclusively, so they
+   wait ("Waiting for the export to finish") and the file never mixes two states. Exporting a
+   paused scan ("Export anyway") includes only what was saved before the export started.
+3. `csv.worker` opens IndexedDB itself and **streams** the scope's products in chunks of **500
+   products or about 5 MB, whichever comes first** — one product can have 2,048 variants — never
+   the whole catalog in memory (F8).
+4. Rows are built per product — all of one product's rows together, in Shopify's order (F8) —
+   through the CSV writer (§8.2), encoded as UTF-8 and appended to the current part.
+   - **Part size is counted in encoded bytes,** not characters. A new part starts before
+     **15,000,000 bytes**, at a product boundary. That is the smaller reading of Shopify's
+     "15 MB", so the file fits whichever one Shopify means.
+   - **A product too large for one part on its own** goes in a part by itself and is flagged in
+     the report: "over Shopify's 15 MB file limit — Shopify will refuse this part."
+5. Each finished Shopify CSV part goes through the copied upload-tool validator; what its result
+   does is in §8.5.
+6. **Delivery:**
+   - to the chosen folder (§9.4): each file is written to Chrome's temporary copy and appears
+     under its real name only on `close()`, so an unfinished file never appears;
+   - or as a Blob to the panel for the downloads API (§9.6): a download starts only from a
+     complete Blob.
+7. The report (§8.6) is written last.
+
+- **A cancelled or failed export** keeps the parts already finished, but its report is still
+  written and says at the top: "Export incomplete — parts 1–2 of 4 written. Don't import these
+  files." (If the total isn't known yet: "parts 1–2 written; the rest is missing.") An unfinished
+  part is never left behind.
+
+### 8.2 One CSV writer, two profiles (D47)
+
+Every CSV the extension writes goes through `core/export/csv-writer.ts` with one of two profiles.
+
+| | Shopify profile | Analysis profile |
+|---|---|---|
+| Used for | Shopify import CSV (F8) | Analysis CSV (F8), collections list (F6), comparison export (F13), image manifest (F9, §9.1) |
+| Encoding | UTF-8, no BOM | UTF-8 with BOM |
+| Line ends | LF | LF |
+| Separator | Comma | Comma, or semicolon from the setting (F14) |
+| Decimal mark | As received | `.`; with semicolons, `,` (§8.4, D48) |
+| Quoting (RFC 4180) | A field is quoted if it contains `"`, the separator, CR or LF; quotes are doubled | Same |
+| Formula protection | **None** — it would change the imported data. Cells starting with `= + - @` are listed in the report instead (B7) | A cell starting with `= + - @`, tab or CR gets a leading `'` |
+
+### 8.3 Shopify import CSV
+
+- **Columns and value formats** come from `core/export/shopify-columns.lock.json`, made in M0 from
+  the real aansa-dev export and cross-checked with the copied `columns.ts` (F8, R18). A test
+  compares our header row and value formats with the locked sample **byte for byte** (B11).
+- **Legacy headers** use the same mapping through `columns.ts`'s aliases.
+- Writing rules: the Shopify profile (§8.2).
+
+### 8.4 Analysis CSV, Excel and JSON
+
+- **Analysis CSV:** the analysis profile (§8.2), columns as in F8. Values come from
+  `core/model/definitions.ts` — the same code the list, filters and stats use, so the file and the
+  screen always agree (F7).
+- **Excel and the semicolon setting** (D48): the semicolon setting exists for Excel in regions
+  that write `64,80`; there, `64.80` may be misread `[confirm in M2 with German and French Excel
+  settings]`. So with semicolons, price, compare-at price and discount % are written with a
+  decimal comma. The change is to the text only (`64.80` → `64,80`) — the number is never
+  recalculated (B7). → **SRS change applied in SRS v1.2 (§16, item 7).**
+- **Excel and long numbers:** opening a CSV directly lets Excel drop leading zeros (`00123` →
+  `123`) and show barcodes as `1.23E+12`. No CSV trick prevents that without changing the data, so
+  the export dialog says: "To keep SKUs and barcodes exact, open this file with Excel's Data →
+  From Text/CSV." XLSX (v1.1) solves it properly.
+- **JSON:** the metadata header first, then products, each written with `JSON.stringify`, as a
+  stream (`{"meta": …, "products": [` … `]}`), so it never needs the whole catalog in memory.
+
+### 8.5 Reusing the upload tool's validator (D11)
+
+- **What is copied:** 16 files (3,324 lines) from `shopify-upload-tool/packages/core/src` —
+  `pipeline/validate.ts` and everything it imports (parse, headers, model, normalize, rules,
+  findings, fixes, `catalog/types.ts`) — into `vendor/upload-tool-core/`, keeping their folders.
+  Nothing from `diff/`, `write/` or `shopify/`: they need Node's crypto module or the network.
+- **CSV parser:** the copied `parse-file.ts` imports `csv-parse/sync`. Vite maps that to
+  `csv-parse/browser/esm/sync`, the package's own browser build, so no copied file is edited.
+- **Never import the upload tool's `index.ts`:** it also loads the diff and write code, which needs
+  Node's crypto module.
+- **`SOURCE.json`** records the upload tool commit and a SHA-256 for every copied file.
+- **`npm run sync:upload-core`** copies the files again from `../shopify-upload-tool` (path
+  configurable) and updates `SOURCE.json`.
+- **`npm run check:upload-core`** runs as part of `npm test`:
+  - **fails** if a copied file no longer matches its recorded hash (someone edited the copy —
+    fixes belong in the upload tool);
+  - **warns** if the upload tool's current files differ from the copy (the copy is behind).
+- The upload tool keeps its own tests for these files. Ours test the joint: an export passes
+  `validateFile` with no errors.
+- **What the result does** (V50):
+  - **errors** are shown in the dialog with the product handles; saving a file with errors needs
+    an explicit confirmation ("Save anyway — Shopify will reject these rows"), and the report
+    lists them;
+  - **warnings** are shown and listed, nothing more;
+  - **if the validator itself throws,** that part is marked "couldn't be checked" — in the dialog
+    and the report — and never counts as passed;
+  - **across parts:** the validator checks one part at a time, so our own check runs over the
+    whole export for a handle used by two products, which would land in different parts;
+  - the report records which upload-tool commit did the checking (`SOURCE.json`).
+
+### 8.6 File names and the report
+
+- **Names:** `<domain>_<scope>_<currency or "currency-unconfirmed">_<date>-<time>_partN.csv` (F8),
+  with:
+  - the time added (`2026-12-10-1430`, local time), so two exports on one day don't overwrite or
+    renumber each other;
+  - the domain written for file names: lower case, internationalised domains in their `xn--` form,
+    nothing outside letters, digits, `.` and `-`;
+  - `_partN` only when there is more than one part.
+- **The report takes the CSV's name:** `<same name>_report.txt`. A fixed `report.txt` would
+  become `report (1).txt` next to a second export and lose its link to its CSV. → **SRS change
+  applied in SRS v1.2 (§16, item 6).**
+- **Contents:** built from the job report and the dialog's state, with exactly the fields F8
+  lists. One generator serves every export and is tested against a golden file.
+- **Store text can't fake report lines:** a product title containing a line break and "No
+  warnings" would otherwise print a fake line. So store text in the report is one value per line,
+  line breaks and other control characters are shown escaped (`\n`), and text-direction
+  characters (e.g. U+202E) are neutralised.
+
+### 8.7 Characters that can't be written as they are
+
+- Store text can contain **lone surrogates** — broken characters that UTF-8 can't store. The
+  encoder silently swaps each for the replacement character U+FFFD. We count those swaps and list the products in the
+  report.
+- **Control characters** (NUL and the others except tab, CR and LF) can break Excel or an import.
+  They are kept as they are — removing them would change the data — and the products are listed
+  in the report.
+- Nothing changes without being reported (P2).
+
+## 9. Image pipeline (F9, F10, F11)
+
+### 9.1 Stages
+
+plan → ask → fetch → check → transform → name → write → record → report
+
+1. **Plan** (panel): list the items (from the catalog or an F10 scan); apply URL rules (regex
+   worker, tried on one sample first, F10); compute the host list; estimate size and time; apply
+   the 500-image and 100 MB confirmations (F9, F10). Items are written to `jobItems`.
+2. **Ask** (panel, inside the Start click, before any `await`): `permissions.request` for the exact
+   origins we lack (F11, §12.2). Refused → the downloads-API route (§9.6).
+3. **Fetch** (panel, through the host's limiter, §5.4): streamed with a byte counter; stops at
+   100 MB and asks (F10). `data:` images are decoded locally; `blob:` images are read in the page
+   (§4.4). The bytes are transferred to the image worker without copying.
+   - **Memory budget** (D50): at most **128 MB of image data** downloading or waiting for the
+     worker at once, across all image jobs; further downloads wait their turn. A single image over
+     the budget (the user agreed to a large file, F10) runs on its own.
+   - **An image that answers with a redirect** can't be followed (§5.5: we can't see where it
+     points, so we can't ask for access). It is listed "this image moves to another address" and
+     offered through the downloads-API route (§9.6), where Chrome follows the move itself, as
+     right-click "Save image as" does. The user agrees in the dialog, because that route may send
+     cookies (spike 3). `[check how often image hosts redirect on the matrix stores]`
+4. **Check** (image worker) (D51): **the first bytes decide** the type (JPEG, PNG, GIF, WebP, AVIF,
+   SVG, BMP, ICO, TIFF, HEIC — F11). The declared `Content-Type` must be an image type or a
+   generic binary type (`application/octet-stream`, `binary/octet-stream` — storage services such
+   as S3 often send these), never HTML, JSON or text. SVG has no fixed first bytes, so it must be
+   declared `image/svg+xml` and parse as SVG. Otherwise "not an image (server sent text/html)".
+   → **SRS change applied in SRS v1.2 (§16, item 8).** SHA-256 of the bytes as received.
+5. **Transform** (image worker; SVG in the panel): §9.5.
+6. **Name** (`core/images/naming.ts`): F11's variables and Windows-safe rules, the 150-character
+   path limit with a short hash, `-2`/`-3` for duplicates within the job. **Duplicates are found
+   on a folded name** — lower case, and Unicode NFC so the two ways of writing "é" match — because
+   `Photo.jpg` and `photo.jpg` are one file on Windows and macOS: unzipping would silently overwrite
+   one.
+7. **Write:** ZIP (§9.3), a chosen folder (§9.4) or the downloads API (§9.6).
+8. **Record** (D49), in two steps:
+   - when an image goes into a ZIP part, its item becomes **"in part N, pending"** — not saved
+     yet, because the part can still be lost;
+   - when the part is **delivered** (download complete, or file closed), all its items become
+     **saved** (SavedFile, B10) in one transaction, together with the cursor (§5.3). A loose file
+     is saved when its own download completes or its file closes.
+
+   A resume rebuilds the unfinished part from its first item; finished parts stay finished (F9).
+9. **Report and manifest:** the F9 or F10 columns; one manifest per part (F9). The manifest is a
+   CSV written with the **analysis profile** (§8.2): alt text and links come from the store, so
+   formula protection applies.
+
+### 9.2 Duplicates
+
+The same URL in one job is fetched once; different URLs with the same SHA-256 are found after
+fetching. By default the file is written into every product folder that uses it; "store once"
+writes it once and the manifest points to it (F9).
+
+### 9.3 ZIP writing (D5)
+
+- zip.js `ZipWriter` runs in `zip.worker` with `useWebWorkers: false` (we are already in a
+  worker). Images are added **stored, not compressed** (`level: 0`): they are already compressed,
+  so compressing again costs time for almost no gain. `[confirm in spike 16: no extra workers or
+  WebAssembly are loaded]`
+- zip.js switches to Zip64 by itself from 65,535 entries or 4 GiB (F11).
+- **Parts, on every route** (D49): the worker counts bytes written; before an entry would take the
+  part past **1.9 GB**, it closes that part and starts the next. Parts are what make resume work
+  (F9: "only the part in progress restarts"), so a ZIP in a chosen folder is split too.
+  - Downloads API: a finished part becomes a Blob (Chrome keeps large Blobs on disk), is handed to
+    the panel, and is released once Chrome reports the download complete or interrupted (F11).
+    One part in memory at a time.
+  - Chosen folder: each part is its own file, written as it goes (§9.4).
+- A single file larger than a part (over 1.9 GB) is saved on its own, outside the ZIP, with a note
+  in the report.
+
+### 9.4 Saving to a chosen folder (F11)
+
+- `showDirectoryPicker()` is called in the click handler `[confirm in spike 5]`. The folder handle
+  is stored in IndexedDB `handles`; when it's reused, `requestPermission` (needs a click) asks
+  Chrome's permission again.
+- Files and ZIPs are written with `createWritable()` — in the worker if spike 5 shows that works,
+  otherwise in the panel. ZIPs are split into parts here too (§9.3), so an interrupted job loses
+  at most the part in progress; loose files resume file by file.
+- Chrome writes to a temporary file until `close()`, so each file briefly needs its size free
+  twice; the size estimate says so.
+- Paths are built only from our sanitised relative names, and the API can't write outside the
+  chosen folder.
+
+### 9.5 Transform rules (F11)
+
+- **Decode** with WebCodecs `ImageDecoder` where it supports the type — its frame count tells
+  animated GIF, WebP, APNG and AVIF apart, and animated images are left unconverted (F11) — else
+  `createImageBitmap` (D24). `[confirm in M4]`
+- **Same format and no resize → the bytes are saved exactly as received** (F11) — **except SVG,
+  which is always cleaned** before saving (F10 "SVG safety", §11.3), so its bytes change; the
+  report says "cleaned".
+- **Decode budget** (D50): width and height are read from the file header before decoding
+  `[confirm in M4 for AVIF, HEIC and TIFF headers]`. An image that would need more than **160 MB
+  decoded** (width × height × 4 bytes — about 40 megapixels) is saved unconverted: "too large to
+  convert safely" — F11's rule for oversized images. Each image worker decodes one image at a time.
+  Workers run in the panel's own process, so one huge decode could otherwise crash the whole panel.
+  Measured in M4.
+- **Resize** only shrinks. **Encode** with `OffscreenCanvas.convertToBlob` to JPEG, PNG or WebP —
+  the only encoders Chrome has (D9). JPEG/WebP quality comes from settings (default 90 %).
+  Transparent → JPEG: the chosen background is painted first (F9 acceptance).
+- **HEIC, TIFF**, and images beyond Chrome's canvas limits (area over 268,435,456 px, or a side over
+  65,535 px): saved unconverted, with the reason (F11).
+- **SVG:** cleaned with DOMPurify in `panel/dom/` (§11.3). To convert, it is drawn through an `<img>`
+  element onto a canvas at the chosen scale (1,024 px wide if the SVG has no size, F11). This can't
+  run in a worker: Chrome's `createImageBitmap` doesn't decode SVG `[confirm in M4]`.
+
+### 9.6 Downloads API route (F11)
+
+- Used when the user chose Downloads, when site access was refused, for "Save the way
+  right-click 'Save image as' does" (F10, F11), and for images that redirect (§9.1 step 3).
+- **At most 3 at once.** Each is followed with `downloads.onChanged` until complete or interrupted;
+  the **file name Chrome actually used** is read back with `downloads.search` and recorded; Chrome's
+  interruption reasons are translated into plain words (F11).
+- **Downloads outlive the panel** (V60): Chrome owns them and may finish them after the panel has
+  closed. So each download's id is stored in its `jobItems` row as soon as it starts. On Resume,
+  every stored id is looked up with `downloads.search`:
+  - complete → saved, with the file name Chrome used — never downloaded again;
+  - still running → followed again;
+  - interrupted, or no longer known to Chrome → done again (a ZIP part from the start, §9.1).
+- `filename` is always our sanitised relative path under
+  `StoreScan/<site>/<YYYY-MM-DD_HHmm>_<scope>/`, with `conflictAction: "uniquify"`.
+- When Chrome fetches the URL itself (the fallback), we can't check the bytes first: after the
+  download completes, the type Chrome reports is checked and non-images are flagged (F11).
+
+### 9.7 Page scan in the helper (F10)
+
+- Walks the DOM in slices of about 8 ms, yielding between them (`setTimeout(0)`), until it's done
+  or the 3 s budget is spent, and reports how much it covered (F10).
+- **Collects per element:**
+  - `currentSrc`, plus all `srcset` / `<picture>` candidates grouped into one entry, largest first;
+  - computed background images, including `::before` / `::after` and `image-set()`;
+  - lazy-loading attributes, `<video poster>`, inline SVG and sprite `<use>`;
+  - images inside open shadow roots, links to image files, icons, Open Graph and Twitter images;
+  - natural sizes of loaded images, and whether the image is hidden on the page.
+- Accepts only `http(s):`, `data:` and `blob:` addresses, resolved against `document.baseURI`,
+  capped at 8 KB. More than 5,000 images → capped and paged (F10).
+- Sends results to the panel over the port in batches of 500.
+- **The scan makes no network request**; it only reads what the page already has (F10, tested in
+  §13.5).
+
+### 9.8 Thumbnails and previews in the panel (F7, F10)
+
+- Rendered only for rows on screen (the virtualized list decides), as
+  `<img loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer">`, so they load
+  without cookies or a referrer (P9).
+- **Through a queue, not straight to the network** (V65): the browser loads `<img>` itself,
+  outside the request limiter (§5.4). Scrolling fast through 25,000 products would otherwise fire
+  hundreds of requests, and a store's "slow down" answer would go unseen. So:
+  - a thumbnail's `src` is set only once scrolling has paused (about 150 ms);
+  - at most as many thumbnails load at once as the host's limiter allows (§5.4), and a host that
+    is waiting after a 429 or stopped (S6) loads none;
+  - rows that leave the screen before their turn are dropped from the queue;
+  - an image that fails shows a placeholder.
+- **F7 thumbnails:** Shopify CDN images at a small size (the size option is confirmed in the store
+  matrix, F7); if the small size fails, the original URL.
+- **F10 previews:** only images the page itself already loaded (F10, B8).
+- `crossorigin="anonymous"` works only if the image host sends CORS headers. If spike 15 (Shopify
+  CDN) or spike 17 (other sites) shows it doesn't, the image is fetched by us through its limiter
+  (§5.4) and shown from a `blob:` URL, released when the row leaves the screen; failing that, a
+  placeholder says "preview not available".
+
+## 10. Screenshots (F12)
+
+### 10.1 Who does what
+
+| Step | Where |
+|---|---|
+| Measure the page: scroll height, inner scroll container, viewport, content width, fixed and sticky elements | Helper |
+| Change the page: smooth scrolling off, CSS animations paused, fixed elements hidden, scrolling — each change recorded on the undo list | Helper |
+| Wait for the frame to be ready (§10.2) | Helper |
+| Check the active tab, `chrome.tabs.captureVisibleTab(windowId, {format: "png"})`, check again (§10.2) | Panel |
+| Crop to the content width and the overlaps, using the **actual** scroll position × the measured scale; stitch; encode parts | Image worker (`OffscreenCanvas`) |
+| Save each part as it completes | Panel (§9.4 or §9.6) |
+
+### 10.2 Each frame
+
+- **Pacing:** captures at least 550 ms apart (Chrome allows 2 per second). A "too many calls"
+  error waits 1 s and retries once (F12).
+- **Waiting for the page** (F12 "wait for lazy images"): after each scroll the helper waits two
+  screen redraws (`requestAnimationFrame` twice), then for the images on screen to finish loading
+  (`img.decode()`), **at most 1.5 s**. Images still loading are counted in the result ("3 images
+  hadn't loaded").
+- **The right tab, every frame** (D52): `captureVisibleTab` takes whichever tab is showing in the
+  window — it can't be told which tab. So the panel reads the window's active tab id
+  (`tabs.query({active: true, windowId})`, which gives ids without the `tabs` permission) **just
+  before and just after** each capture. If either differs from our tab, the frame is thrown away
+  and the capture pauses: a frame of another page — maybe a signed-in one — never reaches the
+  image.
+- **Scrollbars cropped off:** each frame is cropped to the content width
+  (`documentElement.clientWidth`, or the inner container's) × scale, which leaves the scrollbar out
+  without changing the page's layout. `[confirm in M5: macOS overlay scrollbars]`
+- **Scale:** measured from each frame (`bitmap.width / innerWidth`) and recorded with the file;
+  "1× size" scales parts down (F12). **If a frame's scale differs from the first frame's** (the
+  user zoomed, or moved the window to a screen with another resolution), the capture restarts
+  once; if it happens again, it stops: "The page's scale changed during capture."
+- **Our overlay is hidden** before every frame.
+
+### 10.3 Page changes and undo (D25, D53)
+
+- **Page styles** (pausing animations, `scroll-behavior: auto`, hiding elements) live in **our own
+  constructed stylesheet**, added to `document.adoptedStyleSheets` **next to** the page's own
+  sheets — never replacing them — and re-checked every frame in case the page reassigns its list:
+  - the page's own Content-Security-Policy can't block it;
+  - removing it is one step;
+  - the helper can undo it alone when the panel disconnects. (`scripting.insertCSS` would need the
+    panel to remove it, which fails exactly when the panel is gone.)
+
+  `[confirm in M5]`
+- **Elements are hidden by marking, not by editing their style** (D53): the helper adds an
+  attribute of ours — its name random for each session (§11.8), not a fixed `data-storescan-…` —
+  and our stylesheet hides marked elements
+  (`visibility: hidden !important`). Undo removes the attributes and the stylesheet and never
+  touches the page's own styles — so a header the page changed during the capture (e.g. made
+  sticky on scroll) keeps the page's newer state.
+- **Restore** runs on finish, cancel, error and port disconnect (D13): scroll position back, our
+  attributes and stylesheet removed.
+
+### 10.4 Stopping, growing and restarting
+
+- **Stops at once on real user input:** our own scrolling fires the same `scroll` events as the
+  user's, so the helper listens instead for `wheel`, `pointerdown` (including on the scrollbar),
+  `touchstart` and `keydown`, and only for events with `isTrusted` set — the browser's mark for
+  input from the user. Switching tabs or minimising pauses (the panel watches `tabs.onActivated`;
+  the helper reports the page's visibility; §10.2 checks every frame).
+- **Pages that keep growing** (infinite scroll): the capture aims for the height measured at the
+  start. If the page grows **below**, it follows up to the length cap (100 screens by default, F14)
+  and says "The page kept growing; stopped after N screens." If it grows **above** the part
+  already captured, F12's rule applies: restart once, then finish and warn about seams.
+- **A stopped or cancelled capture keeps what it has:** parts already saved stay; the frames
+  captured so far are finished into a last part named `…_incomplete.png`; the result says why it
+  stopped (your input, a tab switch, the scale, an error).
+
+### 10.5 Modes
+
+- **Visible part:** one frame. **Copy to clipboard** starts inside the click: the `ClipboardItem`
+  is created at once with a promise of the PNG, so Chrome doesn't refuse the write after the click
+  is past.
+- **Full page:** §10.2–§10.4; parts 16,384 px high, or what spike 19 sets, checked against the
+  canvas area limit for the actual width × scale. Each part is encoded and handed off as soon as
+  it's full, so frames are never all held at once (F12).
+- **Area:** the rectangle drawn on our overlay is kept in page pixels; one frame is taken and
+  cropped at the measured scale.
+- **Element** (picked with the F10 picker): its box (`getBoundingClientRect()`) is read again
+  after each scroll, because it can move, and each frame is cropped to it. An element inside an
+  inner scroll area scrolls that area.
+- **Spike 18:** if a capture can run with the panel closed, the capture loop would move to the
+  service worker (Chrome 141+ has `sidePanel.close()`). Until then it stays in the panel, and the
+  capture-width warning applies (F12).
+
+### 10.6 Privacy (F12, P3)
+
+A screenshot can show the user's own signed-in data, so:
+- frames and parts live **only in memory** until saved as files — never in IndexedDB;
+- the job record keeps **no page address or title**, only the saved file names;
+- the diagnostics log (F14) records counts and error reasons, never addresses, titles or image
+  data.
+
+## 11. Security
+
+### 11.1 Page rules (Content-Security-Policy)
+
+The manifest sets extension pages to exactly `script-src 'self'; object-src 'self';`: no
+`'wasm-unsafe-eval'`, no remote script hosts, no inline scripts. React and the libraries in §2 need
+nothing more — research found no `eval` or `new Function` in their production builds. Tools that
+would need more (React's fast refresh) are used only in `dev:ui`, never in extension builds
+(§14.2).
+
+### 11.2 Untrusted input and where it is checked
+
+| Input | Checked by |
+|---|---|
+| Store JSON | Adapter converters (§6): optional fields, type and range checks, essential fields (§6.7); stored data never shortened (D38) |
+| Store HTML and XML | `DOMParser` (inert), parse errors checked; data in page scripts read with `JSON.parse`, never run (§6.5); only listed values extracted; sitemap addresses on the connected origin only (§6.6) |
+| Handles and other store data used in our request addresses | `URL` API, each part encoded, origin and prefix checked (§6.4) |
+| Store text written into an export's report | One value per line; line breaks and control characters escaped; direction characters neutralised (§8.6) |
+| Data from the probe and the helper | Checked again in the panel (§4.3); the probe is time-boxed (§4.4) |
+| Product descriptions | DOMPurify + sandboxed frame (§11.3) |
+| SVG files | DOMPurify SVG profile + hooks (§11.3) |
+| URL rules and CSS selectors | Regex worker with a watchdog (§11.4); an invalid selector → a message (F10) |
+| App-list file | Signature first, then schema and caps (§11.5) |
+| Settings and history imports | §12.1, §7.5 |
+| History import ZIP files | Limits on unpacked size, entry count and packing ratio, checked while unpacking (§7.5) |
+| Messages from other contexts | Only our own extension can reach us; sender checked on every message (§11.8) |
+| File name and type Chrome reports for a download | Treated like store text: shown as text only; the type decides "not an image" flags (§9.6) |
+| File names taken from URLs | Naming rules (§9.1 step 6) |
+| Store text shown in the UI | React text only. **Raw-HTML sinks are banned** outside the sanitiser module in `panel/dom/` by ESLint's built-in `no-restricted-syntax` and `no-restricted-properties` rules: `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, and setting `srcdoc`. The extension's page rules (§11.1) already stop inline scripts; this is the second layer. |
+
+### 11.3 Sanitising (D6)
+
+All of this code lives in `panel/dom/` (D28).
+
+- **Descriptions (F7 "Formatted"):**
+  - DOMPurify, HTML profile, without forms.
+  - Shown in an `<iframe sandbox srcdoc="…">` with **no** sandbox permissions (no scripts, no same
+    origin, no navigation) and `referrerpolicy="no-referrer"`.
+  - The frame carries its own policy:
+    `default-src 'none'; img-src https://cdn.shopify.com https://<store host> blob:; style-src 'unsafe-inline'`.
+  - A DOMPurify hook replaces every other image with the label "external image blocked" (F7), and
+    gives allowed images `crossorigin="anonymous"` so they load without cookies (P9) `[confirm in
+    spike 15 that the CDN sends CORS headers]`.
+  - **If the CDN sends no CORS headers,** we fetch those images ourselves and show them from
+    `blob:` addresses. The sandboxed frame has no origin, and Chrome may refuse it a `blob:`
+    address the panel created `[confirm in M2]`. If so, the images are shown as `data:`
+    addresses instead, and the frame's policy allows `data:` for images only.
+  - `<store host>` in the policy comes from the connected address through `URL` (`.host`), never
+    from store data, so nothing from the store can change the policy's text.
+  - Two layers: if the hook misses something, the frame's policy still blocks the load.
+- **SVG files (F10):**
+  - **Refused before parsing** if it declares entities (`<!ENTITY` in a `<!DOCTYPE>`): entities can
+    expand massively ("billion laughs") and serve no purpose in an image. Listed as "SVG refused:
+    declares entities".
+  - Parsed in the panel as `image/svg+xml`.
+  - DOMPurify with the SVG profile and `FORBID_TAGS: ["style", "script", "foreignObject"]`, plus a
+    hook that removes every `href` / `xlink:href` not starting with `#`, every `on…` attribute and
+    every `url(…)` that isn't `url(#…)`.
+  - **Animation elements that could put a link back** are removed too: a `<set>` or `<animate…>`
+    whose `attributeName` is `href`, `xlink:href` or starts with `on` could rewrite a cleaned
+    link to `javascript:` after the file opens.
+  - Written back with `XMLSerializer` — **only the `<svg>` element**, not the whole document, so
+    the document header (DOCTYPE, XML processing instructions such as an outside stylesheet) is
+    dropped.
+  - Sprite `<use>` icons are resolved into standalone files first (F10).
+  - Previews show SVG only through `<img>`, where scripts never run.
+
+### 11.4 Regex watchdog
+
+- User URL rules (F10) and app-list patterns (F4, F15) run only in `regex.worker`. Patterns longer
+  than the cap in `shared/limits.ts` (500 characters) are refused.
+- Before each pattern the worker posts "starting pattern i". If no result arrives within 250 ms
+  (one rule on one URL) or 1 s (a batch), the panel terminates the worker, marks pattern i as timed
+  out — a URL rule is switched off with a message (F10); an app pattern is skipped and logged (F4)
+  — and starts a fresh worker. JavaScript has no other way to stop a running regex.
+
+### 11.5 App-list signing and hosting (D7, D8, D21)
+
+- **Format:** the published file is an envelope —
+  `{"keyId": "k1", "payload": "<base64 of the list's exact JSON bytes>", "signature": "<base64 Ed25519 signature of those bytes>"}`.
+  Signing the exact bytes avoids any "same JSON, different spacing" problem, and the envelope keeps
+  it to one request.
+- **Files on GitHub Pages:**
+  - `version.json` — small and unsigned, `{version, publishedAt}`: only a hint whether to download
+    the full file. If it lies, the worst outcome is one wasted download or a missed update; it can't
+    change what takes effect.
+  - `fingerprints.json` — the signed envelope.
+  - The Pages repository is public (free GitHub Pages needs that) and holds only these files and a
+    changelog.
+- **Checking order in the extension:**
+  1. Fetch with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"`,
+     `redirect: "error"` (F15: redirects not followed).
+  2. Size cap.
+  3. `crypto.subtle.verify("Ed25519", publicKey[keyId], signature, payload)`.
+  4. Parse; version newer than the copy we have, and compatible with this extension version.
+  5. Schema, entry and length caps; links only to `apps.shopify.com` / `themes.shopify.com`.
+  6. Store as active.
+
+  Any failure: the last good copy stays, and the reason goes to diagnostics and Settings (F15).
+- **Keys:**
+  - The package holds a small table of accepted public keys (JWK) by `keyId`.
+  - The private key is created with Node's `crypto.generateKeyPairSync("ed25519")` and kept
+    **offline**, never in any repository (`.gitignore` blocks `*.pem` and `keys/`), with two
+    separate backups.
+  - **Rotation:** ship an extension version with the new public key, then sign with it. A leaked
+    key is retired by shipping a version without it.
+- **Publishing (M3):** `npm run sign:fingerprints -- --key <path>`:
+  - validates `data/fingerprints.json` with **the same checks the extension runs**;
+  - refuses a version that isn't newer than the last one published;
+  - writes the envelope and `version.json` into the Pages repository folder, and prints the
+    changelog entry.
+
+  Which GitHub account hosts it is decided at M3.
+
+### 11.6 Dependencies (supply chain)
+
+- Exact versions, a committed `package-lock.json`, installs with `npm ci`.
+- `.npmrc` sets `ignore-scripts=true`: no package runs install scripts on our machines.
+  Playwright's browser is installed with an explicit command. `[confirm at M1 that every tool works
+  this way]`
+- Before any update: read the changelog, look at the size of the change, run every test.
+- **Security advisories** (D64): exact pins mean nothing updates by itself, so a known
+  vulnerability would stay forever. `npm audit` runs at every release (§14.4): a **high or
+  critical** advisory in a runtime library blocks the release until a deliberate pin update;
+  advisories in development tools are read and decided case by case.
+- No new runtime dependency without a decision in §15. The runtime list is short on purpose:
+  React, TanStack Virtual, idb, zip.js, DOMPurify, csv-parse.
+
+### 11.7 Diagnostics log
+
+`platform/diagnostics.ts` accepts only `{area, code, storeDomain?, detail?}`, where `detail` is one
+of our own fixed messages or an error name — never response bodies, page content, product data,
+cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
+
+- **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
+  site — possibly a signed-in one — so their entries never carry a domain, address or title
+  (§10.6).
+
+### 11.8 What other extensions and pages can reach (D54, D55)
+
+- **Other extensions:** without `externally_connectable` in the manifest, Chrome lets any
+  installed extension connect to ours. So the manifest declares it with no extensions and no sites
+  (`"externally_connectable": {"ids": [], "matches": []}`), and we never listen on
+  `runtime.onMessageExternal` or `runtime.onConnectExternal`.
+- **Every message handler checks its sender:** `sender.id` is our own extension; a message from a
+  page must come from the bound tab (`sender.tab.id`) and its top frame (`sender.frameId === 0`).
+  Anything else is dropped and noted in diagnostics (§4.3).
+- **`chrome.storage.session` keeps its default access level** (extension pages and the service
+  worker only), so our page-side scripts — and anything that might subvert them — can't read it.
+  We never call `setAccessLevel`.
+- **No `web_accessible_resources`** (§14.1), so a page can't detect Store Scan by loading one of
+  our files.
+- **Our marks in the page carry random names** (D55): the attribute that hides elements during a
+  screenshot (§10.3) and our overlay's host element get a random name per session (e.g.
+  `data-x7k2q`), so a page can't look for a fixed name to tell that Store Scan is installed and
+  working. The undo list knows the names.
+
+## 12. Settings and permissions
+
+### 12.1 Settings (F14)
+
+- `core/settings/schema.ts` is **F14's table in code**: key, default, allowed range or options,
+  hard limit, owning flow. The defaults, the Settings screen, import checks and the "changed safety
+  choice" notices are all generated from it, so they can't disagree.
+- Stored in `chrome.storage.local` **one key per setting** (`setting:<key>`), plus
+  `settings:schemaVersion`, with upgrade steps per schema version (D45). Two windows changing
+  different settings can't overwrite each other, and every panel follows `storage.onChanged` so
+  it always shows the current values. A list (URL rules, selector history) is one key, read again
+  just before each change is written.
+- **Settings upgrades** run at panel start-up (§4.6 step 1) under the browser lock `settings`
+  (§5.2), and each step is safe to run twice, so two windows opening at once can't upgrade over
+  each other.
+- **Lists have limits** (in `shared/limits.ts`): CSS selector history keeps the **last 50**;
+  at most **100 saved URL rules** (F10's limit of 5 active per page stays).
+- **Missing values take their defaults when read,** so installing writes nothing (D30, F0). Only
+  values the user changes are stored.
+- `clamp(values)` runs on every read, every import and at the start of every job: a value outside
+  its range, or above a hard limit, is brought within it (F14 acceptance).
+- A job keeps its own copy from its start (`jobs.settings`) and never reads live settings again.
+- **Import:** size cap 256 KB; unknown keys ignored; URL rules re-checked (F10); site access, the
+  chosen folder and history are never imported (F14).
+- **An import never applies silently:** after the checks and `clamp`, it lists what it would
+  change — **changed safety choices first** (e.g. "Status: Active — products go live when
+  imported", a higher request limit), worded as F14's safety notices — and applies only after the
+  user confirms.
+
+### 12.2 Host permissions (F11)
+
+- `platform/permissions.ts`:
+  - `planOrigins(items)` runs **when the dialog opens** and works out the exact origin patterns
+    (e.g. `https://cdn.shopify.com/*`).
+  - `requestNow(origins)` is the **first statement** of the Start click handler, before any
+    `await` — Chrome requires the click's user gesture (F11, R12). A lint rule can't prove this, so
+    each dialog that asks has a test that fails if anything is awaited first.
+  - **Start always requests the whole planned list,** never only "what was missing when the
+    dialog opened": another window may have added or removed access since. Chrome asks only for
+    sites we don't already have (F11: "only prompts if warnings change").
+- **Shared access, removed only when nobody needs it** (D57). Chrome's permissions belong to the
+  extension, not to a job, so two jobs can share `cdn.shopify.com`:
+  - `hostGrants` records, per site, when it was granted, whether to remember it, and **which jobs
+    use it**;
+  - when a job ends, it leaves those lists; a site is removed (`permissions.remove`) only when
+    **no running or paused job uses it** and "Remember access" wasn't ticked (F11);
+  - the check and the removal happen under the browser lock `permissions` (§5.2), so two windows
+    can't remove a site between each other's check and use.
+- **Access removed while a job runs** — Revoke in Settings, or on Chrome's own extensions page:
+  the panel listens to `permissions.onRemoved`; jobs that use that site **pause** with "Access to
+  `<site>` was removed", and Resume asks again (F11: "the Resume click allows it").
+- The Site access panel lists `permissions.getAll().origins`, each with Revoke.
+- **activeTab is never requested in code**; only the click, the shortcut or the menu item grant it.
+
+### 12.3 Store access during a job (D56)
+
+The store's own address is reached through the access the user's click gave (activeTab). Chrome
+ends that access when the tab goes to **another site** or **closes** — not when the user only
+switches tabs (F1). A catalog scan can take many minutes, so:
+- **Spike 2 decides first** whether click-based access covers the panel's requests to the store
+  at all. If it doesn't, every store job asks for access to that one store at Start, under §12.2's
+  rules.
+- **The panel notices the end of access itself:** when its tab is closed, or a completed load
+  refuses the probe (S1, §4.2), and the store has no lasting access (`permissions.contains`), the
+  click access is marked ended for that store. Running jobs on it **pause** with: "Store Scan lost
+  access to `<store>` when the tab left it." A request that fails in that state is read as "access
+  ended", not retried as a network error (§5.4).
+- **Two ways back:**
+  - go back to the store and click the Store Scan icon, then Resume;
+  - **"Give lasting access to this store"** — an optional permission for that exact site, asked
+    for inside the click and removed after the job unless remembered (§12.2, F11).
+- → **SRS change applied in SRS v1.2 (§16, item 10).**
+
+### 12.4 Keyboard shortcut (F14)
+
+`commands.getAll()` gives the current shortcut, or "none assigned". The button opens
+`chrome://extensions/shortcuts` with `tabs.create`.
+
+## 13. Testing
+
+### 13.1 Layers
+
+| Layer | Tool | Covers |
+|---|---|---|
+| Unit | Vitest in Node | `core`: limiter (fake timers), converters, definitions, naming, CSV writing, `report.txt`, comparison rules, settings clamp, app matching, signature check (Node supports Ed25519) |
+| Browser | Vitest browser mode, Chromium through Playwright (D23) | IndexedDB schema and upgrades, including a blocked upgrade, a worker opening before start-up, and a full disk; transactions that would wait on non-database work; a delete racing a scan that reuses the same record (§7.2, §7.3); zip.js streaming and Zip64 (65,536 entries); image worker conversions; DOMPurify settings; `OffscreenCanvas` stitching; locks and shared request limits with two panel pages open at once (§5.2) |
+| Contract | Vitest on recorded fixtures | Every adapter, for every matrix store type (B11) |
+| End-to-end | Playwright, bundled Chromium, persistent context, headless with `channel: "chromium"` | The unpacked extension against a local fixture store, including the interruption tests (§13.6) |
+| Privacy | Chrome's net-log during end-to-end runs | §13.5 |
+| Export | Copied validator + the upload tool's CLI | §13.4 |
+| Live check | `npm run smoke:live`, by hand before each release | Shopify's live answers still fit our readers (§13.7) |
+| Performance | A generated 25,000-product store | B8's goals, measured at each milestone (§13.8) |
+| Accessibility | `@axe-core/playwright` in end-to-end runs, plus a keyboard-only QA script | B8's accessibility rules (§13.9) |
+| Manual | QA scripts (`docs/qa/`), clean Chrome profile | What automation can't reach (§13.10) |
+
+- **Coverage:** at least 80 % of lines **and branches** in `core/shopify`, `core/export`, `app` and
+  `db`, enforced in the Vitest configuration. B8 asks for parsers and exporters; the job engine,
+  locks, resume and database code carry as much risk, and branch coverage catches untested
+  state changes that line coverage misses. Measured over the unit and browser layers together
+  `[confirm at M1 that Vitest merges coverage from its Node and browser projects]`.
+- **Every agreed decision and acceptance criterion has a test** or a manual QA script, checked by
+  `npm run check:trace` (§13.11).
+
+### 13.2 End-to-end details (research, 2026-12-10)
+
+- Branded Chrome stopped loading unpacked extensions from the command line in Chrome 137, so tests
+  use Playwright's bundled Chromium.
+- **Playwright can't open a real side panel.** The panel page is opened as a normal tab
+  (`chrome-extension://<id>/panel/index.html?tabId=…`); test builds take the tab id from the URL.
+  One manual check covers the real panel. `[confirm in M1: Puppeteer's triggerExtensionAction may
+  give a real toolbar click — worth one try]`
+- **activeTab needs a real click,** so the **test build** adds host access for the local fixture
+  server only. The release-build check compares the shipped manifest's permissions with SRS B9's
+  list exactly, so no test-only access can ship (§14.4).
+- **The fixture server** serves recorded responses on the store's paths, plus scripted trouble:
+  429 with `Retry-After`, 430, 200 OK password and challenge pages, pages that shift mid-scan,
+  redirects, slow responses, and the cases §4–§12 added:
+  - a store that ignores `page=` (§6.4);
+  - images that redirect (§9.6), arrive labelled `application/octet-stream` or as the wrong type
+    (§9.1), are too large to decode (§9.5);
+  - responses that **trickle**: one that keeps sending slowly past 30 s (must not time out) and one
+    that stalls for over 30 s (must time out) — the "without progress" rule (§5.4). Each takes
+    about 40 s, so they run in the end-to-end suite only;
+  - an image host on a second local name that sends **no CORS headers** (§11.3).
+- **Site access removed mid-job** (§12.2): the test build lists the second local name as an
+  optional host permission, and the test removes it while a job runs. `[confirm in M1 that a test
+  can grant it without Chrome's prompt; if not, the pause is tested with a faked
+  permissions.onRemoved event, and the real path is in the manual QA scripts (§13.10)]`
+
+### 13.3 Fixtures
+
+- Recorded from the matrix stores by a polite script — one request at a time, run by hand, never
+  in CI — **through the same browser route as the live check** (§13.7): a page of the store in
+  Playwright's Chromium, so the recordings show what a shopper's browser gets, not the harder
+  limits Shopify applies to server requests.
+- **Trimmed** to what tests need (a few products per store, never whole catalogs), because they are
+  other businesses' content. The repository stays private. Raw recordings stay out of git
+  (`fixtures/raw/` is in `.gitignore`).
+- **Hand-made fixtures** for cases the matrix stores may never show (§6): GraphQL error answers
+  (complexity, throttled, refused field, partial data); a store that ignores `page=`; broken XML; a
+  sitemap listing another domain; handles containing `?`, `#`, `/` or `..`; ids above 2^53; a
+  page whose answer changed format.
+
+### 13.4 Export check
+
+- Every Shopify CSV fixture passes the copied `validateFile` with no errors (unit test) and the
+  upload tool's CLI `validate` (a script that needs the upload tool's folder; required before M2
+  sign-off).
+- Header row and value formats match the locked aansa-dev sample byte for byte (B11).
+- **Automated read-back** (unit test, every run): each export made from a fixture is read back
+  with the copied parser and compared with its source data — titles, handles, options, variants,
+  prices, image links. Quoting, line-break and part-boundary bugs show up on every run, not only
+  at the manual re-import.
+- A real re-import into aansa-dev once per milestone that touches exports (manual, B11).
+
+### 13.5 Privacy test (B8, F0, F10)
+
+- End-to-end runs start Chromium with `--log-net-log`. A parser lists every request **the
+  extension started** (the net-log records who started each request) and fails on any host outside
+  the allowed set for that test.
+- **Cases:**
+  - fresh install → **zero** requests (F0);
+  - F10 scan → zero;
+  - catalog load → only the fixture store;
+  - app-list updates off → nothing to the update host;
+  - updates on → only `version.json` and `fingerprints.json`.
+- **Why the net-log:** Playwright's request events don't reliably include requests from extension
+  service workers and workers. The net-log records everything Chrome sends.
+- **Every request counts, whoever started it.** Chrome's own downloader (the "Save image as" route,
+  §9.6) and the sandboxed description frame (§11.3) may not be attributed to the extension, so
+  the test doesn't rely on attribution: **every** request in the log must go to a host allowed for
+  that test.
+- **Chromium's own background traffic is switched off** with its command-line switches (e.g.
+  `--disable-background-networking`, `--disable-component-update`); Playwright already passes some
+  of them. A **baseline run** — Chromium with the extension loaded and nothing done — must log zero
+  requests outside the fixture server; it proves the switches are enough. `[confirm in M1 which
+  switches are still needed]`
+
+### 13.6 Interruption tests (resume)
+
+Resume only proves itself when work is cut off midway: the two-step image record (D49), chunked
+deletes (§7.2) and rebuilt ZIP parts (§9.3).
+- **Jobs covered:** a catalog scan, an image job (ZIP and single-file routes), and a history
+  delete.
+- **Random points:** each run closes the panel page at 5 random points per job type, reopens it
+  and resumes. The points come from a seed that the test prints, so a failure can be replayed.
+- **Fixed points** at the riskiest steps, reached through pause points that exist only in the test
+  build: a download started but not yet recorded as saved; a ZIP part written but not closed; a
+  delete between two chunks.
+- **Pass:** the result equals an uninterrupted run of the same job — the same catalog records, the
+  same ZIP contents (file names and hashes), the same database counts after a delete — and **no
+  item was downloaded twice** (no second download entry for an item, no `(1)` copies on disk).
+
+### 13.7 Live check before a release (D59)
+
+Recorded fixtures can't show that Shopify changed something yesterday (§6.7).
+- `npm run smoke:live` is **run by hand before each release — never in CI, never on a schedule.**
+- **Polite:** at most 5 requests per matrix store, one at a time, a few seconds apart.
+- **A browser, not a server:** it opens a page of each store in Playwright's Chromium and runs our
+  `core` readers there, so the requests are same-origin browser requests like a shopper's. Shopify
+  limits server-side requests harder (SRS F5 facts: 429 with `Retry-After: 60`).
+- **Checks:** every reader still finds its essential fields (§6.7), and the pinned Storefront API
+  version still answers as itself (`X-Shopify-API-Version`, §6.3).
+- **Output:** pass or fail per reader per store. Nothing it reads is saved (other businesses'
+  content). A failure blocks the release until the readers and fixtures are updated.
+
+### 13.8 Performance (B8)
+
+- **A generated store:** `npm run fixtures:synthetic` writes 25,000 products from a fixed seed —
+  made-up words, so it holds no one else's content — with a mix of variant counts (1 to 250),
+  options, images, tags and collections. The fixture server serves it. 25,000 products at 250 per
+  page is exactly 100 pages, so it also tests the page cap (§6.4).
+- **Measured** (B8 goals):
+  - profile visible within 2 s of connecting;
+  - filter, sort, search and scroll within 100 ms from input to the next frame, with all 25,000
+    products loaded;
+  - panel memory within 300 MB with all 25,000 loaded — the JavaScript heap read through the
+    DevTools protocol (`Performance.getMetrics`) from Playwright `[confirm in M2]`. The heap leaves
+    out images and the GPU, so Chrome's Task Manager figure is also recorded by hand.
+- The local server is fast, so this measures our code, not the network.
+- **When:** at M2 and every milestone after. Results — with date, machine and Chrome version — go
+  into `docs/perf.md`. B8 calls these goals, not promises: a miss is recorded and discussed, never
+  hidden, and doesn't fail the build.
+
+### 13.9 Accessibility (B8, D60)
+
+- **Automated:** `@axe-core/playwright` checks every panel view in the end-to-end tests — each page
+  state S0–S6, each flow's main view, and each dialog while open — against the WCAG 2.1 A and AA
+  rules. Any violation fails the test.
+- **What axe can't check** goes to a manual QA script, `docs/qa/keyboard.md`: every flow done with
+  the keyboard only; focus always visible; progress announced by a screen reader (`aria-live`).
+- axe-core is a development tool only and never ships (§2).
+
+### 13.10 Manual QA scripts
+
+One script per flow in `docs/qa/`, run in a clean Chrome profile, plus these for what automation
+can't reach:
+- **the real side panel:** opened from the icon, the shortcut and the menu; one panel per window
+  (F1);
+- **permission prompts:** Allow and Deny on Chrome's real prompt, and the fallback after Deny
+  (F11);
+- **the tab leaving the store mid-scan,** and the tab closing (§12.3);
+- **two windows at once:** two jobs on one store queue; shared request limits; Revoke in one
+  window pauses the other window's job (§5.2, §12.2);
+- **the screenshot tab switch:** switching tabs mid-capture pauses it, and the page is restored
+  (§10.2);
+- **keyboard and screen reader** (§13.9).
+
+Each script starts with a "Covers:" line naming its decisions and acceptance criteria (§13.11).
+
+### 13.11 Every rule has a test (D58)
+
+- Test titles carry tags for what they cover, e.g. `[D52]` or `[F9-acceptance]`; manual QA
+  scripts carry the same tags in their "Covers:" line.
+- `npm run check:trace` reads §15's **agreed** decisions and every **Acceptance** item in the SRS,
+  looks for their tags in `tests/` and `docs/qa/`, and **fails** when one has none. It is part of
+  `npm test`, so the release checklist (§14.4) can't pass without it.
+- A decision with nothing to test — a choice of tool, such as D3 (React) — is listed in
+  `docs/trace-exempt.md` with a reason. An exemption without a reason fails the check.
+- Proposed decisions are checked once they are agreed.
+
+## 14. Build and release
+
+### 14.1 Builds
+
+- `vite.config.ts`: the panel and welcome pages (HTML entries); the service worker (`sw.js`, an ES
+  module); the workers, which Vite bundles from `new URL(…)`; the manifest, copied with the version
+  from `package.json`; the icons from `public/icons/`.
+- A build step writes `THIRD_PARTY_NOTICES.txt` and fails on a licence outside the allowed list
+  (§2, D31).
+- `vite.inject.config.ts`: each page script as its own IIFE — one library build per file, no
+  shared chunks.
+- `csv-parse/sync` is aliased to `csv-parse/browser/esm/sync` (§8.5).
+- Output: `dist/`, which loads unpacked.
+- **Three build modes, one flag** (D61): development, test and release. Test-only code — the
+  fixture-server host access, the tab id read from the address, the pause points (§13.2, §13.6) —
+  sits behind one constant that Vite replaces at build time (`define`), so a release build removes
+  it as dead code. Test-only code carries a fixed marker string.
+- **Version numbers:** Chrome's manifest `version` accepts only 1–4 numbers separated by dots, so a
+  semver label such as `1.0.0-beta.1` is invalid there. The build writes the numeric part to
+  `version` and the full string to `version_name`, and **fails** if `package.json`'s version
+  can't be converted. Labelled builds are for the team; anything uploaded to the Web Store needs a
+  plain numeric version higher than the last upload.
+- **Minified, never obfuscated:** the Web Store allows minified code but not obfuscated code.
+  Release builds use Vite's normal minifier only. Source maps are generated as `hidden` (no link
+  in the code) and kept out of the ZIP (§14.4).
+- **Manifest draft:**
+
+  ```json
+  {
+    "manifest_version": 3,
+    "name": "Store Scan",
+    "version": "0.0.0",
+    "minimum_chrome_version": "142",
+    "incognito": "not_allowed",
+    "key": "<team public key, §14.3>",
+    "action": { "default_title": "Store Scan" },
+    "side_panel": { "default_path": "panel/index.html" },
+    "background": { "service_worker": "sw.js", "type": "module" },
+    "commands": { "_execute_action": { "suggested_key": { "default": "<chosen at M1>" } } },
+    "permissions": ["activeTab", "scripting", "sidePanel", "contextMenus",
+                    "storage", "unlimitedStorage", "downloads"],
+    "optional_host_permissions": ["https://*/*", "http://*/*"],
+    "externally_connectable": { "ids": [], "matches": [] },
+    "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self';" },
+    "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+  }
+  ```
+
+  The permissions match SRS B9 exactly, and a test enforces it (§14.4). No
+  `web_accessible_resources` are needed: files injected with `executeScript` don't have to be
+  web-accessible. `externally_connectable` is declared empty so no other extension or site can
+  message us (§11.8).
+
+### 14.2 Day-to-day commands
+
+- `npm run dev`: both builds in watch mode; reload the extension after a change. There is no hot
+  reload inside the extension — D2's trade-off.
+- `npm run dev:ui`: the panel as a normal web page with the `platform/` fakes in place of
+  `chrome.*`, with fast refresh — for UI work only.
+- `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
+  `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
+- By hand only: `npm run smoke:live` before a release (§13.7); `npm run fixtures:synthetic` and
+  `npm run perf` at each milestone (§13.8).
+
+### 14.3 Extension ID and team installs (D22)
+
+- Chrome keeps IndexedDB and settings **per extension ID**. An unpacked extension's ID comes from its
+  folder path unless the manifest has a `key`. So the manifest carries one fixed public `key`:
+  every teammate gets the same ID, and moving the folder keeps the data.
+- **"Reload, don't Remove":** removing an unpacked extension deletes all of its data (the F13
+  warning). The team how-to says so.
+- **Updating a team install:** check the ZIP's SHA-256 against `CHANGELOG.md`; **empty the
+  folder**, so files the new version deleted don't linger; unzip the new release into it; press
+  Reload — never Remove.
+- **Web Store later:** the Store item gets its own ID. We then put the Store item's public key in
+  the manifest, so team builds and Store installs share one ID `[confirm when publishing]`. Data
+  never moves between IDs by itself; History export and import (F13) is the bridge.
+
+### 14.4 Releases and repository hygiene
+
+- Version: semver in `package.json`, copied to the manifest (§14.1); `CHANGELOG.md` per release.
+- **`npm run package` is the only way to make a release ZIP** (D61):
+  1. empties `dist/` and builds in release mode;
+  2. fails if the output contains the test-only marker (§14.1), a source-map link or a `.map`
+     file;
+  3. fails if the manifest's permissions differ in any way from SRS B9's list — a change needs a
+     new decision and a changelog line, because on the Web Store a new permission warning
+     disables the extension until the user accepts it;
+  4. moves the source maps to `release/<version>/maps/` and writes
+     `release/<version>/store-scan-<version>.zip` with its SHA-256 hash.
+- **`CHANGELOG.md`** per release: the ZIP's SHA-256; any permission change; and, when a release
+  upgrades the database, **"No going back to an older version without a history export"**
+  (§7.3).
+- Checklist:
+  - all tests and the privacy test pass;
+  - the **upgrade test** passes (below);
+  - **`npm audit`** shows no high or critical advisory in a runtime library (§11.6);
+  - the live check passes (§13.7);
+  - manual QA on the matrix stores for the flows that changed;
+  - the pinned Storefront API version is still supported, or moved forward with new fixtures
+    (§6.3);
+  - `npm run package`; a git tag; the ZIP attached to that tag's release in the repository (a
+    GitHub Release, if hosted there).
+- **Upgrade test** (automated, end-to-end): loads the previous release's ZIP — checked against its
+  hash in `CHANGELOG.md` — creates history and changes settings, swaps in the new build in the same
+  folder, relaunches with the same profile, and checks that everything survived F0's data upgrade
+  `[confirm in M1 that a Playwright profile keeps the extension's data across this swap]`.
+- `.gitattributes` with `* text=auto eol=lf` ends the line-ending warnings. CSV exports set their
+  own line endings in code.
+- `.gitignore`: `node_modules/`, `dist/`, `release/`, `coverage/`, `test-results/`,
+  `playwright-report/`, `fixtures/raw/`, `keys/`, `*.pem`, `.env*`.
+- `git status` is checked before every commit.
+
+### 14.5 Continuous integration (D63)
+
+- **Runs on every push and pull request** in the private repository: `npm ci` with install scripts
+  off (§11.6); typecheck; lint; `npm test` (including `check:trace`); browser tests; end-to-end
+  tests, including the privacy and interruption tests (§13); and the release-build checks of
+  `npm run package` (§14.4).
+- **Never in CI:** the live check (§13.7), recording fixtures (§13.3), and signing the app list
+  (§11.5).
+- **Locked down:**
+  - third-party actions pinned by full commit hash, not by tag;
+  - the workflow token is read-only (on GitHub, `permissions: contents: read`);
+  - CI holds **no secrets** — the signing key stays offline (§11.5).
+- Written for GitHub Actions if the repository is hosted on GitHub; the same rules apply on any
+  other host.
+
+## 15. Decision log
+
+| # | Decision | Why | Rejected | Status |
+|---|---|---|---|---|
+| D1 | Minimum Chrome 142 | Ed25519 (137); panel open/close events (141–142) | Chrome 116 with ECDSA P-256 | Agreed 2026-12-10 (SRS R170) |
+| D2 | Plain Vite 8, hand-written manifest | Native worker support; adds nothing at run time | WXT (open worker bugs #2599, #2032); CRXJS (main feature unused; dev mode breaks on the newest Chrome) | Agreed 2026-12-10 |
+| D3 | React 19 + TanStack Virtual | Supported pairing for 25,000 rows | Preact (no TanStack Virtual support; size barely matters from disk) | Agreed 2026-12-10 |
+| D4 | `idb` | 1 KB; works in workers | Dexie (31 KB; query layer not needed) | Agreed 2026-12-10 |
+| D5 | zip.js in our own worker | Zip64 from 65,535 entries; streams to any writable stream | client-zip (wrong entry count above 65,535 in small archives); fflate (Zip64 support three days old) | Agreed 2026-12-10 |
+| D6 | DOMPurify + sandboxed frame | Works on Chrome 142; handles SVG with hooks | Sanitizer API (Chrome 146+; no standalone SVG) | Agreed 2026-12-10 |
+| D7 | Ed25519, signed with Node | No library on either side | minisign (BLAKE2b needs a library); SSH signatures (custom parser) | Agreed 2026-12-10 |
+| D8 | GitHub Pages | Sends the CORS header; free; owners see no visitor logs | raw.githubusercontent.com (rate limits); Cloudflare (keeps IPs, no stated limit; analytics) | Agreed 2026-12-10 |
+| D9 | Convert to JPEG/PNG/WebP in a worker | Chrome's only encoders | AVIF via WebAssembly (needs `'wasm-unsafe-eval'`) | Agreed 2026-12-10 |
+| D10 | Vitest + Playwright with bundled Chromium | Branded Chrome no longer loads unpacked extensions in tests | Puppeteer as the main tool | Agreed 2026-12-10 |
+| D11 | Copy the validator's 16 files, with hashes | No change to the upload tool; reviewable; works for every teammate | Git submodule (whole repo); local folder link (needs both folders side by side) | Agreed 2026-12-10 |
+| D12 | One panel per window (manifest default path); clicked tab passed by message and `storage.session` | Matches F1's "one panel per window" | A separate panel per tab | Agreed 2026-12-10 (§15–§17 check) |
+| D13 | The panel opens the helper's port with `tabs.connect` | The port closes when the panel goes, so the page restores itself (F12); no other context receives it | The helper calling `runtime.connect` (every extension page and the service worker would receive it, and the port stays open while any of them listens) | Agreed 2026-12-10 (§15–§17 check) |
+| D14 | Probe reads data properties through descriptors, never calls getters or page functions; Proxy traps can't be prevented, so they are bounded: the panel re-checks the result and times out at 2 s | The page controls its own JavaScript world (F2) | Trusting the probe's output | Agreed 2026-12-10 (§15–§17 check; wording corrected in V10) |
+| D15 | Hand-written converters, no schema library | The upload tool has no framework dependencies; converters must be lenient and report warnings (F2) | zod, valibot | Agreed 2026-12-10 (§15–§17 check) |
+| D16 | Plain React state + small stores (`useSyncExternalStore`) | Little shared state; no extra library | Redux, Zustand | Agreed 2026-12-10 (§15–§17 check) |
+| D17 | Plain CSS with custom properties and CSS modules | Light and dark from one set of variables (F14); no UI kit to audit | Tailwind; component libraries | Agreed 2026-12-10 (§15–§17 check) |
+| D18 | Products stored once by content hash; membership kept separately | F13 "stored once"; later snapshots cost little | One copy per snapshot | Agreed 2026-12-10 (§15–§17 check; hash scheme fixed by D43) |
+| D19 | Job leases in IndexedDB | Detects "panel closed" without unload events; one runner across windows | Relying on `pagehide` or `sidePanel.onClosed` alone | Replaced by D36 |
+| D20 | Store requests use `redirect: "manual"` | Never contacts a site the user didn't approve (B8) | Following redirects | Agreed 2026-12-10 (§15–§17 check), with its SRS change R173 (SRS v1.2) |
+| D21 | Signed envelope + unsigned version hint | Signature over exact bytes; one request | Separate `.sig` file (two requests) | Agreed 2026-12-10 (§15–§17 check) |
+| D22 | Fixed manifest `key` for a stable extension ID | Team data survives folder moves | IDs from the folder path | Agreed 2026-12-10 (§15–§17 check) |
+| D23 | Vitest browser mode for browser APIs; Chrome's net-log for the privacy test | Real IndexedDB, canvas and streams; a complete request record | Fakes (fake-indexeddb); Playwright request events alone | Agreed 2026-12-10 (§15–§17 check) |
+| D24 | `ImageDecoder` for decoding and animation checks; SVG rasterised in the panel | Frame counts for GIF, WebP, APNG and AVIF; SVG needs a document | Hand-written header parsing | Agreed 2026-12-10 (§15–§17 check) |
+| D25 | Screenshot page changes through a constructed stylesheet | A strict page CSP can't block it; the helper can undo it alone | A `<style>` element (blocked by strict page CSP); `scripting.insertCSS` (only the panel can remove it) | Agreed 2026-12-10 (§15–§17 check; hiding method refined by D53) |
+| D26 | `ignore-scripts=true` and exact version pins | Supply-chain safety | npm's defaults | Agreed 2026-12-10 (§15–§17 check) |
+| D27 | An `app` layer for the job runner, scheduler and start-up tasks | Jobs must save to IndexedDB, and `core` may not import `db` | Job engine inside `core` (breaks the layering) | Agreed 2026-12-10 (review of §1–§3) |
+| D28 | Code that needs a document lives only in `panel/dom/`; `core` gets a parsing function | `core` must also run in workers, which have no `DOMParser` | HTML parsing inside `core` adapters | Agreed 2026-12-10 (review of §1–§3) |
+| D29 | Four TypeScript projects: page, worker, Node, shared base | DOM and worker types can't mix; the compiler then enforces D28 | One project with the upload tool's Node settings | Agreed 2026-12-10 (review of §1–§3) |
+| D30 | The service worker only opens the panel, adds the menu item and opens the welcome page; settings defaults apply on read; the app list is seeded and the database upgraded at panel start-up | Keeps the service worker free of `core` and `db`; same outcome as F0 | Install tasks in the service worker | Agreed 2026-12-10 (review of §1–§3); F0 wording change applied in SRS v1.2 (§16, item 2) |
+| D31 | Licence notices generated at build; build fails on a licence outside the allowed list | Notices must ship with copies; enforces "no GPL" | Credits on the About panel only | Agreed 2026-12-10 (review of §1–§3) |
+| D32 | `blob:` images read by the helper in the ISOLATED world; MAIN world only as a fallback | The page can't replace `fetch` or fake the bytes there | MAIN-world reading only | Agreed 2026-12-10 (review of §4); F10 wording change applied in SRS v1.2 (§16, item 3) |
+| D33 | Helpers carry the build id; an old or cut-off helper stands down and is replaced | Old helpers can linger in a page after an extension update | Reusing whatever instance is found | Agreed 2026-12-10 (review of §4) |
+| D34 | At most 2 heavy jobs across all stores; fixed worker counts | Keeps the panel near B8's 300 MB goal | No global limit | Agreed 2026-12-10 (review of §4) |
+| D35 | Clicking the icon always means "connect to this tab", never "close" | The click is the only way to grant access | Toggling the panel with the icon | Agreed 2026-12-10 (review of §4) |
+| D36 | Web Locks for job ownership, heavy-job limits and per-host request slots; limiter waits shared over `BroadcastChannel` and `storage.session`. **Replaces D19.** | Released by Chrome when a panel closes or crashes; limits hold in total across windows | Timed leases (break under timer throttling; wrongly block a reopened panel); one limiter per panel (two windows could double the hard limit) | Agreed 2026-12-10 (review of §5) |
+| D37 | Job state rules: `failed` only when nothing usable was saved; cancel keeps partial data; an expired resume window ends `completed_with_gaps` | Partial data is never silently lost (P2) | Discarding partial data on cancel or expiry | Agreed 2026-12-10 (review of §5) |
+| D38 | Stored and exported values are never shortened; length caps only on probe and page signals and on display | B7 keeps long descriptions intact; P2 forbids silent gaps; §5.4 already bounds memory | Length caps on every string | Agreed 2026-12-10 (review of §6) |
+| D39 | One product key (exact id string); per-field precedence; other sources only fill blanks; sources recorded | F5's fallbacks combine up to four readers | Last source wins; merging by handle | Agreed 2026-12-10 (review of §6) |
+| D40 | GraphQL: one pinned version checked against `X-Shopify-API-Version`; market set with `@inContext` and every price's currency checked; error codes in 200 answers mapped | Tokenless complexity limit 1,000; Shopify falls forward silently; the default market may differ from the scan's | Trying versions newest first; trusting the default market | Agreed 2026-12-10 (review of §6) |
+| D41 | A reader whose page has records but no essential fields turns itself off until the panel reopens | Makes B7's "a failing adapter disables only its feature" happen at run time; converters never throw | Contract tests only (build time) | Agreed 2026-12-10 (review of §6) |
+| D42 | Only the panel's start-up creates or upgrades the database; workers open the exact version afterwards; every connection closes on `versionchange`; upgrade steps change only the layout | A worker opening first would create a blank database; open connections block upgrades; upgrade transactions can't wait on other work | Any context may open or upgrade | Agreed 2026-12-10 (review of §7) |
+| D43 | Record key = `v1:` + SHA-256 of RFC 8785 canonical JSON | A fixed, standard form, so the same product always gets the same key, across versions | "Keys sorted" JSON, undefined beyond that | Agreed 2026-12-10 (review of §7) |
+| D44 | Data past its `deleteAfter` is treated as gone on every read; physically deleted at the next panel opening | No background timer (no `alarms`, B9); the privacy promise holds on read | Adding `alarms` and database code to the service worker (breaks D30) | Agreed 2026-12-10 (review of §7); F13 wording change applied in SRS v1.2 (§16, item 5) |
+| D45 | One `chrome.storage.local` key per setting | Two windows can't overwrite each other's changes | One `settings` object (last write wins) | Agreed 2026-12-10 (review of §7) |
+| D46 | Exports hold a shared browser lock on their snapshot; scans writing it and deletes take it exclusively | An export reads in many steps and must never see the data change | Copying the snapshot before exporting | Agreed 2026-12-10 (review of §8) |
+| D47 | One CSV writer with two profiles (Shopify, analysis) for every CSV | Five CSV exports; two had no writing rules | Rules per export | Agreed 2026-12-10 (review of §8) |
+| D48 | With the semicolon setting, decimals are written with a comma (text change only) | The setting exists for Excel in regions that read `64,80` | Semicolons with decimal points | Agreed 2026-12-10 (review of §8); F14 wording change applied in SRS v1.2 (§16, item 7) |
+| D49 | Image saves recorded in two steps (pending in a part → saved when the part is delivered); ZIPs split into parts on every route | F9: only the part in progress restarts; a 2,000-image job resumes without re-downloading | Recording each image as saved when it enters the ZIP; one unsplit ZIP in a chosen folder | Agreed 2026-12-10 (review of §9) |
+| D50 | Image memory budget: 128 MB in flight; 160 MB per decoded image, else saved unconverted; one decode per worker | Workers share the panel's process — one huge image could crash it | No budget | Agreed 2026-12-10 (review of §9) |
+| D51 | The first bytes decide the image type; the declared type may be an image or generic binary type, never HTML, JSON or text | Storage services often send images as `application/octet-stream` | Requiring both to name an image type | Agreed 2026-12-10 (review of §9); F11 wording change applied in SRS v1.2 (§16, item 8) |
+| D52 | The window's active tab id is checked just before and after every capture; a mismatch discards the frame and pauses | `captureVisibleTab` can't be told which tab — a frame of another (maybe signed-in) page could be stitched in | Relying on `tabs.onActivated` alone | Agreed 2026-12-10 (review of §10) |
+| D53 | Elements hidden by our attribute plus our stylesheet, never by editing their style | Undo must not overwrite changes the page made during the capture | Saving and restoring each element's inline style | Agreed 2026-12-10 (review of §10) |
+| D54 | `externally_connectable` declared empty; no external message listeners; every handler checks its sender; no `web_accessible_resources` | Without the key, any installed extension can connect to ours | Relying on Chrome's defaults | Agreed 2026-12-10 (review of §11) |
+| D55 | Our page marks (screenshot attribute, overlay host element) get random names per session | A fixed name tells any page that Store Scan is installed and working | Fixed `data-storescan-…` names | Agreed 2026-12-10 (review of §11) |
+| D56 | When the store access from the click ends, running jobs on that store pause; resume by clicking the icon on the store again or giving lasting access to that one store | Chrome ends the access when the tab leaves the site or closes; scans take minutes | Asking for lasting store access on every scan (a prompt every time); letting requests fail and retry | Agreed 2026-12-10 (review of §12); F1 edge case applied in SRS v1.2 (§16, item 10) |
+| D57 | Site access is removed only when no running or paused job uses it and it isn't remembered; checked and removed under a lock | Chrome's permissions are shared by all jobs | Each job removing what it was granted | Agreed 2026-12-10 (review of §12) |
+| D58 | Every agreed decision and SRS acceptance item is tagged in a test or manual QA script; `check:trace` fails `npm test` otherwise | Rules could ship untested without anyone noticing | A review-time checklist | Agreed 2026-12-10 (review of §13) |
+| D59 | A live check against the matrix stores, by hand before each release, from a browser page; never in CI or on a schedule | Recorded fixtures can't show Shopify's changes; automated runs would hit other businesses' stores repeatedly | A scheduled live check in CI | Agreed 2026-12-10 (review of §13) |
+| D60 | `@axe-core/playwright` for automated accessibility checks, tests only | B8's accessibility rules need a repeatable check; it never ships | Manual checks only | Agreed 2026-12-10 (review of §13) |
+| D61 | Release ZIPs come only from `npm run package`: empty `dist/`, release mode, test code removed by one build flag, output checked (test marker, source maps, permissions equal to B9) | Test-only access and stale files must never ship | Building by hand from a reused `dist/` | Agreed 2026-12-10 (review of §14) |
+| D62 | An older version finding newer data shows a message, starts nothing and deletes nothing; this handling ships from the first release | Going back after a database upgrade fails with `VersionError`; older code can only handle what it already knows | Leaving the error unhandled | Agreed 2026-12-10 (review of §14); F0 edge case applied in SRS v1.2 (§16, item 11) |
+| D63 | CI on every push and pull request; actions pinned by commit hash; read-only token; no secrets; no live requests | Catches breakage early without widening the supply-chain surface | No CI; actions pinned by tag | Agreed 2026-12-10 (review of §14) |
+| D64 | `npm audit` at every release; a high or critical advisory in a runtime library blocks it | Exact pins never update by themselves | Automatic dependency updates | Agreed 2026-12-10 (review of §14) |
+
+## 16. Design findings that changed the SRS (applied in SRS v1.2)
+
+1. **A redirect's target can't be shown without contacting it** (D20, §5.5). F2 and B7 say: "show
+   the target domain and offer one-click access to it". With `redirect: "manual"`, Chrome hides the
+   target. Following the redirect would send a request to a site the user never approved, which B8
+   forbids, and often still wouldn't reveal it. **Proposed wording for F2 and B7:** "Never follow
+   silently: say that the store sends our requests to another address, and ask the user to open
+   the store at the address they want and click the icon there." Applied in SRS v1.2 as R173.
+2. **F0's install steps happen at first panel start** (D30). F0's Steps say that installing sets
+   default settings and seeds the app list into IndexedDB. In this design, defaults apply whenever
+   settings are read, and the list is seeded (and the database upgraded) when a panel first opens,
+   before anything uses them. What the user sees is the same, and F0's acceptance ("a fresh
+   install makes zero network requests") still holds. **Proposed F0 wording:** "Steps: open the
+   local welcome page …; default settings apply until changed; the bundled app list is stored, and
+   any IndexedDB upgrade runs, the first time the panel opens." Applied in SRS v1.2 as R174.
+3. **`blob:` images are read from our helper's private world, not the page's** (D32). F10's edge
+   cases say "`blob:` images read via the MAIN-world probe at save time". In the page's own world
+   (MAIN) the page can replace `fetch` and hand us other bytes; our helper's ISOLATED world is out
+   of its reach. **Proposed F10 wording:** "`blob:` images are read in the page at save time by our
+   page helper (the page's own JavaScript world only as a fallback), max 20 MB each — …" (rest
+   unchanged). Applied in SRS v1.2 as R175.
+4. **The 30 s timeout means 30 s without progress** (§5.4, V24). B7 says "Timeout 30 s per
+   request" and F11 repeats it for image saves. Read literally, a 100 MB image on a slow connection
+   would always fail. **Proposed B7 wording:** "Timeout: 30 s without progress (no answer, or no
+   new data while downloading), then retry; show slow-store note." F11 keeps "30 s timeout (B7)".
+   Applied in SRS v1.2 as R176.
+5. **Data kept while history is off is deleted at the next opening after 24 h** (D44). F13 says
+   "Loaded catalog data is deleted 24 h after its last use". Clean-up can only run while a panel
+   is open, and the extension has no background timer (no `alarms` permission, B9), so if the
+   user doesn't reopen the panel, the data stays on disk until they do. From the 24 h mark it is
+   never shown, exported or resumed. **Proposed F13 wording:** "Loaded catalog data is no longer
+   used 24 h after its last use, and is deleted the next time Store Scan opens — long enough to
+   finish, export and resume a job (F5's resume window)." Applied in SRS v1.2 as R177.
+6. **Each export's report takes the CSV's name** (§8.6). F8 says "plus `report.txt`". A fixed
+   name becomes `report (1).txt` next to a second export and loses its link to its CSV.
+   **Proposed F8 wording:** "Files named `<domain>_<scope>_<currency or "currency-unconfirmed">_
+   <date>-<time>_partN.csv` (`_partN` only when there are several parts), plus a report with the
+   same name ending `_report.txt`." The other mentions of `report.txt` in the SRS then mean "the
+   export's report". Applied in SRS v1.2 as R178.
+7. **The semicolon setting also writes decimal commas** (§8.4, D48). F14 lists "Analysis CSV
+   separator: Comma / Semicolon (Excel in some regions)". Excel in those regions reads `64,80`,
+   and may misread `64.80`. **Proposed F14 wording:** "Semicolon, with decimal commas (Excel in
+   some regions)"; F8's analysis CSV adds "with semicolons, prices and discount % use a decimal
+   comma — text only, never recalculated". Applied in SRS v1.2 as R179.
+8. **The first bytes decide whether a file is an image** (§9.1 step 4, D51). F11 says "the
+   response's type **and** its first bytes must be an image format". Storage services such as
+   Amazon S3 often send images as `application/octet-stream`, so a valid photo would be refused.
+   **Proposed F11 wording:** "Only images are saved: the file's first bytes must be an image
+   format (JPEG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO, TIFF, HEIC), and the server's declared type
+   must be an image type or a generic binary type — never HTML, JSON or text. SVG must be declared
+   as SVG and read as valid SVG. Anything else — e.g. an HTML error page behind a `.jpg` URL — is
+   **not saved** …" (rest unchanged). Applied in SRS v1.2 as R180.
+9. **ZIPs are split into parts in a chosen folder too** (§9.3, D49; found after the §9 review).
+   F11 says the chosen folder needs "no 2 GB split" and that parts are "not needed when writing
+   to a chosen folder". But parts are what let a resume keep finished work (F9: "only the part in
+   progress restarts"), so D49 splits there as well. **Proposed F11 wording:** "Files and ZIPs are
+   written straight to disk — no in-memory ZIP, no download entry per file; ZIPs are still split
+   into parts below ~2 GB so a resume only redoes the part in progress", and in the ZIP rules
+   "parts below ~2 GB on every route". Applied in SRS v1.2 as R181.
+10. **A running job pauses when the store access from the click ends** (§12.3, D56). F1's edge
+    cases say a job continues when the user switches tabs (true: the access stays), but not what
+    happens when the tab **goes to another site or closes** — Chrome then ends the access, and the
+    job's requests to the store would fail. **Proposed new F1 edge case:** "Tab goes to another
+    site or closes while a job on the store runs | The access from the click ends: the job pauses —
+    'Store Scan lost access to <store> when the tab left it.' Resume after clicking the icon on the
+    store again, or give lasting access to that one store (F11 rules: exact site, removed after the
+    job unless remembered)." Applied in SRS v1.2 as R182.
+11. **An older version opening newer data** (§7.3, D62). F0's edge cases cover an upgrade that
+    fails, but not going back to an earlier release after an upgrade succeeded. **Proposed new F0
+    edge case:** "An older Store Scan finds data from a newer version → 'This data was made by a
+    newer Store Scan (version X). Install that version or newer.' No jobs start; nothing is
+    deleted." Applied in SRS v1.2 as R183.
+
+## 17. Open technical checks (not SRS spikes)
+
+| Check | Section | When |
+|---|---|---|
+| The copied validator files compile unchanged under our TypeScript settings | §3.1 | M1 |
+| `tabs.connect` port closes on the page side when the panel closes, crashes or reloads | §4.3 | M0.5 test harness, with spike 18 |
+| The ISOLATED world can read a `blob:` URL the page created, and a ~27 MB base64 message passes over the port | §4.3, §4.4 | M4 |
+| Chrome's cap on one extension message is 64 MiB | §4.3 | M1 |
+| A helper from an older build is detected and stands down after an extension update | §4.4 | M1 |
+| A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M1 |
+| How often matrix stores redirect their JSON endpoints, including within the same site — recorded while running spike 2, whose own question is different | §5.5 | M0.5, with spike 2 |
+| `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M1 |
+| What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
+| Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
+| Width and height can be read from AVIF, HEIC and TIFF file headers before decoding | §9.5 | M4 |
+| Chrome's `createImageBitmap` can't decode SVG (so SVG rasterises in the panel) | §9.5 | M4 |
+| `ImageDecoder` frame counts for GIF, WebP, APNG and AVIF | §9.5 | M4 |
+| Cropping to the content width removes the scrollbar, including macOS overlay scrollbars | §10.2 | M5 |
+| Constructed stylesheets aren't blocked by a strict page CSP, and the ISOLATED world can add one next to the page's own | §10.3 | M5 |
+| A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
+| Every build and test tool works with install scripts off | §11.6 | M1 |
+| An empty `externally_connectable` blocks every other extension | §11.8 | M1 |
+| Vitest merges coverage from its Node and browser projects | §13.1 | M1 |
+| Puppeteer `triggerExtensionAction` opens the side panel | §13.2 | M1 |
+| A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M1 |
+| Which Chromium switches leave a baseline run with zero outside requests | §13.5 | M1 |
+| Panel memory can be read through the DevTools protocol from Playwright | §13.8 | M2 |
+| Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
+| A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M1 |
+
+## 18. Revision log
+
+Changes made during and after review (§1). Numbered V1, V2, … so they don't mix with the SRS's
+R numbers.
+
+| # | Found in | Change made |
+|---|---|---|
+| V1 | Review of §1–§3: the job engine must save to IndexedDB, but `core` may not import `db` | New `app` layer (D27); §3 layout and import rules; §5 intro. |
+| V2 | Review of §1–§3: the service worker was given install tasks that need `core` and `db` | Service worker only opens the panel, adds the menu item, opens the welcome page; start-up tasks in the panel; defaults on read (D30). **Also changed §4.1, §4.6, §7.2, §7.3, §12.1; §16 item 2 proposes R174.** |
+| V3 | Review of §1–§3: HTML parsing was placed in `core`, which must also run in workers | Document-only code moved to `panel/dom/` (D28). **Also changed §6, §9.5, §11.3.** |
+| V4 | Review of §1–§3: "same compiler options as the upload tool" — those target Node | Four TypeScript projects (§3.1, D29). **Also changed §2, §14.2.** |
+| V5 | Review of §1–§3: development tools list incomplete | Full list in §2; `dangerouslySetInnerHTML` banned with ESLint's built-in rule. **Also changed §11.2.** |
+| V6 | Review of §1–§3: licence notices not shipped | `THIRD_PARTY_NOTICES.txt` and a licence allow-list at build (D31). **Also changed §14.1.** |
+| V7 | Review of §1–§3: no rule for changing an agreed decision | Decisions are replaced, never edited; this log (§1). |
+| V8 | Review of §1–§3: welcome page missing from the import rules; no icons folder | Both added to §3. |
+| V9 | Review of §4: `blob:` images were read in the page's own world, where the page can fake them | Read by the helper in the ISOLATED world; MAIN world only as a fallback (D32). **Also changed §4.1, §4.3, §17; §16 item 3 proposes R175.** |
+| V10 | Review of §4: "the probe never runs page code" isn't true — Proxy traps run on descriptor reads | Wording corrected; the time limit and re-checks bound it (D14). **Also changed §15.** |
+| V11 | Review of §4: an old helper could linger after an extension update and be reused | Build id and liveness check; old helpers stand down (D33). **Also changed §17.** |
+| V12 | Review of §4: clicking the icon with the panel open was undefined | Always "connect to this tab", never "close"; messaging errors ignored (D35). |
+| V13 | Review of §4: a panel opened from Chrome's own menu or restored after a restart has no hand-off | Binds to the active tab, tries the probe, else S1 (§4.2). |
+| V14 | Review of §4: nothing said what happens when the helper's port drops | "Page changed — rescan"; tab-bound jobs pause or cancel per B7; tab moved to another window counts as gone (§4.3). |
+| V15 | Review of §4: no limit on workers or parallel heavy jobs | Worker counts; at most 2 heavy jobs across stores (D34). **Also changed §5.1.** |
+| V16 | Review of §4: a crashed worker wasn't handled | Job pauses with the reason; worker replaced; only unfinished work redone (§4.5). |
+| V17 | Review of §4: message format and size limits unstated | JSON only, 64 MiB cap, fixed batch sizes, base64 only for `blob:` images (§4.3). **Also changed §17.** |
+| V18 | Review of §5: timed leases can expire under background timer throttling (two panels writing one job) and wrongly block a panel reopened within 15 s | Web Locks for job ownership, released by Chrome on close or crash (D36 replaces D19). **Also changed §3, §4.6, §13.1, §17.** |
+| V19 | Review of §5: two windows meant two limiters — up to twice F5's hard limit | Per-host request slots and heavy-job limits as locks; 429 waits shared across windows (§5.2, D36). **Also changed §4.5.** |
+| V20 | Review of §5: job state changes undefined | Transition table; failed only when nothing usable was saved; partial data kept (§5.6, D37). |
+| V21 | Review of §5: queue behaviour undefined | First in, first out; auto-start only while the panel is open and no new permission is needed; nothing starts by itself after reopening (§5.7). |
+| V22 | Review of §5: a long `Retry-After` could hold a job open indefinitely | Over 5 min, or 3 × 429 at a target of 1 → pause; one automatic retry while the panel is open (§5.4). |
+| V23 | Review of §5: offline not handled | Offline failures don't use up retries; jobs pause and resume when back online (§5.4). |
+| V24 | Review of §5: a 30 s total timeout would abort large downloads on slow connections | 30 s without progress, not total time; identical for small JSON pages (§5.4). **§16 item 4 proposes R176** (B7 wording). |
+| V25 | Review of §5: response table missing cases | Rows for JSON of the wrong shape, 403 without challenge, 410/other 4xx, other 5xx, oversized bodies (§5.4). |
+| V26 | Review of §5: no response size limits | 20 MB JSON, 10 MB HTML, 50 MB sitemap, images per F10 (§5.4). |
+| V27 | Review of §5: the job record's error list could grow without limit | Results per item; the record keeps counts and the first 50 messages (§5.1). |
+| V28 | Review of §6: length caps would cut long descriptions in exports, silently | Stored and exported data never shortened; caps only on probe/page signals and display (D38). **Also changed §11.2.** |
+| V29 | Review of §6: GraphQL could answer in the store's default market, mixing currencies | `@inContext` with the pinned country and language; every price's currency checked; mismatches kept out and reported (§6.3, D40). |
+| V30 | Review of §6: GraphQL reports errors inside 200 answers | Complexity → smaller pages; throttled → like 429; token-only field → blank; partial data kept (§6.3, D40). **Also changed §5.4.** |
+| V31 | Review of §6: "versions tried newest first" wasted requests; fall-forward went unnoticed | One pinned version per release, checked against `X-Shopify-API-Version` (§6.3, D40). **Also changed §14.4.** |
+| V32 | Review of §6: no rule for merging one product from several readers; large ids could lose digits | Exact id string as the key; per-field precedence; sources recorded (§6.2, D39). **Also changed §17.** |
+| V33 | Review of §6: a store that ignores `page=` would loop to the cap and look complete | Paging table per reader; a page adding no new ids ends the job with gaps (§6.4). |
+| V34 | Review of §6: broken XML read as empty; no safe reader for data in page scripts; UI-thread parsing cost | `parsererror` check; bounded scanner + `JSON.parse`, never run; one page at a time, measured in M2 (§6.5). **Also changed §11.2.** |
+| V35 | Review of §6: sitemaps can list other domains | Only the connected origin's addresses used; others counted; prefixes stripped; 50,000 per file (§6.6). **Also changed §11.2.** |
+| V36 | Review of §6: store handles went into request addresses unescaped | `URL` API, encoded parts, origin and prefix checked (§6.4). **Also changed §11.2.** |
+| V37 | Review of §6: a failing reader was only caught by build-time tests | Essential fields per reader; a page with none turns the reader off (§6.7, D41); warnings counted by kind. **Also changed §13.3** (hand-made fixtures for all §6 cases). |
+| V38 | Review of §7: a worker opening the database before start-up would create a blank one | Workers open only after start-up, at the exact version; never upgrade (§7.3, D42). **Also changed §4.6.** |
+| V39 | Review of §7: upgrades could be blocked by open connections; read-only mode couldn't read the old layout | Connections close on `versionchange`; "close other windows" message; read-only export is a plain dump of every table (§7.3, D42). |
+| V40 | Review of §7: transactions commit early when code waits on other work (hashing, data migrations) | Prepare first, then one transaction with database requests only; upgrades change layout only, data steps run after and resume (§7.2, §7.3). **Also changed §13.1.** |
+| V41 | Review of §7: a delete could remove a record a scan in another window was about to reuse; half-done deletes left orphans | Record written with its reference in one transaction; deletes marked first, run in chunks, finished at start-up (§7.2). **Also changed §4.6, §13.1.** |
+| V42 | Review of §7: the record hash's JSON form was undefined | RFC 8785 with a `v1:` scheme prefix (§7.2, D43). **Also changed §15 (D18 status).** |
+| V43 | Review of §7: "deleted 24 h after last use" can't be kept without a background timer | Expired data gone on read; deleted at the next panel opening (§7.4, D44). **§16 item 5 proposes R177.** |
+| V44 | Review of §7: a full disk during a database write wasn't handled; the 80 % warning's basis unclear | Rolled back whole; job pauses with a message and clean-up offer; `estimate()` checked in M1 (§7.4). **Also changed §5.6, §17.** |
+| V45 | Review of §7: two windows could clean up at once, or delete data a running job uses | `cleanup` lock; stores with a running job skipped (§7.4). **Also changed §5.2.** |
+| V46 | Review of §7: settings in one key — the last window to save wins | One key per setting; panels follow `storage.onChanged` (§7.1, D45). **Also changed §12.1.** |
+| V47 | Review of §7: history import/export — colliding ids, whole-file reads, contents unstated | UUID ids; line-by-line import in a worker; the export leaves out settings, permissions, folder, jobs and diagnostics (§7.2, §7.5). |
+| V48 | Review of §8: an export could read a snapshot that changes under it | Shared `snapshot:<id>` lock; a paused scan exports only what was saved before (§8.1, D46). **Also changed §5.2, §7.2.** |
+| V49 | Review of §8: "15 MB" unit unclear; characters ≠ bytes; one oversized product had no rule | Encoded bytes, split below 15,000,000; an oversized product alone in its part, flagged; chunks of 500 products or ~5 MB (§8.1). |
+| V50 | Review of §8: the validator's result had no effect defined; a crash could look like a pass; repeated handles across parts missed | Errors need confirmation; a crash = "couldn't be checked"; a whole-export handle check; validator commit in the report (§8.5). |
+| V51 | Review of §8: a cancelled or failed export left parts that looked complete | Temporary copies until complete; the report says "Export incomplete" (§8.1). |
+| V52 | Review of §8: every report was `report.txt`; same-day exports collided | Report takes the CSV's name; time in the name; domain cleaned; `_partN` only for several parts (§8.6). **§16 item 6 proposes R178.** |
+| V53 | Review of §8: broken characters and control characters could change or break files silently | Counted and listed in the report; control characters kept (§8.7). |
+| V54 | Review of §8: the collections list and comparison export had no writing rules | One CSV writer, two profiles (§8.2, D47). |
+| V55 | Review of §8: Excel can garble the analysis CSV | Decimal commas with semicolons (D48); a dialog note on SKUs and barcodes (§8.4). **§16 item 7 proposes R179.** |
+| V56 | Review of §8: the only full export check was a manual re-import | Automated read-back of every fixture export (§13.4). |
+| V57 | Review of §8: store text could fake lines in the report | One value per line; escaping; direction characters neutralised (§8.6). **Also changed §11.2.** |
+| V58 | Review of §9: images were recorded as saved before their ZIP part was delivered | Two-step record: pending in part N, saved when the part is delivered (§9.1 step 8, D49). **Also changed §7.2.** |
+| V59 | Review of §9: a ZIP in a chosen folder had no parts, so resume started over | Parts on every route (§9.3, §9.4, D49). **§16 item 9 proposes R181** (added during the §12 review: F11's wording had been missed). |
+| V60 | Review of §9: downloads still running when the panel closed dropped out of our records | Download ids stored; looked up on Resume (§9.6). **Also changed §7.2.** |
+| V61 | Review of §9: images that redirect always failed | Listed as moved; offered through Chrome's own downloader with the user's OK (§9.1 step 3, §9.6). |
+| V62 | Review of §9: no memory budget for images | 128 MB in flight; 160 MB decoded, else unconverted; one decode per worker (§9.1, §9.5, D50). **Also changed §17.** |
+| V63 | Review of §9: "saved exactly as received" contradicted SVG cleaning | SVGs always cleaned, and the report says so (§9.5). |
+| V64 | Review of §9: images sent as generic binary were refused | First bytes decide; generic binary allowed, never HTML/JSON/text (§9.1 step 4, D51). **§16 item 8 proposes R180.** |
+| V65 | Review of §9: thumbnails bypassed the request limiter | Loaded after scrolling pauses, through a queue that obeys the host's limits (§9.8). **Also changed §5.4.** |
+| V66 | Review of §9: names differing only in capitals or Unicode form collided on Windows and macOS | Duplicates found on a folded name (lower case + NFC) (§9.1 step 6). |
+| V67 | Review of §9: the image manifest CSV had no writing rules | Analysis profile, with formula protection (§9.1 step 9). **Also changed §8.2.** |
+| V68 | Review of §10: a frame could come from another tab | Active tab id checked before and after each capture (§10.2, D52). |
+| V69 | Review of §10: our own scrolling looked like user input | Only trusted wheel, pointer, touch and key events stop a capture (§10.4). |
+| V70 | Review of §10: undo could overwrite changes the page made during the capture | Hide by our attribute + our stylesheet, added next to the page's sheets (§10.3, D53). **Also changed §15 (D25 status), §17.** |
+| V71 | Review of §10: scrollbars would be stitched into full-page images | Frames cropped to the content width (§10.2). **Also changed §17.** |
+| V72 | Review of §10: "wait for lazy images" undefined | Two redraws, then images on screen, at most 1.5 s; unloaded ones counted (§10.2). |
+| V73 | Review of §10: no stop rule for pages that keep growing | Aim for the starting height; follow growth below up to the cap, with a message; F12's restart rule above (§10.4). |
+| V74 | Review of §10: a scale change mid-capture would leave seams | Restart once, then stop with a message (§10.2). |
+| V75 | Review of §10: element and area modes undesigned; clipboard write could be refused after the click | Area in page pixels, one frame; element re-measured each frame; clipboard item created inside the click (§10.5). |
+| V76 | Review of §10: a stopped or cancelled capture didn't say what was kept | Saved parts stay; a last `_incomplete` part; the reason given (§10.4). |
+| V77 | Review of §10: screenshot privacy not designed | Frames only in memory; no page address or title in the job record; diagnostics without addresses, titles or images (§10.6). |
+| V78 | Review of §11: other extensions could message us; senders unchecked | Empty `externally_connectable`; no external listeners; sender checks; `storage.session` access unchanged; no `web_accessible_resources` (§11.8, D54). **Also changed §4.3, §14.1, §17.** |
+| V79 | Review of §11: fixed names for our page marks revealed the extension | Random names per session (§11.8, D55). **Also changed §4.4, §10.3.** |
+| V80 | Review of §11: SVG animation elements could put a cleaned link back | `<set>` / `<animate…>` targeting `href`, `xlink:href` or `on…` removed (§11.3). |
+| V81 | Review of §11: SVG entities and processing instructions | SVGs declaring entities refused before parsing; only the `<svg>` element written back (§11.3). |
+| V82 | Review of §11: a history import ZIP could be a zip bomb | Limits on unpacked size, entries and ratio, checked while unpacking (§7.5). **Also changed §11.2.** |
+| V83 | Review of §11: the `blob:` fallback for description images may not work in a sandboxed frame | Confirm in M2; `data:` addresses otherwise; store host in the policy taken from `URL` (§11.3). **Also changed §17.** |
+| V84 | Review of §11: diagnostics could record any site's domain | `storeDomain` only for Shopify store work (§11.7). |
+| V85 | Review of §11: only `dangerouslySetInnerHTML` was banned | All raw-HTML sinks banned outside the sanitiser (§11.2). |
+| V86 | Review of §11: the untrusted-input table missed three inputs | Rows for history ZIPs, messages, and Chrome's reported download name and type (§11.2). |
+| V87 | Review of §12: a running scan lost store access when the tab left the store | The panel marks the access ended and pauses the job; two ways back (§12.3, D56). **Also changed §5.4, §5.6; §16 item 10 proposes R182.** |
+| V88 | Review of §12: finishing one job could remove access another job still used | Per-site list of jobs; removed only when unused and not remembered; under the `permissions` lock (§12.2, D57). **Also changed §5.2, §7.2.** |
+| V89 | Review of §12: access removed mid-job wasn't handled | `permissions.onRemoved` pauses the jobs using that site (§12.2). **Also changed §5.6.** |
+| V90 | Review of §12: the list of sites to ask for could go stale before Start | Start requests the whole planned list (§12.2). |
+| V91 | Review of §12: two windows could upgrade settings at once | Under the `settings` lock; steps safe to run twice (§12.1). **Also changed §4.6, §5.2.** |
+| V92 | Review of §12: saved lists grew without limit | Selector history: last 50; saved URL rules: 100 (§12.1). |
+| V93 | Review of §12: a settings import applied silently | Lists the changes, safety choices first, and asks before applying (§12.1). |
+| V94 | Review of §13: nothing linked decisions and acceptance criteria to tests | Tags in test titles and QA scripts; `check:trace` in `npm test`; exemptions with reasons (§13.11, D58). **Also changed §3, §14.2.** |
+| V95 | Review of §13: coverage target missed the job engine, locks and database | 80 % lines and branches in `core/shopify`, `core/export`, `app`, `db` (§13.1). **Also changed §17.** |
+| V96 | Review of §13: resume never tested by interrupting a job | Interruption tests at random and fixed points (§13.6). |
+| V97 | Review of §13: the fixture server couldn't simulate cases §4–§12 added | Ignored `page=`, redirecting, mislabelled, oversized and trickling images, no-CORS host, access removed mid-job (§13.2). **Also changed §17.** |
+| V98 | Review of §13: rules only a person can check weren't in the manual list | Manual QA scripts named (§13.10). |
+| V99 | Review of §13: changes to Shopify's live answers caught only by chance | `smoke:live` by hand before each release, from a browser page (§13.7, D59). **Also changed §14.2, §14.4.** |
+| V100 | Review of §13: the privacy test relied on request attribution | Every request counts; background traffic switched off; baseline run (§13.5). **Also changed §17.** |
+| V101 | Review of §13: B8's performance goals had no harness | Generated 25,000-product store; measured each milestone into `docs/perf.md` (§13.8). **Also changed §3, §14.2, §17.** |
+| V102 | Review of §13: accessibility had no test | axe-core on every panel view; keyboard and screen-reader QA script (§13.9, D60). **Also changed §2** (new tool row; the Node.js row moved back inside the table). |
+| V103 | Review of §14: test-only code and stale files could ship | One build flag; `npm run package` from an empty `dist/` with output checks (§14.1, §14.4, D61). |
+| V104 | Review of §14: semver labels are invalid as a manifest version | Numeric part to `version`, full string to `version_name`; build fails otherwise (§14.1). |
+| V105 | Review of §14: permissions could change unnoticed | Shipped permissions compared with B9 exactly; changes need a decision and a changelog line (§14.4). **Also changed §13.2.** |
+| V106 | Review of §14: Web Store code rules not set | Minified, never obfuscated; hidden source maps kept out of the ZIP (§14.1, §14.4). |
+| V107 | Review of §14: team updates could leave stale files; ZIPs unverifiable | Empty the folder, unzip, Reload; SHA-256 in `CHANGELOG.md`; ZIP attached to the tag's release (§14.3, §14.4). |
+| V108 | Review of §14: no upgrade test from the previous release | Automated upgrade test in the release checklist (§14.4). **Also changed §17.** |
+| V109 | Review of §14: going back to an older version after a database upgrade was unhandled | Message, no jobs, nothing deleted; ships from the first release (§7.3, D62). **§16 item 11 proposes R183.** |
+| V110 | Review of §14: CI not designed | §14.5 (D63). |
+| V111 | Review of §14: pinned libraries never got security fixes | `npm audit` at every release; high or critical in a runtime library blocks it (§11.6, D64). |
+| V112 | Review of §14 (carried from §13): the recording script could make server requests that Shopify limits harder | Recordings use the browser route of the live check (§13.3). |
+| V113 | Consistency check: two `[confirm]` tags had no §17 row; the redirect one pointed at spike 2, whose question is different | Rows added for §5.5 and §8.4; the §5.5 tag now says "while running spike 2 (§17)". |
+| V114 | Consistency check: §17 was in review order | Sorted by section. |
+| V115 | Consistency check: D12–D18 and D20–D26 still proposed, though every section relying on them was agreed | Marked agreed, keeping the refinement notes on D14, D18 and D25; D20 agreed with R173. |
+| V116 | Consistency check: 11 SRS changes waiting in §16 | Applied as SRS v1.2 (R173–R183); §16 and every "proposed in §16" pointer now say "applied". |
+| V117 | Consistency check: the document was still a draft | Version 1.0 (reviewed), implementing SRS v1.2; §1's decision note and §11.4's "500 characters proposed" brought in line. |
