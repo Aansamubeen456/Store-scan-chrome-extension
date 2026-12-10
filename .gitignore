@@ -1,0 +1,21 @@
+# Store Scan: files that never go into git (docs/DESIGN.md §14.4)
+
+# Dependencies
+node_modules/
+
+# Build output and release ZIPs (§14.1, §14.4)
+dist/
+release/
+
+# Test output (§13)
+coverage/
+test-results/
+playwright-report/
+
+# Raw store recordings: other businesses' content; only trimmed fixtures are kept (§13.3)
+fixtures/raw/
+
+# Signing keys and secrets: the app-list key stays offline (§11.5)
+keys/
+*.pem
+.env*
