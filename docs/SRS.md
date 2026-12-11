@@ -1,10 +1,11 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.7 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.8 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
-spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207).
+spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applies spikes 8–14
+(R208–R216).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -12,7 +13,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -134,7 +135,7 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
 | S3 Shopify online store | Shopify signals + `/meta.json` OK | All features. |
-| S4 Shopify, headless | Shopify signals (CDN, checkout links, `Powered-By: Shopify, Oxygen, Hydrogen` header — community-reported) but `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via Storefront GraphQL / sitemap (F5-FB); clear "headless" label. |
+| S4 Shopify, headless | Shopify signals (CDN, checkout links, `Powered-By: Shopify, Oxygen, Hydrogen` header — community-reported) but `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
 | S5 Shopify, password/closed | Redirect to `/password`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login | "Store is password-protected / login-only. Nothing to scan." No bypass. |
 | S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later. |
 
@@ -195,9 +196,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      official (Shopify changelog, Oct 2024); `theme_store_id` is null for non-Theme-Store themes;
      `routes.root` always ends in `/` and carries the market prefix (e.g. `/en-ca/`). The rest come
      from community typings and `ShopifyAnalytics.meta` is undocumented → every field optional;
-     `Shopify.country` is the country the store chose for the visitor, not the store's own (store
-     matrix: 8 stores reported `PK`, the requester's country, while their own was US, AU, GB or
-     FR) → shown as "Country the store detected for you", never as the store's location (R205).
+     `Shopify.country` is the market country the store applied to this visit: the visitor's own
+     on some stores (store matrix: 8 reported `PK`, the requester's country; spikes 8–14: 5), the
+     store's own on others (spikes 8–14: 7, e.g. `JP`, `AU`, `GB`) → shown as "Market country for
+     this visit", never as the store's location (R205, R215).
      **The page controls these objects, so they are untrusted input.** A site can fake
      `window.Shopify` or plant getters that loop, throw or report what we read. The probe
      therefore reads only the listed fields, copies only strings, numbers and booleans that pass
@@ -230,7 +232,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Store's requests redirect to another domain (e.g. a separate domain per country) | Our access covers only the current domain, and Chrome hides a redirect's target unless it is followed. Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (R173). |
   | Store-written text (name, description, address) | Always displayed as plain text, never as HTML. |
   | `/meta.json` 404 | Profile from probe only; counts "unknown". |
-  | Market prefix in URL (`/en-gb/`) | Record `routes.root`, locale, currency; all later fetches use the same prefix so data is consistent. Ajax money is in the buyer's presentment currency (documented), but whether a prefix or `?currency=` changes `products.json` prices is **undocumented** → spike M0.5. The dataset's currency comes only from F5 step 0 — confirmed, or "currency not confirmed" — and never claims more. Whether a catalog load uses the prefix or the store's default is the user's choice (F5). |
+  | Market prefix in URL (`/en-gb/`) | Record `routes.root`, locale, currency; all later fetches use the same prefix so data is consistent. Ajax money is in the buyer's presentment currency (documented); a market prefix and `?currency=` both change `products.json` prices (spike 10). Catalog loads use the prefix, never `?currency=`: F5 step 0's currency check is confirmed for prefixes only (spike 11, R210). The dataset's currency comes only from F5 step 0 — confirmed, or "currency not confirmed" — and never claims more. Whether a catalog load uses the prefix or the store's default is the user's choice (F5). |
   | Viewing currency ≠ base currency | Show three things separately: the store's base currency (`/meta.json`), the user's viewing currency (probe), and the public data currency (F5 step 0, confirmed or not). Exports use only the last. |
   | Store-reported counts disagree with what we load | Never fail on it; report both in the completeness report (P2). |
 - **Acceptance:** every displayed value shows its source on hover; nothing shown that wasn't
@@ -288,7 +290,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   7. Static HTML of up to 3 other pages (home if not already open, one product page, one
      collection page) — apps often load only on product pages. The product and collection URLs
      come from links on the current page, else from the sitemap, so **app detection never waits
-     for a catalog load** (F5). These fetches use the polite limiter (F5). Static HTML can't show
+     for a catalog load** (F5). These fetches use the polite limiter (F5) and the prefix of the
+     page the user is viewing (`Shopify.routes.root`): stores redirect other markets' pages to the
+     visitor's own (spikes 8–14: 6 of 12 product pages; none under the visitor's own prefix, one
+     store tried `[confirm in M3]`). A page that still redirects is listed as not read, never
+     followed (R216). Static HTML can't show
      page globals, so signal 4 runs on the live page only.
 - **Timing:** first pass when the panel connects; an automatic **second pass after 10 s** (apps
   that load late: on idle, scroll or click); a manual **"Scan again"** button any time.
@@ -336,11 +342,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Prices are decimal strings (`"64.80"`); a zero-decimal currency has no decimal part (`"1500"` in JPY) | observed live; JPY in the store matrix (R207) |
   | **Variants cut at 250 per product, with no flag** (products can have up to 2,048) | shopify.dev Ajax docs |
   | No hard rate limit for Ajax, but bot protection applies; since May 2026 unsigned bots get stricter limits, **430** for suspected abuse; unsigned server requests got **429, Retry-After: 60** on 3 big stores | shopify.dev changelog + observed |
-  | Whether requests from a real browser session count as buyer traffic | **unknown → spike** |
+  | From the panel at 2–4 parallel requests, with or without cookies: 100 pages of 250 in 24 s, all 200, no 429, 430 or `Retry-After` | spike 8: one large store, one run, one country (R208) |
   0. **Currency check (before page 1).** `products.json` prices carry no currency. Request
      `/cart.js` in the **same request mode** (no cookies, same market prefix) and read its
-     `currency` `[spike: confirm it matches the products.json prices]`. The dataset is labelled
-     "Public prices in <currency>". If the check fails, or the spike disproves the method, label
+     `currency` — it matched the `products.json` prices in all 6 cases a product page could
+     confirm (spike 11, R211). The dataset is labelled "Public prices in <currency>". If the check
+     fails, label
      **"Currency not confirmed"** everywhere (panel, exports, file names). **Never borrow the
      currency from the page the user is viewing** — our requests can get a different market. If
      the user's page shows another currency, say "You're browsing in Y; public prices are in X".
@@ -360,8 +367,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      page** is classified: password page → S5, bot-challenge page → S6, anything else → the page
      failed (retried, then reported). It is **never read as "0 products"**.
   4. Dedupe by product id (pages shift if the store changes during the scan). Keep the order
-     received as **"Store order"** (`fetchIndex`) as well as sorting by id
-     `[spike: what order products.json uses]`.
+     received as **"Store order"** (`fetchIndex`) as well as sorting by id. Store order is newest
+     published first, ties by id, highest first (spike 12, R212): a product published again moves
+     up.
   5. Save each page to IndexedDB as it arrives, with its `fetchedAt` (P7). Job state: queued →
      running → paused → completed | completed_with_gaps | failed | cancelled.
   6. **Resume window:** a paused scan can resume within 24 h. After that only "Start fresh" is
@@ -385,14 +393,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Fallbacks (F5-FB), tried in order and shown to the user:**
   | Problem | Fallback |
   |---|---|
-  | products.json 404/401/blocked, or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes, works on Hydrogen (it proxies that route); tags need a token → blank. Browser-side use unproven → spike. (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
+  | products.json 404/401/blocked, or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes. From the panel it works on online stores, where tags came back without a token too (spike 9; Shopify's documentation says tags need one, so a refused tag field is left blank). On a headless store (S4) it failed on both stores tried (500; a redirect), so there it is tried once and any failure goes to (b) (R209). (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
   | Page cap reached (> 25,000 products) | Per-collection products.json (F6) merged by id, then sitemap URLs for the rest; report exactly what is still missing. |
   | Product with 250 variants (may be truncated) | Storefront GraphQL for that product (cursor paging past 250). If unavailable → keep 250, mark "truncated by Shopify" in the panel and in `report.txt` (F8). (`.js` has the same 250 cap, so it does not help.) |
   | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". |
   | 430 or bot challenge (S6) | Stop immediately, keep partial data, no automatic retry. |
   | Store changes mid-scan | Dedupe + completeness report shows expected vs received; offer "rescan changed pages". |
   | Empty first page, and `/meta.json` reports 0 products or no count | Not an error: "This store publishes no products to its online store." |
-  | Empty first page, but `/meta.json` reports products (store matrix: a store reporting 324 returned none, R204) | Not "no products": "The store reports N products, but its product list came back empty." Offer fallbacks (a) and (b) above, under the fallback cost rule. Why it happens (likely: products not offered in the requester's market) is spike 10's question. |
+  | Empty first page, but `/meta.json` reports products (store matrix: a store reporting 324 returned none, R204) | Not "no products": "The store reports N products, but its product list came back empty. It may not sell to your country." Offer fallbacks (a) and (b) above, under the fallback cost rule. Likely cause: the store doesn't sell to the requester's country — on the store seen, its own `/cart.js` answered in this PC's currency (PKR) (spikes 10–11, R211). |
   | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
   | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
 - **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
@@ -401,10 +409,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   different shapes — prices as decimal strings / integer minor units / amount + currency code;
   images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
   own converter into the single model (B10), and every product records its `source`. Money is
-  stored as exact decimal strings. Prices from `.js` are marked "price unconfirmed" until the spike
-  on minor units for zero-decimal currencies (e.g. JPY) is done.
-- **Output:** Catalog {products, variants, images, options, tags, vendor, type, created/published/
-  updated dates, availability per variant, prices + compare-at, source per product, store order,
+  stored as exact decimal strings. A `.js` integer price is 100 × the `products.json` price in
+  every currency, JPY included (spike 13), so its converter divides by 100 exactly. Where a
+  product has both, a `.js` price that doesn't match goes to the report and the `products.json`
+  price stays (R213).
+- **Output:** Catalog {products, variants, images, options, tags, vendor, type, created and
+  published dates, updated date only from a source that gives a real one (`products.json`'s
+  `updated_at` is the time of the response, spike 12, R212), availability per variant, prices + compare-at, source per product, store order,
   currency + whether it was confirmed, request mode (public, no cookies), scan start and finish
   time}.
 - **Acceptance:** for a store of N published products the report states "N of N" or lists exactly
@@ -439,8 +450,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - **"Collection" CSV column:** it holds one collection per product, and filling it creates
     collections in the target store. **Default: none.** Other choices: "first found", or "most
     specific" = the smallest collection by product count, ties broken alphabetically.
-- **Translated stores:** under a language prefix (e.g. `/fr/`), titles and even handles may be
-  translated `[spike: does a prefix translate the JSON?]`. Every dataset is labelled with its
+- **Translated stores:** under a language prefix (e.g. `/fr/`), product and collection titles are
+  translated and handles never are (spike 14, R214). Every dataset is labelled with its
   language (P8); for migrations we recommend scanning the default-language root, and F8 shows the
   language in the export dialog.
 - **Edge cases:** collections found only through menu links or `sitemap_collections_N.xml` (seen
@@ -470,7 +481,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | **Available to buy** | Shopify's `available` flag. It is true when stock is tracked and present, **or** the store keeps selling when out of stock, **or** stock isn't tracked. So the label is "Available to buy" — **never "In stock"**. |
   | Currency | Every price, filter and stat shows the data currency, or "currency not confirmed" (F5 step 0). Floating-point numbers are used only for sorting and on-screen stats, never in exports. |
 - **Search:** title, handle, vendor, type, tags, SKU — case- and accent-insensitive with Unicode
-  normalisation, so Urdu, Arabic and other non-Latin titles match.
+  normalisation, so Urdu, Arabic and other non-Latin titles match. Invisible format characters
+  (e.g. U+2062–U+2064, seen around translated Arabic titles, spike 14) are ignored (R214).
 - **Filters:** collection, vendor, type, tag, available to buy (any variant / none), price range,
   on sale, discount %, created/published date range, has variants, image count.
 - **Sort:** store order (as received, F5), collection order (inside one collection, F6), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
@@ -478,7 +490,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **F7b Bestsellers:** parse product order from `/collections/all?sort_by=best-selling` HTML
   (`var meta = {…}` analytics object — undocumented, ShopScan relies on it). If it's missing,
   fallback: order of product links in that page's HTML. Same request rules as F5 (no cookies,
-  shared limiter, response check). **First page only by default**, labelled "Top N by the store's
+  shared limiter, response check), under the prefix of the page the user is viewing, like F4's
+  pages (R216). **First page only by default**, labelled "Top N by the store's
   best-selling sort — not sales numbers"; more pages on request with an estimate. If both
   methods fail: hide the feature for that store and say why.
 - **Detail view:** gallery, variants table (options, price, compare-at, SKU, available to buy),
@@ -533,9 +546,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     Shopify's import replaces them when 'Overwrite products with matching handles' is ticked.
     Run a dry run in `shopify-upload-tool` first" — it shows create / update / blocked per
     product.
-- **Gate on incomplete data:** if the catalog finished with gaps, the currency isn't confirmed, or
-  any product has "price unconfirmed" (`.js` source), a Shopify-import export needs an explicit
-  **"Export anyway"**, and the affected products are listed in `report.txt`.
+- **Gate on incomplete data:** if the catalog finished with gaps or the currency isn't confirmed,
+  a Shopify-import export needs an explicit **"Export anyway"**, and the affected products are
+  listed in `report.txt`.
 - **Defaults that protect the target store:** Status = **draft** (Shopify's own default is
   *active* — we always write the column; "Active" is a setting, F14, and the dialog then warns); "Published on online store" = false; inventory columns
   blank (not public); cost blank; SEO blank; image alt only where products.json exposes it.
@@ -556,8 +569,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **`report.txt` contents:** source store and myshopify domain, scan start and finish, request
   mode (public, no cookies), currency and whether confirmed, language, product/variant/image
   counts, completeness gaps (F5), products cut off at 250 variants, skipped fields (and why),
-  products with unconfirmed prices, links to the source domain, oversized images, all warnings
+  titles with invisible characters (below), links to the source domain, oversized images, all warnings
   shown in the dialog, the user's "Export anyway" choice, extension version.
+- **Invisible characters in titles** (U+2060–U+2064; spike 14 saw U+2062–U+2064 around translated
+  Arabic titles): written exactly as received, never stripped silently; `report.txt` counts the
+  titles that have them (R214).
 - **Edge cases:** HTML bodies with quotes/newlines (proper CSV escaping); protocol-relative image
   URLs (`//cdn…`) → `https:`; duplicate handles; empty titles; >3 options impossible but guard;
   variant image mapping via image `variant_ids`; prices kept as strings exactly as returned (no float
@@ -1145,7 +1161,8 @@ Store(domain, myshopifyDomain, name, country, baseCurrency, profileSources, firs
 Snapshot(id, store, kind: profile|catalog|collection, collectionHandle?, market, currency,
 currencyConfirmed, locale, source, extensionVersion, startedAt, finishedAt, status, report, pinned,
 recordIds[] → shared product records stored once by content hash) · Product(id, handle,
-title, bodyHtml, vendor, type, tags, createdAt, publishedAt, updatedAt, options[], images[],
+title, bodyHtml, vendor, type, tags, createdAt, publishedAt, updatedAt (never from `products.json`,
+F5), options[], images[],
 collections[]) · Variant(id, productId, title, options[], sku, barcode?, price, compareAtPrice,
 available, grams, requiresShipping, taxable, imageId) · Image(id, src, width, height, alt, position,
 variantIds[], origin: catalog|page) · SavedFile(imageId, localPath (name actually used), status, reason, contentType,
@@ -1206,7 +1223,7 @@ max 1 MB, 7 days.
 | R14 | Research: Shopify's 2026 bot rules (429 Retry-After 60, 430) | F5 concurrency lowered to 2–4; 430 added to S6; spike to measure browser-side behaviour. |
 | R15 | Research: atom feed may expose B2B-restricted products | Atom excluded from F5-FB on purpose. |
 | R16 | Research: image alt mostly absent from products.json | F8/F9 alt only where exposed; never generated. |
-| R17 | Research: Hydrogen proxies `/api/{v}/graphql.json` | S4 headless stores get a real catalog path instead of "not supported". |
+| R17 | Research: Hydrogen proxies `/api/{v}/graphql.json` | S4 headless stores get a real catalog path instead of "not supported". **Superseded by R209.** |
 | R18 | Research: CSV header names disagree across Shopify's own sources | F8 locks headers to a real aansa-dev export in M0. |
 | R19 | Research: sitemap has `lastmod` per product | F13 can refresh only changed products (cheap re-scan) — added to backlog. |
 | R20 | Review of F1: `/meta.json` was called on every connected site | F1 probes the page first; non-Shopify sites get no request at all (B5 S2). |
@@ -1245,7 +1262,7 @@ max 1 MB, 7 days.
 | R53 | Review of F5: late resumes mix old and new pages | Resume only within 24 h; report shows scan start/finish. |
 | R54 | Review of F5: four sources, four data shapes | One converter per source; `source` recorded per product; money as exact decimal strings. |
 | R55 | Review of F5: sorting by id lost the store's order | "Store order" kept. **Also changed F7** (new sort). |
-| R56 | Found while applying R54: `.js` minor units for zero-decimal currencies are unknown | Prices from `.js` marked "price unconfirmed" until a new M0.5 spike settles it. |
+| R56 | Found while applying R54: `.js` minor units for zero-decimal currencies are unknown | Prices from `.js` marked "price unconfirmed" until a new M0.5 spike settles it. **Superseded by R213.** |
 | R57 | Review of F6: collections didn't follow F5's request rules | Same rules: no cookies, shared limiter, response check, resume window, consent above 50 requests. |
 | R58 | Review of F6: the membership map can cost hundreds of requests | Cost estimate and consent before building it. |
 | R59 | Review of F6: collection loads discarded full product data | Merged into the catalog; one collection loads without a full catalog. **Also changed F5** (report lists products found only via collections). |
@@ -1394,9 +1411,18 @@ max 1 MB, 7 days.
 | R202 | Store matrix (`docs/MATRIX.md`, 2026-12-11): all 25 Shopify online stores checked send `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` | B11: R196's check answered; where the matrix lives and its open slots. DESIGN §12.3: catalog requests to those addresses go on when the click's access ends (V141). |
 | R203 | Store matrix: four large stores all reported exactly 25,001 products in `/meta.json` | F2: a count of 25,001 is shown as "more than 25,000"; F5 planning: the panel says at the start that the page cap will be reached. F2's `/meta.json` note: 16 keys on all 25 stores. |
 | R204 | Store matrix: a store reporting 324 products returned an empty `products.json` twice, which F5 would have called "publishes no products" | F5-FB: "no products" only when the reported count is 0 or missing; otherwise "reports N products, but its product list came back empty", and the fallbacks are offered. |
-| R205 | Store matrix: 8 stores set `Shopify.country` to the requester's country (`PK`), not their own | F2: shown as "Country the store detected for you". |
+| R205 | Store matrix: 8 stores set `Shopify.country` to the requester's country (`PK`), not their own | F2: shown as "Country the store detected for you". **Corrected by R215.** |
 | R206 | Store matrix: currency, address and `Shopify.country` changed with the requester's country | B13: spikes 10 and 11 record the requester's country and whether cookies were sent. |
 | R207 | Store matrix: JPY prices in `products.json` have no decimal part (`"1500"`) | F5 facts table gains the example; no rule changes (B7 already keeps prices exactly as received). |
+| R208 | Spike 8: 100 pages from the panel at 2–4 parallel requests, all 200, with and without cookies (one store) | F5 facts row answered; the limiter stays as designed. B13 answered. |
+| R209 | Spike 9: tokenless GraphQL worked from the panel on 2 of 2 online stores (tags too, without a token) and on 0 of 2 Hydrogen stores | F5-FB (a): one try on a headless store, then (b); tags kept when returned, blank when refused; S4 updated. Supersedes R17. B13 answered. |
+| R210 | Spike 10: a market prefix and `?currency=` both change `products.json` prices | F2 market row answered; catalog loads use the prefix, never `?currency=`. B13 answered. |
+| R211 | Spike 11: cookie-less `/cart.js` matched the prices' currency in 6 of 6 checkable cases; the store with an empty list answered in the requester's currency | F5 step 0's method confirmed; the F5-FB empty-list message adds "It may not sell to your country." B13 answered. |
+| R212 | Spike 12: `products.json` is newest published first, ties by id; its `updated_at` is the time of the response | F5 step 4 defines Store order; F5 output and B10 never take `updated_at` from `products.json`. B13 answered. |
+| R213 | Spike 13: `.js` integer prices are 100 × the `products.json` price, JPY included | F5 converter divides by 100; "price unconfirmed", its F8 gate and its `report.txt` line removed; a mismatch found in enrichment is reported. Supersedes R56. B13 answered. |
+| R214 | Spike 14: a language prefix translates titles, never handles; translated Arabic titles came wrapped in invisible characters | F6 translated stores answered; F7 search ignores invisible format characters; F8 writes titles as received and counts those with the characters. B13 answered. |
+| R215 | Spikes 8–14: 7 stores set `Shopify.country` to their own country (`JP`, `CA`, `AE`, `AU`, `GB`), so R205 was too strong | F2: "Market country for this visit". Corrects R205. |
+| R216 | Spikes 8–14: no JSON request from the panel was redirected; 6 of 12 product pages were, to the visitor's own market | F4 step 7 and F7b request HTML pages under the viewing prefix; a page that still redirects is reported, never followed. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1412,8 +1438,8 @@ max 1 MB, 7 days.
 | M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
 
 **M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
-the answer). Answers so far, with their evidence: `docs/spikes.md` (runs 1–5, 2026-12-10 and 11;
-by hand in branded Chrome 157).
+the answer). Answers so far, with their evidence: `docs/spikes.md` (runs 1–8, 2026-12-10 and 11;
+runs 2, 4 and 5 by hand in branded Chrome).
 
 - **Chrome platform**
   1. Does `permissions.request` work from the side panel? (F11)
@@ -1421,7 +1447,7 @@ by hand in branded Chrome 157).
      margin (R192).
   2. Does `fetch` from the panel to the store work under activeTab, without cookies? (F5, P9)
      → **Yes** (2026-12-10): after the click, any extension page can read the clicked site, and
-     no cookies go with `credentials: "omit"`. How Shopify treats cookie-less requests is spike 8.
+     no cookies go with `credentials: "omit"`. How Shopify treats cookie-less requests: spike 8 saw no limits.
   3. Does `downloads.download` of a cross-origin URL work without host access, and does Chrome's
      downloader send the user's cookies? (F10, F11, P9)
      → **Yes, no access needed; it sends `SameSite=None` and `Lax` cookies, not `Strict`** (R185).
@@ -1438,15 +1464,25 @@ by hand in branded Chrome 157).
 - **Shopify data**
   8. Does a browser-side scan at 2–4 parallel requests trigger 429/430, and do requests without
      cookies get limited more often? (F5)
+     → **No limits seen:** 100 pages of 250 from one large store in 24 s, every answer 200, with
+     and without cookies; one store, one run (R208).
   9. Does tokenless Storefront GraphQL work from the panel, on a normal and a Hydrogen store? (F5-FB)
+     → **Yes on online stores** (2 of 2; tags came back without a token), **no on Hydrogen** at the
+     store's address (0 of 2) → the sitemap is the headless path (R209).
   10. Does a market prefix or `?currency=` change `products.json` prices? (F2)
+      → **Yes, both**; catalog loads use the prefix (R210).
   11. Does `/cart.js` (no cookies) report the same currency as the `products.json` prices? (F5 step 0)
       Spikes 10 and 11 record the requester's country and whether cookies were sent: the store
       matrix showed answers change with them (R206).
+      → **Yes**, in all 6 cases a product page could confirm (R211).
   12. In what order does `products.json` return products? (F5 step 4)
+      → Newest published first, ties by id, highest first; its `updated_at` is the time of the
+      response (R212).
   13. How do `.js` integer prices map for zero-decimal currencies (JPY)? (F5 converters)
+      → Always 100 × the `products.json` price, JPY included (R213).
   14. Does a language prefix (e.g. `/fr/`) translate `products.json` / `collections.json` titles and
       handles? (F6)
+      → Titles yes, handles never; translated Arabic titles carry invisible characters (R214).
 - **Images and files**
   15. Can the panel read images from Shopify's image CDN without host permission (CORS headers)?
       (F9)

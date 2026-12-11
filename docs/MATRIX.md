@@ -1,6 +1,6 @@
 # Store Scan — Store matrix
 
-**Version:** 1.0 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+**Version:** 1.1 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
 fixtures (DESIGN §13.3) and the live check (§13.7)
 
 Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
@@ -39,7 +39,7 @@ seen, when, and which spikes and flows use it.
 | 4 | Multi-language store (language prefix) | `kotn.com`, `denimtears.com`, `store.yuimanakazato.com`, `ohpolly.ae` | Kotn `/fr`; Denim Tears `/ja`, `/ko`, `/fr`; Yuima Nakazato `/en` (base Japanese); Oh Polly AE `/ar` (locale `ar`) | Spike 14 | Confirmed (whether the prefix translates the JSON is spike 14's question) |
 | 5 | Product with 250+ variants | — | None among the sites checked (the most on a first product: 30) | F5 truncation | **Gap** |
 | 6 | Password-protected store | — | None found | F1 (S5) | **Gap** |
-| 7 | Headless (Hydrogen) store | `hydrogen.shop`, `www.showpo.com`, `www.skims.com`, `factorbikes.com`, `www.fashionnova.com`, `mejuri.com` | All send `powered-by: Shopify, Oxygen, Hydrogen`; `/meta.json`, `/products.json` and `/collections.json` answer 404. `hydrogen.shop` is Shopify's own demo; Showpo, SKIMS and Mejuri use market subfolders | Spike 9; F5-FB; S4 | Confirmed |
+| 7 | Headless (Hydrogen) store | `hydrogen.shop`, `www.showpo.com`, `www.skims.com`, `factorbikes.com`, `www.fashionnova.com`, `mejuri.com` | All send `powered-by: Shopify, Oxygen, Hydrogen`; `/meta.json`, `/products.json` and `/collections.json` answer 404. `hydrogen.shop` is Shopify's own demo; Showpo, SKIMS and Mejuri use market subfolders | Spike 9: tokenless GraphQL at the store's address failed on both stores tried (`docs/spikes.md`); F5-FB; S4 | Confirmed |
 | 8 | Store behind a bot challenge | `humanmade.jp`, `www.cettire.com`, `www.gymshark.com` | Human Made: Cloudflare "Attention Required!" page (403); Cettire: 403 from CloudFront; Gymshark: home page 200 but `/products.json` 403. None showed Shopify signals, so none is confirmed as Shopify | S6 | **Lead** — the script was refused; a browser may not be |
 | 9 | Redirects to a per-country domain | `www.princesspolly.com`; also `www.allbirds.com`, `peppermayo.com`, `kith.com`, `representclo.com`, `www.ohpolly.com` | Princess Polly sent this PC from `.com` to `.com.au` (302). The others list a separate domain per country (`allbirds.co.uk`, `peppermayo.co.uk`, `eu.kith.com`, `uk.representclo.com`, `ohpolly.ae` …) but didn't redirect this PC | Spike 11; F1, B7 redirects | Confirmed (Princess Polly); the others by their country lists |
 | 10 | Zero-decimal currency (JPY) | `francfranc.com`, `store.yuimanakazato.com` | JPY, locale `ja`; 3,785 and 75 products; `products.json` prices like `"1500"` and `"430000"` — no decimal part (Findings 5) | Spike 13 | Confirmed |
@@ -64,6 +64,10 @@ Shopify signals in the page). `www.bandq.com.sa`: the name doesn't resolve.
 | 12 | In what order does `products.json` return products? | `theme-dawn-demo.myshopify.com` (32), `www.justmylook.com` (17,930), one row-2 store | All pages of the small store; the first and last pages of the others |
 | 13 | How do `.js` integer prices map for JPY? | `francfranc.com`, `store.yuimanakazato.com` | A few `.js` products each |
 | 14 | Does a language prefix translate titles and handles? | `kotn.com` (`/fr`), `denimtears.com` (`/ja`), `ohpolly.ae` (`/ar`), `store.yuimanakazato.com` (`/en`) | One page with and one without the prefix each |
+
+**Run on 2026-12-11** (`docs/spikes.md`, run 8). Spike 8's row-2 store was Culture Kings
+(`www.culturekings.com.au`, all 100 pages), which spike 12 used too. Of the answers, one changes
+this matrix: row 7 (SRS R209).
 
 ## Findings
 

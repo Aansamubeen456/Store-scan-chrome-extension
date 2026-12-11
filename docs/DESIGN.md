@@ -1,14 +1,14 @@
 # Store Scan — Technical Design
 
-**Version:** 1.5 · **Date:** 2026-12-11 · **Implements:** SRS v1.7
+**Version:** 1.6 · **Date:** 2026-12-11 · **Implements:** SRS v1.8
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D65 are agreed (D19 replaced by
-D36; D65 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D66 are agreed (D19 replaced by
+D36; D65 and D66 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), and the store matrix in V141–V143 (`docs/MATRIX.md`).
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), and spikes 8–14 in V144–V148.
 
 ---
 
@@ -480,12 +480,12 @@ these same limits (§9.8).
   change applied in SRS v1.2 (§16, item 1).**
 - **Store matrix (V142):** none of the 75 JSON requests to the 25 online stores was redirected (at
   the address each home page ended on); only one Hydrogen store redirected them, into its market
-  path, then answered 404. So the rule stays. Those were server-side requests:
-  `[confirm from the panel while running spikes 8–14 (§17): how often JSON endpoints redirect,
-  including redirects within the same site, which this rule also stops]`. If same-site redirects turn out to be common,
-  the alternative is `redirect: "follow"` and discarding any answer whose final address is another
-  site — which means that site does receive one request without cookies. That choice would come
-  back to the user.
+  path, then answered 404. So the rule stays.
+- **From the panel (spikes 8–14, V147):** none of about 165 JSON requests to online stores was
+  redirected. **Product pages were:** 6 of 12, within the same site, to the visitor's own market
+  (Good American on every prefix tried, Nour Hammour on all but the visitor's `/en-int/`). So
+  `redirect: "manual"` stays for every request, and HTML pages are requested under the viewing
+  prefix instead (D66, §6.1 `pageHtml`); one that still redirects is reported as not read.
 
 ### 5.6 State changes (D37)
 
@@ -531,7 +531,8 @@ these same limits (§9.8).
   - Numbers are range-checked. A value out of range (e.g. negative grams) is left blank with a
     warning — never corrected (P1).
   - Ids are stored as exact decimal strings (§6.2).
-  - Money stays the exact decimal string; `.js` integer prices are never mixed in (F5).
+  - Money stays the exact decimal string; `.js` integer prices are converted exactly (§6.2) and
+    never mixed into another source's prices for the same product (F5).
   - A converter **never throws** on missing data: it returns the value plus warnings. Warnings
     are **counted by kind** for the job, with the first few examples of each (like errors, §5.1),
     not stored per product.
@@ -545,10 +546,10 @@ these same limits (§9.8).
 | `productsPage` | `/[prefix]products.json?limit=250&page=N` | F5 | Decimal-string prices; variant `available`; flags products with exactly 250 variants |
 | `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | |
 | `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | Membership and collection order |
-| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer minor units → only barcode and weight taken; prices "unconfirmed" (§6.2) |
-| `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` (§6.3) |
+| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared |
+| `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
 | `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
-| `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5) |
+| `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66) |
 
 ### 6.2 One product from several sources (D39)
 
@@ -564,13 +565,20 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
 
   | Field | Taken from, in this order | Note |
   |---|---|---|
-  | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices stay "price unconfirmed" (F5). |
+  | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices: below. |
   | Barcode | `.js` (enrich) or GraphQL | `products.json` has none |
   | Weight | `products.json` `grams` → `.js` | |
-  | Tags | `products.json` | GraphQL needs a token → blank (F5-FB) |
+  | Tags | `products.json` → GraphQL | Spike 9: GraphQL returned tags without a token; refused → blank, labelled (§6.3) |
   | Variants past 250 | GraphQL, only once its cursor paging finished for that product | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
+  | Updated date | GraphQL `updatedAt` | Never `products.json`: its `updated_at` is the time of the response (spike 12). Whether GraphQL's is the product's own date `[confirm in M2]` |
   | Everything else | The product's main source | |
 
+- **`.js` prices** (spike 13): the integer is 100 × the `products.json` price in every currency,
+  JPY included. It is divided by 100 on its digits — never in floating point — and written the
+  way `products.json` writes that currency: two decimals (`46500` → `"465.00"`), none where the
+  job's `products.json` prices have none (`150000` → `"1500"` in JPY); with no `products.json`
+  page to learn from, two decimals. In enrichment the `.js` price is only compared: a mismatch
+  goes to the report, and the `products.json` price stays (SRS R213).
 - **Sources are recorded.** Every product keeps its main `source` (F5); a field filled from
   another source records that source too (P8).
 - **A handle that points to two ids** (a product renamed or replaced during the scan): both are
@@ -587,25 +595,30 @@ From Shopify's Storefront API reference (checked 2026-12-10):
 
 What we do:
 
-- **Market:** every query names the job's pinned country and language with
-  `@inContext(country:, language:)` — country from the probe (`Shopify.country`, F2), language
-  from `Shopify.locale`. Every price arrives with its currency code and is checked against the
-  job's pinned currency. **A product in another currency stays out of the dataset** and is listed
-  in the report ("answered in EUR; this scan is in GBP"), so one dataset never mixes currencies
-  (B7). With no country from the probe, the query runs without `@inContext` and the currency
-  check alone protects the dataset. `[confirm in spike 9: @inContext works without a token]`
+- **Market:** the first query runs without a country; it answers in the store's default market
+  (spike 9: CAD on both online stores, for a requester in Pakistan). If its currency is the job's
+  pinned currency, the job goes on that way. If not, and the job's prefix is the one the user is
+  viewing, the queries name the visit's country and language with
+  `@inContext(country:, language:)` — `Shopify.country`, the market country of the visit (F2),
+  and `Shopify.locale`; spike 9 showed this works without a token (FR → EUR, GB → GBP). The
+  country isn't added blindly, because the visit's market can differ from the job's: our
+  requests carry no cookies (F2). Every price arrives with its currency code and is checked
+  against the job's pinned currency. **A product in another currency stays out of the dataset**
+  and is listed in the report ("answered in EUR; this scan is in GBP"), so one dataset never
+  mixes currencies (B7). `[confirm in M2 on the matrix stores]`
 - **Errors inside a 200 answer** are read before §5.4's table:
 
   | GraphQL answer | Result |
   |---|---|
   | `MAX_COMPLEXITY_EXCEEDED` | Halve the page size and retry, down to one product per page; then "this product is too large to read" |
   | `THROTTLED` | Treated like a 429 (§5.4) |
-  | A field refused because it needs a token `[code to confirm in spike 9]` | That field is removed from the query for the rest of the job and left blank, labelled |
+  | A field refused because it needs a token `[code unknown: spike 9 saw no refusal; confirm in M2]` | That field is removed from the query for the rest of the job and left blank, labelled |
   | `data` and `errors` together | The good records are kept; the rest count as failed |
   | `errors` only, any other code | "Unexpected answer" (§5.4) — never "0 results" |
 
-- **Page size:** the starting number of products per query is set from spike 9's measurements
-  (in `core/shopify/graphql.ts`), and complexity errors shrink it at run time. A product with
+- **Page size:** the starting number of products per query is set from the real query's
+  `requestedQueryCost` (spike 9's test query cost 32 for 5 products × 3 variants) (in
+  `core/shopify/graphql.ts`), and complexity errors shrink it at run time. A product with
   more variants than one query can carry finishes them with its own cursor queries (F5's
   truncation fallback).
 - **Version:** each release pins **one** stable Storefront API version in
@@ -613,7 +626,7 @@ What we do:
   version (§13.3). No guessing among several versions — each guess would be another request to a
   store that may be limiting us. If `X-Shopify-API-Version` names a different version, that goes
   to the diagnostics log (F14), and the shape checks (§6.7) guard the answer
-  `[confirm in spike 9: the panel can read this header]`.
+  (spike 9: the panel reads this header; both online stores answered `2026-10`).
 
 ### 6.4 Addresses and paging
 
@@ -701,7 +714,7 @@ What we do:
 | `stores` | `storeKey` | `lastUsedAt`, `myshopifyDomain` | Store (B10) and its history flag |
 | `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog and collection snapshot headers (B10), incl. the report |
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
-| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order, `source` and the price-confirmed flag |
+| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
 | `collections` | `[snapshotId, collectionId]` | — | Collection (B10) |
 | `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
@@ -1513,10 +1526,11 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - **Catalog requests outlive the click's access** (store matrix, SRS R202, V141): all 25 online
   stores in the matrix let any page read `/meta.json`, `/products.json` and `/collections.json`
   (`Access-Control-Allow-Origin: *`); the Dawn demo store doesn't for `/cart.js` (V135). So when
-  the click access is marked ended, `/meta.json` and the `products.json` and `collections.json`
-  readers (§6.1, with the job's pinned prefix) go on. If one of them fails in that state — a
-  store that doesn't send the header — the job pauses as above. Every other request (`/cart.js`,
-  HTML pages, `.js` products, sitemaps, Storefront GraphQL) pauses at once, as before.
+  the click access is marked ended, `/meta.json`, the `products.json` and `collections.json`
+  readers (§6.1, with the job's pinned prefix) and `.js` products (spike 13: all 6 answers sent
+  the header, V145) go on. If one of them fails in that state — a store that doesn't send the
+  header — the job pauses as above. Every other request (`/cart.js`, HTML pages, sitemaps,
+  Storefront GraphQL) pauses at once, as before.
 
 ### 12.4 Keyboard shortcut (F14)
 
@@ -1891,7 +1905,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D37 | Job state rules: `failed` only when nothing usable was saved; cancel keeps partial data; an expired resume window ends `completed_with_gaps` | Partial data is never silently lost (P2) | Discarding partial data on cancel or expiry | Agreed 2026-12-10 (review of §5) |
 | D38 | Stored and exported values are never shortened; length caps only on probe and page signals and on display | B7 keeps long descriptions intact; P2 forbids silent gaps; §5.4 already bounds memory | Length caps on every string | Agreed 2026-12-10 (review of §6) |
 | D39 | One product key (exact id string); per-field precedence; other sources only fill blanks; sources recorded | F5's fallbacks combine up to four readers | Last source wins; merging by handle | Agreed 2026-12-10 (review of §6) |
-| D40 | GraphQL: one pinned version checked against `X-Shopify-API-Version`; market set with `@inContext` and every price's currency checked; error codes in 200 answers mapped | Tokenless complexity limit 1,000; Shopify falls forward silently; the default market may differ from the scan's | Trying versions newest first; trusting the default market | Agreed 2026-12-10 (review of §6) |
+| D40 | GraphQL: one pinned version checked against `X-Shopify-API-Version`; market set with `@inContext` only when the default market's currency isn't the job's (V144), and every price's currency checked; error codes in 200 answers mapped | Tokenless complexity limit 1,000; Shopify falls forward silently; the default market may differ from the scan's | Trying versions newest first; trusting the default market | Agreed 2026-12-10 (review of §6) |
 | D41 | A reader whose page has records but no essential fields turns itself off until the panel reopens | Makes B7's "a failing adapter disables only its feature" happen at run time; converters never throw | Contract tests only (build time) | Agreed 2026-12-10 (review of §6) |
 | D42 | Only the panel's start-up creates or upgrades the database; workers open the exact version afterwards; every connection closes on `versionchange`; upgrade steps change only the layout | A worker opening first would create a blank database; open connections block upgrades; upgrade transactions can't wait on other work | Any context may open or upgrade | Agreed 2026-12-10 (review of §7) |
 | D43 | Record key = `v1:` + SHA-256 of RFC 8785 canonical JSON | A fixed, standard form, so the same product always gets the same key, across versions | "Keys sorted" JSON, undefined beyond that | Agreed 2026-12-10 (review of §7) |
@@ -1917,6 +1931,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D63 | CI on every push and pull request; actions pinned by commit hash; read-only token; no secrets; no live requests | Catches breakage early without widening the supply-chain surface | No CI; actions pinned by tag | Agreed 2026-12-10 (review of §14) |
 | D64 | `npm audit` at every release; a high or critical advisory in a runtime library blocks it | Exact pins never update by themselves | Automatic dependency updates | Agreed 2026-12-10 (review of §14) |
 | D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks); stitching in the service worker's own `OffscreenCanvas` and saving `data:` addresses (works — spike 20 saved up to 89 MB — but about 3 times slower per part, a third larger in memory as text, its own stitching code, and the largest 4K part, about 195 MB as text, untested; kept as the fallback) | Agreed 2026-12-11 (SRS R195); confirmed by spike 20 and kept by the user over the service-worker-only route (SRS R197) |
+| D66 | HTML pages are requested under the prefix of the page the user is viewing, not the job's; redirects are still never followed | Stores redirect other markets' pages to the visitor's own (6 of 12 product pages from the panel), and a followed redirect can lead to another site | `redirect: "follow"`, discarding answers that end on another site (that site still receives a request) | Agreed 2026-12-11 (spikes 8–14) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2001,7 +2016,6 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Chrome's cap on one extension message is 64 MiB | §4.3 | M1 |
 | A helper from an older build is detected and stands down after an extension update | §4.4 | M1 |
 | A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M1 |
-| How often JSON endpoints redirect from the panel, including within the same site. Server-side, the store matrix saw none in 75 requests (V142) | §5.5 | M0.5, with spikes 8–14 |
 | `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M1 |
 | What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
@@ -2171,3 +2185,8 @@ R numbers.
 | V141 | Store matrix: all 25 online stores let any page read their `/meta.json`, `/products.json` and `/collections.json` | §12.3: those requests go on when the click's access ends, and a failure then pauses the job as before; D56 narrowed; the §17 row is closed. **SRS R202.** |
 | V142 | Store matrix: none of 75 JSON requests to online stores was redirected (server-side) | §5.5: result recorded, `redirect: "manual"` kept; its `[confirm]` and the §17 row move to spikes 8–14, from the panel. No SRS change. |
 | V143 | Store matrix written (`docs/MATRIX.md`) | §3 folder tree. SRS R203–R207 (F2 count and country label, F5 empty-list message, spikes 10–11 notes, JPY example) change no design text. |
+| V144 | Spike 9: tokenless GraphQL works from the panel on online stores and answers in the default market without a country; tags came back without a token; Hydrogen failed on 2 of 2 | §6.3: a country only when the default currency isn't the job's; its `[confirm]` tags resolved or moved to M2; §6.1 `storefrontGraphql` row; §6.2 tags row; D40 narrowed. **SRS R209.** |
+| V145 | Spike 13: `.js` prices are 100 × the `products.json` price in every currency, and every `.js` answer let any page read it | §6.1 `productJs` row; §6.2 conversion rule and price row; the price-confirmed flag removed from `snapshotProducts` (§7.2); §12.3: `.js` requests go on. **SRS R213.** |
+| V146 | Spike 12: `products.json`'s `updated_at` is the time of the response | §6.2: updated date only from GraphQL, `[confirm in M2]`. **SRS R212.** |
+| V147 | Spikes 8–14: no JSON request from the panel was redirected; 6 of 12 product pages were, to the visitor's own market | §5.5 result recorded; D66 added; §6.1 `pageHtml` row; the §17 row is closed. **SRS R216.** |
+| V148 | Spikes 8, 10, 11 and 14, and the correction of R205 | SRS R208, R210, R211, R214 and R215 change no design text. |

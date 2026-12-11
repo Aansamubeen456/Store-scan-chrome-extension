@@ -41,6 +41,9 @@ test.beforeAll(async () => {
   cpSync(`${zipjs}LICENSE`, `${EXT}/vendor/zipjs/LICENSE`);
   context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
+    // Spikes 8–14 run in a visible window (SPIKE_HEADED=1): stores may treat headless Chromium
+    // as a bot, which would skew spike 8.
+    headless: process.env.SPIKE_HEADED !== '1',
     acceptDownloads: true,
     args: [
       `--disable-extensions-except=${EXT}`,
@@ -558,4 +561,436 @@ test('16c: writing the archive to a file in 4 MB writes', async () => {
     out[job.name] = entry;
   }
   record('16c', out);
+});
+
+// ---- Spikes 8–14: real Shopify stores from docs/MATRIX.md (run: SPIKE_HEADED=1, -g @store) ----
+// Each store is opened in a tab and connected with a real toolbar click, then the lab makes the
+// panel's requests: no cookies unless a spike says otherwise, redirects not followed. One store
+// at a time, a pause between requests; only spike 8 loads many pages.
+
+const API_VERSION = '2026-10'; // latest stable Storefront API on 2026-12-11 (shopify.dev)
+const GQL_PRODUCTS = `query SpikeProducts($country: CountryCode, $language: LanguageCode, $after: String) @inContext(country: $country, language: $language) {
+  localization { country { isoCode currency { isoCode } } language { isoCode } }
+  products(first: 5, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id
+      handle
+      title
+      vendor
+      productType
+      createdAt
+      publishedAt
+      updatedAt
+      variants(first: 3) {
+        nodes {
+          id
+          sku
+          barcode
+          availableForSale
+          price { amount currencyCode }
+          compareAtPrice { amount currencyCode }
+        }
+      }
+    }
+  }
+}`;
+const GQL_TAGS = `query SpikeTags {
+  products(first: 1) {
+    nodes { id tags }
+  }
+}`;
+
+const pause = (ms = 1500) => lab.waitForTimeout(ms);
+const short = (text, n = 160) => (typeof text === 'string' ? text.slice(0, n) : text);
+
+async function withStore(url, fn) {
+  const page = await context.newPage();
+  let load;
+  try {
+    const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    load = { status: res?.status() ?? null };
+  } catch (e) {
+    load = { error: short(String(e?.message ?? e), 200) };
+  }
+  await page.waitForTimeout(3000);
+  await page.bringToFront();
+  const landedOn = page.url();
+  const origin = new URL(landedOn).origin;
+  const cdp = await context.browser().newBrowserCDPSession();
+  try {
+    await lab.evaluate(() => chrome.storage.session.remove('connected'));
+    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
+    const target = targetInfos.find((t) => t.type === 'tab' && t.url.startsWith(origin));
+    let click = { ok: true };
+    try {
+      await cdp.send('Extensions.triggerAction', { id: extensionId, targetId: target.targetId });
+    } catch (e) {
+      click = { ok: false, error: short(String(e?.message ?? e)) };
+    }
+    await page.waitForTimeout(1500);
+    const tabId = await lab.evaluate(
+      async () => (await chrome.storage.session.get('connected')).connected?.tabId ?? null,
+    );
+    const shopify =
+      tabId === null ? null : await lab.evaluate((id) => window.store.shopifyFields(id), tabId);
+    const answers = await fn(origin);
+    return { url, load, landedOn: short(landedOn, 120), click, shopify, ...answers };
+  } finally {
+    await cdp.detach().catch(() => {});
+    await page.close();
+  }
+}
+
+const statusCounts = (events) =>
+  events.reduce(
+    (acc, e) => ({ ...acc, [e.status ?? 'error']: (acc[e.status ?? 'error'] ?? 0) + 1 }),
+    {},
+  );
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : null;
+};
+
+test('@store 8: 2–4 parallel products.json requests from the panel, without and with cookies', async () => {
+  test.setTimeout(45 * 60 * 1000);
+  const answer = await withStore('https://www.culturekings.com.au/', async (origin) => {
+    const omit = await lab.evaluate(
+      (o) => window.store.scan({ origin: o, credentials: 'omit', fromPage: 1, toPage: 50 }),
+      origin,
+    );
+    await pause(30000);
+    const include = await lab.evaluate(
+      (o) => window.store.scan({ origin: o, credentials: 'include', fromPage: 51, toPage: 100 }),
+      origin,
+    );
+    return { origin, omit, include };
+  });
+  mkdirSync(RESULTS, { recursive: true });
+  writeFileSync(
+    `${RESULTS}/spike8-pages.json`,
+    JSON.stringify({
+      store: answer.origin,
+      ranAt: new Date().toISOString(),
+      pages: [...answer.omit.pages, ...answer.include.pages],
+    }),
+  );
+  const brief = ({ pages: _pages, events, ...arm }) => ({
+    ...arm,
+    statusCounts: statusCounts(events),
+    maxConcurrency: Math.max(...events.map((e) => e.concurrency)),
+    medianMs: median(events.filter((e) => e.status === 200).map((e) => e.ms)),
+    notOk: events.filter((e) => e.status !== 200 || e.attempt > 1),
+    firstAndLast: [events[0], events.at(-1)],
+  });
+  record('8', { ...answer, omit: brief(answer.omit), include: brief(answer.include) });
+});
+
+const gqlBrief = (r) => {
+  if (!r) return null;
+  const nodes = r.data?.products?.nodes ?? [];
+  const variants = nodes.flatMap((n) => n.variants?.nodes ?? []);
+  return {
+    status: r.status,
+    type: r.type,
+    ms: r.ms,
+    error: r.error,
+    headers: r.headers,
+    bodyStart: r.bodyStart,
+    errors: r.errors?.map((e) => short(e.message)),
+    cost: r.extensions?.cost ?? null,
+    localization: r.data?.localization ?? null,
+    products: nodes.length,
+    hasNextPage: r.data?.products?.pageInfo?.hasNextPage ?? null,
+    ids: nodes.map((n) => n.id),
+    currencies: [...new Set(variants.map((v) => v.price?.currencyCode))],
+    firstPrice: variants[0]?.price ?? null,
+    variantsSeen: variants.length,
+    withBarcode: variants.filter((v) => v.barcode).length,
+    withSku: variants.filter((v) => v.sku).length,
+  };
+};
+
+test('@store 9: tokenless Storefront GraphQL from the panel, online and Hydrogen stores', async () => {
+  test.setTimeout(15 * 60 * 1000);
+  const stores = [
+    { url: 'https://theme-dawn-demo.myshopify.com/', country: 'FR' },
+    { url: 'https://kotn.com/', country: 'GB' },
+    { url: 'https://hydrogen.shop/', country: 'GB' },
+    { url: 'https://www.showpo.com/', country: 'GB' },
+  ];
+  const out = [];
+  for (const { url, country } of stores) {
+    out.push(
+      await withStore(url, async (origin) => {
+        const run = (query, variables) =>
+          lab.evaluate(({ o, v, q, vars }) => window.store.graphql(o, v, q, vars), {
+            o: origin,
+            v: API_VERSION,
+            q: query,
+            vars: variables,
+          });
+        const first = await run(GQL_PRODUCTS, {});
+        await pause();
+        const cursor = first.data?.products?.pageInfo?.endCursor;
+        const second = cursor ? await run(GQL_PRODUCTS, { after: cursor }) : null;
+        await pause();
+        const inCountry = await run(GQL_PRODUCTS, { country });
+        await pause();
+        const tags = await run(GQL_TAGS, {});
+        return {
+          first: gqlBrief(first),
+          second: gqlBrief(second),
+          inCountry: { country, ...gqlBrief(inCountry) },
+          tags: {
+            status: tags.status,
+            errors: tags.errors?.map((e) => short(e.message)),
+            tagsReturned: Array.isArray(tags.data?.products?.nodes?.[0]?.tags),
+          },
+        };
+      }),
+    );
+    await pause(3000);
+  }
+  record('9', out);
+});
+
+test('@store 10, 11: market prefix and ?currency= on products.json; /cart.js currency', async () => {
+  test.setTimeout(20 * 60 * 1000);
+  const cases = [
+    {
+      url: 'https://www.goodamerican.com/',
+      tries: [
+        { prefix: '' },
+        { prefix: '/en-gb' },
+        { prefix: '/en-ae' },
+        { prefix: '', query: '&currency=EUR' },
+      ],
+    },
+    {
+      url: 'https://nour-hammour.com/',
+      tries: [{ prefix: '' }, { prefix: '/en-fr' }, { prefix: '/en-int' }, { prefix: '/en-eu' }],
+    },
+    {
+      url: 'https://theme-dawn-demo.myshopify.com/',
+      tries: [{ prefix: '' }, { prefix: '/en-fr' }, { prefix: '', query: '&currency=EUR' }],
+    },
+    { url: 'https://www.madewithmanners.com/', tries: [{ prefix: '' }, { prefix: '/en-gb' }] },
+    { url: 'https://www.princesspolly.com.au/', tries: [{ prefix: '' }] },
+    { url: 'https://denimtears.com/', tries: [{ prefix: '' }, { prefix: '/fr' }] },
+  ];
+  const out = [];
+  for (const { url, tries } of cases) {
+    out.push(
+      await withStore(url, async (origin) => {
+        const results = [];
+        for (const { prefix, query = '' } of tries) {
+          const products = await lab.evaluate(
+            ({ o, p, q }) => window.store.productsPage(o, { prefix: p, limit: 3, query: q }),
+            { o: origin, p: prefix, q: query },
+          );
+          await pause();
+          const entry = {
+            prefix,
+            query,
+            products: {
+              status: products.status,
+              type: products.type,
+              error: products.error,
+              bodyStart: products.bodyStart,
+              items: products.products?.map(({ id, handle, price }) => ({ id, handle, price })),
+            },
+          };
+          if (!query) {
+            entry.cart = await lab.evaluate(({ o, p }) => window.store.cartCurrency(o, p), {
+              o: origin,
+              p: prefix,
+            });
+            await pause();
+            const handle = products.products?.[0]?.handle;
+            if (handle) {
+              entry.page = await lab.evaluate(
+                ({ o, p, h }) => window.store.productPageMoney(o, p, h),
+                { o: origin, p: prefix, h: handle },
+              );
+              await pause();
+              const price = products.products[0].price;
+              entry.priceMatchesPage =
+                entry.page.firstVariantPriceMinor === null || price === null
+                  ? null
+                  : Math.round(Number(price) * 100) === entry.page.firstVariantPriceMinor;
+            }
+          }
+          results.push(entry);
+        }
+        return { origin, results };
+      }),
+    );
+    await pause(3000);
+  }
+  record('10-11', out);
+});
+
+const ORDER_KEYS = {
+  id: (p) => p.id,
+  createdAt: (p) => Date.parse(p.createdAt),
+  publishedAt: (p) => Date.parse(p.publishedAt),
+  updatedAt: (p) => Date.parse(p.updatedAt),
+  title: (p) => p.title?.toLowerCase(),
+  handle: (p) => p.handle,
+};
+function orderCheck(list) {
+  const out = { products: list.length, distinctIds: new Set(list.map((p) => p.id)).size };
+  for (const [key, f] of Object.entries(ORDER_KEYS)) {
+    let asc = 0;
+    let desc = 0;
+    let equal = 0;
+    for (let i = 1; i < list.length; i += 1) {
+      const a = f(list[i - 1]);
+      const b = f(list[i]);
+      if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) continue;
+      if (a < b) asc += 1;
+      else if (a > b) desc += 1;
+      else equal += 1;
+    }
+    const n = asc + desc + equal;
+    out[key] = {
+      pairs: n,
+      ascending: n ? +(asc / n).toFixed(3) : null,
+      descending: n ? +(desc / n).toFixed(3) : null,
+      equal,
+    };
+  }
+  return out;
+}
+
+test('@store 12: the order products.json returns', async () => {
+  test.setTimeout(15 * 60 * 1000);
+  const out = {};
+  const file = `${RESULTS}/spike8-pages.json`;
+  if (existsSync(file)) {
+    const { store, pages } = JSON.parse(readFileSync(file, 'utf8'));
+    const list = pages.sort((a, b) => a.page - b.page).flatMap((p) => p.products);
+    out.spike8Store = { store, pages: pages.length, ...orderCheck(list) };
+  }
+  out.dawn = await withStore('https://theme-dawn-demo.myshopify.com/', async (origin) => {
+    const r = await lab.evaluate((o) => window.store.productsPage(o, { limit: 250 }), origin);
+    return { status: r.status, ...orderCheck(r.products ?? []) };
+  });
+  await pause(3000);
+  out.justmylook = await withStore('https://www.justmylook.com/', async (origin) => {
+    const first = await lab.evaluate((o) => window.store.productsPage(o, { page: 1 }), origin);
+    await pause();
+    const last = await lab.evaluate((o) => window.store.productsPage(o, { page: 72 }), origin);
+    return {
+      page1: { status: first.status, ...orderCheck(first.products ?? []) },
+      page72: { status: last.status, ...orderCheck(last.products ?? []) },
+      acrossTheTwo: orderCheck([...(first.products ?? []), ...(last.products ?? [])]),
+    };
+  });
+  record('12', out);
+});
+
+test('@store 13: .js integer prices against products.json, JPY and a two-decimal control', async () => {
+  test.setTimeout(10 * 60 * 1000);
+  const stores = [
+    'https://francfranc.com/',
+    'https://store.yuimanakazato.com/',
+    'https://theme-dawn-demo.myshopify.com/',
+  ];
+  const out = [];
+  for (const url of stores) {
+    out.push(
+      await withStore(url, async (origin) => {
+        const list = await lab.evaluate((o) => window.store.productsPage(o, { limit: 2 }), origin);
+        await pause();
+        const compared = [];
+        for (const p of list.products ?? []) {
+          const js = await lab.evaluate(({ o, h }) => window.store.productJs(o, h), {
+            o: origin,
+            h: p.handle,
+          });
+          await pause();
+          compared.push({
+            handle: p.handle,
+            jsonPrice: p.price,
+            jsStatus: js.status,
+            jsType: js.type,
+            jsAcao: js.headers?.['access-control-allow-origin'] ?? null,
+            jsPrice: js.price,
+            jsFirstVariantPrice: js.variants?.[0]?.price ?? null,
+            ratio:
+              js.variants?.[0]?.price != null && Number(p.price)
+                ? js.variants[0].price / Number(p.price)
+                : null,
+          });
+        }
+        return { origin, compared };
+      }),
+    );
+    await pause(3000);
+  }
+  record('13', out);
+});
+
+test('@store 14: does a language prefix translate products.json and collections.json?', async () => {
+  test.setTimeout(15 * 60 * 1000);
+  const cases = [
+    { url: 'https://kotn.com/', prefix: '/fr' },
+    { url: 'https://denimtears.com/', prefix: '/ja' },
+    { url: 'https://ohpolly.ae/', prefix: '/ar' },
+    { url: 'https://store.yuimanakazato.com/', prefix: '/en' },
+  ];
+  const compare = (base, other, fields) => {
+    const byId = new Map((other ?? []).map((x) => [x.id, x]));
+    const pairs = (base ?? []).filter((x) => byId.has(x.id)).map((x) => [x, byId.get(x.id)]);
+    const out = { matched: pairs.length, of: base?.length ?? null };
+    for (const f of fields) out[`same_${f}`] = pairs.filter(([a, b]) => a[f] === b[f]).length;
+    out.sample = pairs[0] ? { base: pairs[0][0], prefixed: pairs[0][1] } : null;
+    return out;
+  };
+  const out = [];
+  for (const { url, prefix } of cases) {
+    out.push(
+      await withStore(url, async (origin) => {
+        const get = (fn, p) =>
+          lab.evaluate(
+            ({ o, f, pre }) =>
+              f === 'p'
+                ? window.store.productsPage(o, { prefix: pre, limit: 5 })
+                : window.store.collectionsPage(o, { prefix: pre, limit: 5 }),
+            { o: origin, f: fn, pre: p },
+          );
+        const pBase = await get('p', '');
+        await pause();
+        const pPrefixed = await get('p', prefix);
+        await pause();
+        const cBase = await get('c', '');
+        await pause();
+        const cPrefixed = await get('c', prefix);
+        const view = (r, key) => ({
+          status: r.status,
+          type: r.type,
+          error: r.error,
+          count: r[key]?.length ?? null,
+        });
+        const slim = (list) => list?.map(({ id, handle, title }) => ({ id, handle, title }));
+        return {
+          prefix,
+          products: {
+            base: view(pBase, 'products'),
+            prefixed: view(pPrefixed, 'products'),
+            ...compare(slim(pBase.products), slim(pPrefixed.products), ['title', 'handle']),
+          },
+          collections: {
+            base: view(cBase, 'collections'),
+            prefixed: view(cPrefixed, 'collections'),
+            ...compare(cBase.collections, cPrefixed.collections, ['title', 'handle']),
+          },
+        };
+      }),
+    );
+    await pause(3000);
+  }
+  record('14', out);
 });

@@ -32,10 +32,17 @@ A third close ran, still on the old code; its result wasn't shown.
 archives saved and opened with Windows' own tools), 16b (where the memory goes), 16c (the file
 route with batched writes).
 
+**Run 8 — 2026-12-11, in a visible window** (`SPIKE_HEADED=1`; headless Chromium may look like a
+bot to stores): spikes 8–14 on the store matrix (`docs/MATRIX.md`), from this PC in Pakistan.
+Each store was opened in a tab and connected with a real toolbar click; the lab then made the
+panel's requests — without cookies unless stated, redirects not followed. About 190 requests
+from the panel, 100 of them spike 8's scan, plus one visit to each store's home page per test.
+
 **Applied** (agreed by the user): SRS v1.3, R184–R191, and DESIGN v1.1, V122–V131 (2026-12-10);
 SRS v1.4, R192–R196, and DESIGN v1.2, V132–V135 (2026-12-11); SRS v1.5, R197, and DESIGN v1.3,
 V136 — the offscreen route of D65 kept over the service-worker-only one (2026-12-11); SRS v1.6,
-R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
+R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11); SRS v1.8, R208–R216, and DESIGN
+v1.6, V144–V148 and D66 — spikes 8–14 (2026-12-11).
 
 ## How the harness works
 
@@ -52,6 +59,9 @@ R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
   started with `--enable-unsafe-extension-debugging`. It runs the extension's own click handler,
   grants activeTab, and opens the real side panel. This answers DESIGN §13.2's
   `[confirm in M1: … a real toolbar click — worth one try]`.
+- **Store spikes (8–14)** live in `spikes/ext/store.js` and run against real stores with
+  `npm run spikes -- -g @store` (set `SPIKE_HEADED=1` first). Only summaries are kept: ids,
+  handles, titles, prices and dates, never whole products.
 
 ## Answers
 
@@ -59,7 +69,7 @@ R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
 |---|---|---|---|---|
 | S0 | How is a chrome:// page refused? | Injection fails with "Cannot access a chrome:// URL" | High | — |
 | 1 | `permissions.request` from the side panel | **Yes**, also after a 50 ms wait or a storage call first | High | — |
-| 2 | `fetch` to the clicked site under activeTab, without cookies | **Yes**, also on a real Shopify store in branded Chrome | High | Shopify's own response to cookie-less requests: spike 8 |
+| 2 | `fetch` to the clicked site under activeTab, without cookies | **Yes**, also on a real Shopify store in branded Chrome | High | — (spike 8) |
 | 3 | Downloads API without host access; cookies? | **Yes, no access needed. Chrome's downloader sends the user's `SameSite=None` and `Lax` cookies, not `Strict`** | High | — |
 | 4 | 1 GB ZIP from a blob URL | **Yes**, about 9 s; also when the address is revoked, or the page closes, right after the start | High | One unexplained failure (below) |
 | 5 | File pickers from the panel; Worker writes | **Yes**: both pickers open from the real side panel; 1 GB written in the panel and in a Worker | High | — |
@@ -71,7 +81,13 @@ R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
 | 19 | 16,384 px parts at 2× in a Worker canvas | **Yes**, up to 126 MP, headless and in branded Chrome | High | — |
 | 20 | Service worker saves a `blob:` address made by an offscreen document | **Yes**, up to 256 MB, even when the address is revoked or the document closed right after the start. Also: a `data:` address from the service worker alone saved up to 89 MB | High (headless) | Optional: the lab's spike 20 button in branded Chrome |
 | 16 | zip.js: memory for 5,000 images; Zip64 in Windows Explorer and 7-Zip; no extra workers or WebAssembly | **No workers, no WebAssembly.** 5,000 images (1 GB): fine. **But memory grows by about 2.5 KB per entry** until the part closes, and writing to a file is 2–5 times slower unless writes are batched. Explorer opens all three archives, Zip64 included | High (headless; Windows tools on this PC) | 7-Zip and "Extract all" by hand: M4 manual QA (R201) |
-| 8–14 | Shopify data spikes | Not run yet. The store matrix is ready: `docs/MATRIX.md` names the stores for each | — | — |
+| 8 | 2–4 parallel `products.json` requests from the panel: 429/430? Without and with cookies | **No limits.** 100 pages of 250 in 24 s, every answer 200, no `Retry-After`; the same with cookies | Medium (one store, one run, one country) | More stores in M2's scans |
+| 9 | Tokenless Storefront GraphQL from the panel | **Yes on online stores** (2 of 2): `@inContext` sets the currency, cursor paging, barcodes — and tags, without a token. **No on Hydrogen** (0 of 2): one answered 500, one redirected | High (online) / Medium (Hydrogen) | Hydrogen's real path is the sitemap fallback — not tested |
+| 10 | Does a market prefix or `?currency=` change `products.json` prices? | **Yes, both** | High (3 stores with markets) | — |
+| 11 | `/cart.js` (no cookies) currency = the `products.json` prices' currency? | **Yes** in all 6 cases a product page could confirm; 6 more couldn't be checked (the page redirected) | High | — |
+| 12 | `products.json` order | **Newest published first**, ties by id, highest first; no duplicates across 100 pages. Also: its `updated_at` is the time of the response | High (3 stores) | — |
+| 13 | `.js` integer prices for JPY | **Always 100 × the `products.json` price**, JPY included (`"1500"` → `150000`) | High (2 JPY stores and a control) | — |
+| 14 | Does a language prefix translate titles and handles? | **Titles yes, handles never** | High (2 translated stores, 2 controls) | — |
 
 ### 1 — `permissions.request` from the panel
 
@@ -344,6 +360,97 @@ use them.
 - The `tar.exe` skips are its own console limit, not the archive's: Explorer, .NET and Python read
   the same names correctly.
 - The test archives (about 3.3 GB) are in `spikes/results/zips/` (git-ignored).
+
+### 8–14 — Shopify data on the matrix stores
+
+**8 — parallel requests.** Culture Kings (more than 25,000 products), the F5 limiter (start at 2,
++1 per 20 answers, at most 4):
+
+| Part | Pages | Time | Median per page | Answers |
+|---|---|---|---|---|
+| Without cookies | 1–50 | 11.3 s | 557 ms | 50 × 200 |
+| With the store's cookies (the tab had just loaded it) | 51–100 | 12.4 s | 602 ms | 50 × 200 |
+
+- No 429, 430, `Retry-After` or challenge header; concurrency reached 4 in both parts. Each page
+  was about 1.5 million characters (about 150 MB for the 100 pages).
+- One store, one run, from one country. It shows the planned load is accepted at least here; it
+  doesn't show where the limits are.
+
+**9 — tokenless Storefront GraphQL** at `/api/2026-10/graphql.json`, from the panel:
+
+| Store | Answer | `@inContext` | Barcodes, tags |
+|---|---|---|---|
+| Dawn demo (online store) | 200, `X-Shopify-API-Version: 2026-10`, `Access-Control-Allow-Origin: *`; cost 32 for 5 products × 3 variants; the second page by cursor worked | FR → prices in EUR | barcodes on some variants; tags returned |
+| Kotn (online store) | the same | GB → prices in GBP | barcodes on 15 of 15 variants; tags returned |
+| hydrogen.shop (Hydrogen) | **500**, empty body, for every query | — | — |
+| Showpo (Hydrogen) | **redirect** (not followed); its home page sends visitors to `/row/` | — | — |
+
+- **Tags came back without a token** on both online stores (on the Dawn demo, real tags such as
+  `sandal`, `shoe`), although Shopify's documentation lists product tags as needing a token.
+- The Hydrogen result is two stores: SRS R17's "Hydrogen proxies `/api/{v}/graphql.json`" didn't
+  hold on either.
+
+**10 and 11 — market prefix, `?currency=`, and `/cart.js`.** First product's price, and the
+currency `/cart.js` (no cookies) reported under the same prefix:
+
+| Store | Root | Prefixes | `?currency=EUR` |
+|---|---|---|---|
+| Good American | 178.00, cart USD | `/en-gb` 180.00 GBP · `/en-ae` 735.00 AED | 170.00 |
+| Nour Hammour | 1505.00, cart USD | `/en-fr`, `/en-int`, `/en-eu` 1430.00 EUR | — |
+| Dawn demo | 465.00, cart CAD | `/en-fr` 305.95 EUR | 305.95 |
+| Made With Manners | 160.00, cart AED | `/en-gb` 160.00 AED (not a separate price market) | — |
+| Princess Polly AU | 95.00, cart AUD | — | — |
+| Denim Tears | **empty list**, cart **PKR** | `/fr` empty, PKR | — |
+
+- **Spike 10: yes.** A market prefix changes the prices, and so does `?currency=`.
+- **Spike 11: yes.** Where the product page (no cookies, same prefix) could be read, its price
+  matched the `products.json` price and its currency matched `/cart.js`: 6 of 6 (Nour Hammour
+  `/en-int`, Dawn root and `/en-fr`, Made With Manners root and `/en-gb`, Princess Polly). For
+  Good American and Nour Hammour's other prefixes the product page redirected (6 cases), so those
+  stay unconfirmed — the prices look right, but that isn't proof.
+- **Cookie-less root requests answered in the store's main currency** even where the visitor's own
+  page showed PKR (Good American: page PKR, root JSON USD). The exception is **Denim Tears**: its
+  cookie-less `/cart.js` said PKR and its list was empty, so it put this PC in a market with no
+  products. That fits MATRIX Findings 4 (SRS R204).
+- `/cart.js` sent no `Access-Control-Allow-Origin` on any store: it needs the click's access.
+
+**12 — order.** Culture Kings' 25,000 products (spike 8's pages), the Dawn demo (32) and
+Justmylook (pages 1 and 72):
+
+- `published_at` **never increased** from one product to the next — on all 24,999 Culture Kings
+  pairs, across every page boundary, and on both other stores. On Culture Kings, the 1,986 ties
+  were all in id order, highest first. `created_at` and `id` alone didn't fit (a product
+  published again moves up).
+- No product appeared twice across the 100 pages (25,000 distinct ids).
+- **`updated_at` is the time of the response:** on Culture Kings it took 24 values, all within the
+  scan's minute; on the Dawn demo (one server-side check) it was 3 s before the answer arrived.
+
+**13 — `.js` prices.** For every product checked, the `.js` integer was exactly 100 × the
+`products.json` price: Francfranc `"1500"` → 150000 and `"700"` → 70000; Yuima Nakazato
+`"430000"` → 43000000; the Dawn demo (CAD) `"465.00"` → 46500. **JPY isn't treated differently.**
+Every `.js` answer also sent `Access-Control-Allow-Origin: *`.
+
+**14 — language prefix.** First 5 products and 5 collections, compared by id:
+
+| Store | Prefix | Titles changed | Handles changed |
+|---|---|---|---|
+| Kotn | `/fr` | products 5 of 5, collections 5 of 5 (French) | 0 |
+| Oh Polly AE | `/ar` | products 5 of 5, collections 4 of 5 (Arabic) | 0 |
+| Denim Tears | `/ja` | collections 0 of 5 (products: empty list) | 0 |
+| Yuima Nakazato | `/en` | 0 (its titles are already English) | 0 |
+
+- The Arabic titles come wrapped in **invisible characters**: U+2063 U+2062 at the start, U+2064
+  U+2063 at the end (English titles have none). A title copied from them carries the marks into
+  search, files and a re-import.
+
+**Also seen from the panel:** about 165 JSON requests to online stores, none redirected. Product
+**pages** were another matter: 6 of 12 redirected (Good American on every prefix, Nour Hammour on
+all but the visitor's own `/en-int`) — the stores send visitors to their own country's market.
+
+**`Shopify.country`** in the store's tab: `PK` (this PC's country) on 5 stores, but the store's own
+country on 7 (Francfranc and Yuima Nakazato `JP`, the Dawn demo and Kotn `CA`, Made With Manners
+`AE`, Culture Kings `AU`, Justmylook `GB`). It is the market the store applied to the visit, not
+always the visitor's country — SRS R205's wording was too strong (corrected in R215).
 
 ## Checks by hand in branded Chrome (about 15 minutes)
 

@@ -1,5 +1,6 @@
 // M0.5 spike lab — throwaway code (docs/spikes.md). The same page runs as the side panel in
 // real Chrome (buttons, by hand) and as a tab in the automated run (window.spike, from Playwright).
+import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -381,6 +382,7 @@ async function removeOpfsFile(name) {
   await root.removeEntry(name).catch(() => {});
 }
 
+window.store = store; // spikes 8–14
 window.spike = {
   zipJob,
   saveLastZip,
