@@ -9,6 +9,22 @@ launched with the spike extension. Branded Chrome checks by hand are listed at t
 behind the answers came from Chrome's documentation and Chromium's source at `main`; the sources
 are cited per spike.
 
+**Run 2 — 2026-12-10, by hand in branded Chrome** (Windows 11, 1,920 px wide window, scale 100 %;
+the log didn't record Chrome's version). Only M5 and M6 came back: the log lived on the panel page,
+so M5's "close the panel" step wiped M1–M4. The lab now keeps its log in `storage.session`, starts
+it with the browser's version, and has Copy and Clear buttons.
+
+**Run 3 — 2026-12-11, headless:** spike 18 again with the diagnostics added after run 2 (below).
+
+**Run 4 — 2026-12-11, by hand in branded Chrome 157.0.8103.79:** M1, M2 and M3 done. M4's probe ran
+on the store's tab instead of a PDF, so M4 is still to do; M5 wasn't in the log.
+
+**Run 5 — 2026-12-11, by hand in branded Chrome 157:** M5 only. The extension wasn't reloaded, so
+the panel page was new but the service worker still ran run 2's capture code: 3 frames from 1.5 s,
+none of the new diagnostics, and the new control button went unanswered. Chrome keeps an unpacked
+extension's service worker on its old code until the extension is reloaded. Then M4, on a PDF.
+A third close ran, still on the old code; its result wasn't shown.
+
 **Applied** (agreed by the user 2026-12-10): SRS v1.3, R184–R191; DESIGN v1.1, V122–V131.
 
 ## How the harness works
@@ -32,18 +48,27 @@ are cited per spike.
 | # | Question (short) | Answer | Confidence | Still open |
 |---|---|---|---|---|
 | S0 | How is a chrome:// page refused? | Injection fails with "Cannot access a chrome:// URL" | High | — |
-| 1 | `permissions.request` from the side panel | Not run yet. Source: works; the click counts as a gesture for 5 s, so a short `await` before the call is fine | Medium | Manual check M1 |
-| 2 | `fetch` to the clicked site under activeTab, without cookies | **Yes** | High | Shopify's own response to cookie-less requests: spike 8 |
+| 1 | `permissions.request` from the side panel | **Yes**, also after a 50 ms wait or a storage call first | High | — |
+| 2 | `fetch` to the clicked site under activeTab, without cookies | **Yes**, also on a real Shopify store in branded Chrome | High | Shopify's own response to cookie-less requests: spike 8 |
 | 3 | Downloads API without host access; cookies? | **Yes, no access needed. Chrome's downloader sends the user's `SameSite=None` and `Lax` cookies, not `Strict`** | High | — |
 | 4 | 1 GB ZIP from a blob URL | **Yes**, about 9 s; also when the address is revoked, or the page closes, right after the start | High | One unexplained failure (below) |
-| 5 | File pickers from the panel; Worker writes | Worker writes: **yes**. Pickers: present, not yet opened from the real panel | High / — | Manual check M2 |
-| 6 | Does Chrome block `http://` images from the panel? | **No** — fetch, image and download all work | High | Branded Chrome check M3 |
-| 7 | Is the PDF viewer refused like other restricted pages? | **No.** The probe runs in the PDF tab's top document, which reports `document.contentType` `application/pdf` | Medium-high | Branded Chrome check M4 |
+| 5 | File pickers from the panel; Worker writes | **Yes**: both pickers open from the real side panel; 1 GB written in the panel and in a Worker | High | — |
+| 6 | Does Chrome block `http://` images from the panel? | **No** — fetch, image and download all work, in branded Chrome too | High | — |
+| 7 | Is the PDF viewer refused like other restricted pages? | **No.** The probe runs in the PDF tab's top document, which reports `document.contentType` `application/pdf`; the same in branded Chrome | High | — |
 | 15 | Shopify CDN images without host access | **Yes** for `cdn.shopify.com`: it sends `Access-Control-Allow-Origin: *` | High | The store's own `/cdn/shop/…` address: matrix |
 | 17 | Previews without cookies | **Yes, but not with a plain `<img>`** (details below) | High | — |
-| 18 | Capture with the side panel closed | **Yes** — full width, activeTab survives the panel closing | High (headless) | Branded Chrome check M5 |
-| 19 | 16,384 px parts at 2× in a Worker canvas | **Yes** on the software path, up to 126 MP | High / GPU: — | GPU check M6 |
+| 18 | Capture with the side panel closed | Full width: **yes** in both. Access after the close: **yes** headless (8 of 8); branded Chrome **3 of 3** in run 5, but **1 of 3** in run 2, unexplained (below) | High (headless) / Medium (branded) | M5 with the new diagnostics |
+| 19 | 16,384 px parts at 2× in a Worker canvas | **Yes**, up to 126 MP, headless and in branded Chrome | High | — |
 | 8–14, 16 | Shopify data spikes; zip.js | Not run: 8–14 need the store matrix; 16 needs zip.js installed | — | — |
+
+### 1 — `permissions.request` from the panel
+
+- Run 4, branded Chrome, on Shopify's Dawn demo store: the request was granted when it was the
+  first call in the click, after a 50 ms wait, and after a `storage.session` call. Access was
+  removed between tries, so each one went through Chrome's prompt.
+- So a short `await` before the call doesn't lose the click, as Chromium's source says (the click
+  counts as a gesture for about 5 s). DESIGN §12.2's rule "request first, before any `await`"
+  stays: it costs nothing and doesn't depend on that time limit.
 
 ### 2 — fetch under activeTab
 
@@ -54,6 +79,13 @@ are cited per spike.
 - `credentials: "omit"`: no cookies left the browser. `credentials: "include"`: every cookie
   went, `Strict` included. P9's explicit `omit` is therefore required, not just tidy.
 - Another site, still without access, stayed blocked.
+- **Run 4, branded Chrome, real store** (`theme-dawn-demo.myshopify.com`): after the click,
+  `/meta.json` (559 bytes), `/products.json?limit=1` and `/cart.js` all answered 200 with
+  `credentials: "omit"`; `permissions.contains` was again false.
+- **Worth checking on the matrix stores:** this store sends `Access-Control-Allow-Origin: *` on
+  `/meta.json` and `/products.json`, but not on `/cart.js`. If most stores do, the JSON endpoints
+  can be read without any access, so a catalog scan wouldn't have to pause when the click's access
+  ends (DESIGN §12.3). One store isn't enough to change the design.
 
 ### 3 — downloads API
 
@@ -81,8 +113,9 @@ are cited per spike.
 - A Worker wrote 1 MB with `createWritable()` to the origin-private file system and read it back.
 - Blink's interface definition exposes file handles to Window and Worker and marks them
   serializable, so a handle picked in the panel can be posted to a Worker.
-- Not yet shown: the pickers opening from the real side panel, and a 1 GB write to a chosen
-  folder (check M2).
+- **Run 4, branded Chrome:** both pickers opened from the real side panel. Writing 1 GB into the
+  chosen folder took 13.4 s from the panel and 12.0 s from a Worker (about 80–90 MB/s, all three
+  writes running at once); the save-file picker wrote 64 MB.
 
 ### 6 — plain `http://`
 
@@ -92,6 +125,14 @@ are cited per spike.
 - No console warnings, and no attempt to switch to `https://`. Playwright turns Chrome's
   HTTPS-Upgrades off, but Chromium's source agrees: mixed-content rules apply only to `https:`
   pages, and insecure-download blocking never applies to downloads started by the extension API.
+- **Run 4, branded Chrome, `http://neverssl.com/`:** first try — access granted, the fetch
+  answered 200 (3,961 bytes), and the download completed (`danger: "safe"`), though it took 18 s.
+  A second try failed in both: the fetch with "Failed to fetch", the download with
+  `NETWORK_FAILED` after 21 s. Both failing together, with nothing blocked the first time, points
+  to the site or the network, not Chrome: 21 s is Windows' usual time-out for a connection that
+  never answers. Chrome showed no sign of blocking plain http.
+- **For the product:** a slow or unreachable image host is normal; F11's 30 s time-out and the
+  failure report cover it.
 
 ### 7 — PDF tabs
 
@@ -101,6 +142,11 @@ are cited per spike.
 - Research agrees: the viewer sits inside the top document, in frames no extension can reach.
 - So injection is **not refused**, and S0's "refusal is the signal" doesn't cover PDFs. The probe
   has to check the content type.
+- Run 4 didn't test it: the probe ran on the store's tab (`text/html`), because the icon wasn't
+  clicked on the PDF's tab first.
+- **Run 5, branded Chrome,** W3C's test PDF (`www.w3.org/…/dummy.pdf`): injected, one frame,
+  the top document, `contentType` `application/pdf`. The viewer's inner frames weren't listed,
+  as in run 1.
 
 ### 15 — Shopify's image CDN
 
@@ -141,6 +187,43 @@ our own fetch with `omit`. Without either, the only cookie-less choice is no pre
 - The panel can't reopen itself: `sidePanel.open()` needs a click, so the user clicks the icon to
   see the result.
 
+**Run 2, branded Chrome (M5):**
+
+- With the panel open (360 px wide), the capture came back **1,534 × 937**; after the close,
+  **1,920 × 945**. Full width works.
+- But of the three frames from the service worker after the close (from 1.5 s, at 2 a second), the
+  **first two were refused**: "Either the '<all_urls>' or 'activeTab' permission is required."
+  The third worked.
+- Chrome only grants activeTab on a click, the shortcut or the menu item, so a refusal followed by
+  a success can't be explained by the close alone. The run recorded too little to tell why.
+  Possible causes:
+  - the close ends the click's access in branded Chrome, and an early click on the icon granted
+    it again before the third frame;
+  - a different tab was active for the first frames;
+  - capturing from the service worker is refused for a moment for some other reason.
+- **Why it matters:** `captureVisibleTab` needs activeTab or `<all_urls>`; access to one site
+  isn't enough. If the close ends the click's access, "Capture at full width" (SRS F12, R188;
+  DESIGN §10.5, V126) can't work as written.
+
+**Diagnostics added after run 2:** each frame records its time after the close, the active tab's
+id and the connected tab's id; icon clicks during the run are recorded; 8 frames from 0.3 s to
+about 5 s; and a control button captures from the service worker with the panel left open.
+
+**Run 3, headless, with the diagnostics:** all **8 of 8** frames worked, from 0.3 s to 4.9 s after
+the close, all from the connected tab, with no clicks. Headless Chromium keeps access; branded
+Chrome is still to be shown.
+
+**Run 5, branded Chrome, run 2's code** (the extension wasn't reloaded): panel open **1,534 × 937**
+again; after the close, **all 3 frames worked, 1,920 × 945**, from 1.5 s, with the user touching
+nothing. The close ran twice; only the second result was kept.
+
+- So in branded Chrome the click's access **did** survive the close this time, at the same timings
+  where run 2 was refused. Run 2's refusals are still unexplained; an early click or a tab switch
+  during that run fits, but wasn't recorded.
+- **Either way the product must not trust it blindly:** a frame refused for access should be
+  retried once, and a second refusal should stop the capture with a plain message and keep the
+  frames already taken. That covers run 2's case whatever caused it.
+
 ### 19 — tall canvas in a Worker
 
 Frames 1,600 px high were drawn into one `OffscreenCanvas`, every frame checked, then encoded.
@@ -158,13 +241,31 @@ pessimistic.
 - Every frame landed correctly at every size. Headless Chromium draws in software.
 - Chromium's limits: area ≤ 268,435,456 px, each side ≤ 65,535. Above the GPU's texture size,
   Chrome falls back to a software canvas rather than failing.
-- Not yet run on the machine's GPU (check M6).
+
+**Run 2, branded Chrome (M6):** every size worked, with no bad frames.
+
+| Size | Megapixels | Draw | PNG | PNG size | JPEG | JPEG size |
+|---|---|---|---|---|---|---|
+| 2,560 × 8,192 | 21 | 0.2 s | 0.6 s | 26 MB | 0.1 s | 1.8 MB |
+| 2,560 × 16,384 | 42 | 0.2 s | 1.1 s | 51 MB | 0.2 s | 3.5 MB |
+| 3,840 × 16,384 | 63 | 0.4 s | 1.6 s | 73 MB | 0.3 s | 3.8 MB |
+| 2,560 × 32,768 | 84 | 0.5 s | 2.3 s | 102 MB | 0.4 s | 7.1 MB |
+| 3,840 × 32,768 | 126 | 0.7 s | 3.2 s | 146 MB | 0.6 s | 7.6 MB |
+
+- Chrome doesn't report whether it drew a canvas on the GPU or in software, and the tallest sizes
+  are above most GPUs' texture limit. So this shows the sizes work in the user's real Chrome,
+  whichever path Chrome picked. **16,384 px parts are confirmed.**
 
 ## Checks by hand in branded Chrome (about 15 minutes)
 
-Setup: `chrome://extensions` → Developer mode → **Load unpacked** → `spikes/ext`. Pin the
-"Store Scan spikes" icon. Each check prints to the log at the bottom of the panel. Copy the log
-when done.
+Setup: `chrome://extensions` → Developer mode → **Load unpacked** → `spikes/ext`. **After any
+change to the lab, press the extension's reload arrow:** the panel page reloads by itself, but the
+service worker keeps its old code until then (run 5). Pin the "Store Scan spikes" icon. Each check
+prints to the log at the bottom of the panel, which is kept when the panel closes. Press **Clear
+log** before starting and **Copy log** when done.
+
+Status: all six done — M1, M2, M3 (run 4), M4, M5 (run 5), M6 (run 2). Optional: one M5 run with
+the diagnostics (reload the extension first) might explain run 2's refused frames.
 
 - **M1 · spike 1:** open `https://theme-dawn-demo.myshopify.com` (Shopify's own demo store) and
   click the spike icon.
@@ -183,6 +284,9 @@ when done.
 - **M4 · spike 7:** open any PDF on the web, click the spike icon, press **Probe the connected
   tab**.
 - **M5 · spike 18:** on any ordinary page, click the icon.
-  - Press **Capture now (panel open)**, then **Close panel, then capture**.
-  - When the icon's badge says OK, click the icon and press **Show the closed-panel result**.
-- **M6 · spike 19:** press **Run the canvas sizes**. This is the GPU path.
+  - Press **Capture now (panel open)**.
+  - Press **Capture from the service worker (panel stays open)** and wait for OK on the icon.
+  - Press **Close panel, then capture**. Touch nothing — no click, no tab switch — until the
+    icon's badge has counted 1/8 to 8/8 and says OK (about 6 s).
+  - Click the icon and press **Show the service-worker results**.
+- **M6 · spike 19:** press **Run the canvas sizes**. Done in run 2.

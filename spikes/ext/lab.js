@@ -5,8 +5,17 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const errorText = (e) => String(e?.message ?? e);
 
+// The log is kept in storage.session, so closing the panel (spike 18) doesn't wipe the earlier
+// checks (M5 in run 2 lost M1–M4 that way).
+const LOG_KEY = 'labLog';
+let logText = '';
+function showLog() {
+  $('log').textContent = logText;
+  void chrome.storage.session.set({ [LOG_KEY]: logText });
+}
 function log(line) {
-  $('log').textContent += `${line}\n`;
+  logText += `${line}\n`;
+  showLog();
   console.log(line);
 }
 
@@ -447,23 +456,60 @@ $('s18-open').onclick = () =>
       devicePixelRatio,
     };
   });
+$('s18-worker').onclick = async () => {
+  const tab = await connectedTab();
+  if (!tab) return log('18: not connected — click the icon on the page first.');
+  await chrome.storage.session.remove('captureWorkerResult');
+  log('18: the service worker captures 8 frames with the panel open. Wait for OK on the icon.');
+  chrome.runtime
+    .sendMessage({ type: 'capture-from-worker', windowId: tab.windowId })
+    .catch(() => {});
+};
 $('s18-closed').onclick = async () => {
   const tab = await connectedTab();
   if (!tab) return log('18: not connected — click the icon on the page first.');
   await chrome.storage.session.remove('captureClosedResult');
-  log('18: closing the panel. When the icon badge says OK, click the icon and press "Show".');
+  log('18: closing the panel. Touch nothing until the icon badge says OK (about 6 s).');
   chrome.runtime
     .sendMessage({ type: 'capture-with-panel-closed', windowId: tab.windowId })
     .catch(() => {});
 };
 $('s18-show').onclick = () =>
-  void run('18 capture, panel closed', async () => {
-    const { captureClosedResult } = await chrome.storage.session.get('captureClosedResult');
-    return captureClosedResult ?? { error: 'No result yet.' };
+  void run('18 service-worker results', async () => {
+    const stored = await chrome.storage.session.get(['captureWorkerResult', 'captureClosedResult']);
+    return {
+      panelOpen: stored.captureWorkerResult ?? 'not run',
+      panelClosed: stored.captureClosedResult ?? 'not run',
+    };
   });
 
 // Spike 19.
 $('s19').onclick = () => void run('19 canvas sizes', () => canvas());
+
+// Log: restore what earlier panels wrote, keep anything logged meanwhile; a new log starts with
+// the browser's version.
+$('log-copy').onclick = () => {
+  navigator.clipboard
+    .writeText(logText)
+    .then(() => ($('log-copy').textContent = 'Copied'))
+    .catch((e) => log(`copy failed (select the log by hand): ${errorText(e)}`));
+};
+$('log-clear').onclick = () => {
+  logText = '';
+  showLog();
+};
+void chrome.storage.session.get(LOG_KEY).then(async (stored) => {
+  const earlier = stored[LOG_KEY] ?? '';
+  logText = earlier + logText;
+  showLog();
+  if (earlier) return log('--- panel opened again ---');
+  const ua = navigator.userAgentData;
+  const brands = ua ? (await ua.getHighEntropyValues(['fullVersionList'])).fullVersionList : [];
+  const browser = ['Google Chrome', 'Microsoft Edge', 'Chromium']
+    .map((name) => brands.find((b) => b.brand === name))
+    .find(Boolean);
+  log(`Browser: ${browser ? `${browser.brand} ${browser.version}` : navigator.userAgent}`);
+});
 
 // Show what the panel is connected to.
 void connectedTab().then((tab) => {

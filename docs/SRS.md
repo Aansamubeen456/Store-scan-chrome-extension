@@ -1,15 +1,16 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.3 · **Date:** 2026-12-10 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.4 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
-review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191).
+review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
+the checks by hand in branded Chrome (R192–R196).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
 **Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
-answers applied (R184–R191).
+answers applied (R184–R191) · branded-Chrome checks applied (R192–R196).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -70,7 +71,7 @@ permission to copy; product text and photos are the owner's copyright.*
  Toolbar click / shortcut / right-click menu   (each of these grants activeTab)
         │
         ▼
- Service worker: action.onClicked → chrome.sidePanel.open({tabId})   (router only, no state)
+ Service worker: action.onClicked → chrome.sidePanel.open({tabId})   (router; state only in a full-width capture)
         │
         ▼
  Side panel (UI + job runner; has DOM, DOMParser, canvas, Web Workers, blob URLs, downloads)
@@ -98,10 +99,12 @@ permission to copy; product text and photos are the owner's copyright.*
   same-origin navigation; lost on navigation to another origin or tab close; never on chrome:// or
   the Web Store.
 - Extension pages with host access bypass CORS, so the panel can fetch the store's JSON directly.
-- MV3 service worker: 30 s idle timeout, 5 min max per event → it holds no job state.
+- MV3 service worker: 30 s idle timeout, 5 min max per event → it holds no job state, except a
+  full-width screenshot while it runs (F12), which keeps it awake by calling Chrome every half second.
 - Offscreen documents can't call `chrome.downloads` (only `runtime`). The panel can do everything
-  we need, so **v1 has no offscreen document**; jobs run in the panel + Web Workers and **pause when
-  the panel closes** (resume from IndexedDB).
+  we need, so jobs run in the panel + Web Workers and **pause when the panel closes** (resume from
+  IndexedDB). **One exception** (R195): "Capture at full width" (F12) closes the panel, so an
+  offscreen document stitches those screenshots and the service worker saves them.
 - `chrome.storage.local` is 10 MB → settings only (never `chrome.storage.sync`, F14); catalogs go
   to IndexedDB with `unlimitedStorage`.
 - In-memory Blob limit ≈ 2 GB on 64-bit desktop (overflows to disk after) → ZIPs stream, and are
@@ -759,8 +762,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     cookies for each site, not `Strict` ones (spike 3, R185), and the dialog says so. The same
     route serves F10's "Save the way right-click 'Save image as' does" for images that refuse our
     request.
-- **Where downloads start:** always from the panel (blob URL created in the panel; offscreen
-  documents can't call `chrome.downloads`). Filenames: relative paths only, no `..`, our own
+- **Where downloads start:** from the panel (blob URL created in the panel) — except full-width
+  screenshots (F12): an offscreen document makes their blob URL and the service worker hands it to
+  the downloader, because offscreen documents can't call `chrome.downloads` (R195). Filenames: relative paths only, no `..`, our own
   sanitizer (Chrome doesn't document illegal characters), `conflictAction: "uniquify"`.
 - **Downloads API rules:**
   - **At most 3 downloads at once**, each tracked to the end with `downloads.onChanged`.
@@ -805,11 +809,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   dialog warns and suggests a narrower panel or a wider window.
 - **"Capture at full width"** (an option for full page and visible part): the panel closes for
   the capture, so the page is laid out at the window's full width (spike 18, R188). The click's
-  access survives the panel closing. The panel can't reopen itself — Chrome needs a click — so
-  the dialog says first: "The panel will close. Click the Store Scan icon to see the result." The
+  access survives the panel closing, in branded Chrome too (a refused frame follows the rule
+  under "Speed and interruptions"). **Each part is saved to Downloads as soon as it's complete,**
+  without the panel (R195), so this mode can't save to a chosen folder or copy to the clipboard.
+  The panel can't reopen itself — Chrome needs a click — so the dialog says first: "The panel
+  will close. The screenshot is saved to Downloads; click the Store Scan icon to see it." The
   icon's badge shows progress and then "done"; the next click opens the panel with the result.
-  Whether the result can be saved before the panel reopens is decided in DESIGN §10.5. The page
-  is restored as in every mode.
+  The page is restored as in every mode.
 - **Scale:** the real pixel scale is **measured from each capture** (image width ÷ page width),
   never assumed — on a 150 % Windows display images come out 1.5× larger. It is recorded with the
   file. Option **"1× size"** scales the result down to page pixels. Parts are split by real pixel
@@ -837,6 +843,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   ("about 40 s for this page") with progress. A "too many captures" error waits and retries. The
   capture **stops at once on any user scroll, click or key** (page restored). Switching tabs or
   minimising the window pauses it.
+- **A frame Chrome refuses for missing access** (the tab went to another site; once in testing,
+  for no known reason) is retried once after half a second. A second refusal stops the capture:
+  "Chrome ended Store Scan's access to this page. Click the Store Scan icon and capture again."
+  Like any stopped capture, it keeps the parts already saved and saves the rest as an incomplete
+  last part (R194).
 - **Animations:** CSS animations and transitions are paused during capture and restored after.
   The dialog says: "Animations run by scripts and videos can't be paused; parallax effects may
   look different."
@@ -845,9 +856,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   bigger, capture the full page, then crop. Top frame only (F1).
 - **Memory and length:** frames are stitched into parts in a Worker **as they arrive**, and each
   part is saved as soon as it is complete — all frames are never held at once. Length cap **100
-  screens** by default (a setting, F14). Part height **16,384 px**: spike 19 stitched parts up to
-  32,768 px reliably in software rendering; the check on the machine's graphics card is pending
-  (manual check M6, `docs/spikes.md`).
+  screens** by default (a setting, F14). Part height **16,384 px**, confirmed by spike 19: parts up
+  to 32,768 px (126 MP) stitched reliably, headless and in branded Chrome 157 (R193).
 - **Privacy:** a screenshot shows whatever is on screen, including the user's own data on signed-in
   pages. It is **saved straight to a file**, not kept in history unless the user chooses, and
   never leaves the browser (P3).
@@ -1065,7 +1075,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | Shopify | Store returns HTML with 200 OK instead of JSON | Classified per F5 step 3 (password → S5, challenge → S6, else failed page); never read as an empty result. |
 | Shopify | Endpoint behaviour changes in future | Each endpoint behind an adapter with contract tests on recorded fixtures; a failing adapter disables only its feature. |
 | Browser | Panel closed mid-job | Job paused, resumable from IndexedDB (catalog scans within 24 h, F5). |
-| Browser | Service worker restarted | Holds no state; panel re-registers. |
+| Browser | Service worker restarted | Holds no state; panel re-registers. A full-width screenshot in progress stops: parts already saved stay, and the page restores itself (F12). |
 | Browser | Memory pressure on 25k+ products | Stream from IndexedDB, virtualized UI, chunked CSV generation. |
 | Browser | Storage quota exceeded | Warn at 80 %, prune old snapshots with consent, never silently drop. |
 | Browser | Disk full while saving files | Job pauses: "Free some space, then Resume"; finished parts kept (F11). |
@@ -1109,11 +1119,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | `contextMenus` | "Scan with Store Scan" right-click item (also grants activeTab) | Install |
 | `storage`, `unlimitedStorage` | Settings; large catalogs and snapshots in IndexedDB | Install |
 | `downloads` | Save exports, images, screenshots | Install |
+| `offscreen` | "Capture at full width" (F12): stitch the screenshot and make its file while the panel is closed (R195); no install warning | Install |
 | optional host permissions (`https://*/*`, `http://*/*` declared so exact sites can be asked for) | Only the exact sites a job needs, asked per job, **removed after the job** unless the user chose to remember them (F11); never requested as a wildcard | Runtime |
 
 **Deliberately not requested:** `tabs` (would show "Read your browsing history"), `<all_urls>`
-content scripts, `debugger`, `offscreen` (not needed in v1), `webRequest`, `alarms` (F15 checks
-for updates when the panel opens instead).
+content scripts, `debugger`, `webRequest`, `alarms` (F15 checks for updates when the panel opens
+instead).
 Manifest: `minimum_chrome_version: "142"` (R170), `incognito: "not_allowed"`.
 
 ## B10. Data model (summary)
@@ -1147,6 +1158,10 @@ max 1 MB, 7 days.
   (`/cdn/shop/…`) can be read without access; and which request to Shopify's image CDN returns
   the file exactly as uploaded (format and bytes), since the CDN converts by what the request
   accepts.
+  **Store JSON check on matrix stores (R196):** whether stores send
+  `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` (the
+  Dawn demo store does, but not on `/cart.js`). If most do, catalog scans can read them without
+  any access, and needn't pause when the click's access ends (DESIGN §12.3).
 - **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
 - **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
   in-extension validator); headers and value formats match the locked aansa-dev sample
@@ -1349,6 +1364,11 @@ max 1 MB, 7 days.
 | R189 | M0.5 spike 4: a 1 GB blob saves in about 9 s and finishes even if the panel closes; one unexplained run where every blob download failed at the start | F11 downloads API rules: the "panel closes → download fails" rule corrected; an interrupted part is retried once with a fresh blob URL. |
 | R190 | M0.5 spike 15: `cdn.shopify.com` lets any page read its images, and converts the format by what the request accepts | F9: no access prompt for the CDN; "original quality" explained; B11 adds two image checks on matrix stores. |
 | R191 | First spike run recorded (`docs/spikes.md`) | B13 spike list: answers marked for spikes 1–7, 15, 17–19; F12's part height cites spike 19. |
+| R192 | M0.5 checks by hand in branded Chrome 157 (`docs/spikes.md`, runs 2–5) | B13 spike list: 1 (also after a short wait), 5 (pickers from the real panel, 1 GB in about 13 s), 6, 7 and 18 answered in branded Chrome; the manual-check pointers are gone. |
+| R193 | Spike 19 run in branded Chrome: every size up to 126 MP worked | F12: part height 16,384 px confirmed; "graphics-card check pending" removed. |
+| R194 | Spike 18, run 2: two frames refused for missing access, cause unknown; access also ends when the tab goes to another site | F12: a refused frame is retried once, a second refusal stops the capture with a message and keeps what it has. |
+| R195 | DESIGN V126 kept full-width screenshots in IndexedDB, against F12's "saved straight to a file"; a service worker can't make a file address | F12, B4, B7, F11, B9, B14-7: full-width parts are stitched in an offscreen document and saved to Downloads at once; `offscreen` joins B9 (no install warning); new spike 20. |
+| R196 | Spike 2 in branded Chrome: the Dawn demo store lets any page read `/meta.json` and `/products.json` | B11: store-matrix check of that header on the store JSON endpoints. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1364,11 +1384,13 @@ max 1 MB, 7 days.
 | M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
 
 **M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
-the answer). Answers so far, with their evidence: `docs/spikes.md` (first run 2026-12-10).
+the answer). Answers so far, with their evidence: `docs/spikes.md` (runs 1–5, 2026-12-10 and 11;
+by hand in branded Chrome 157).
 
 - **Chrome platform**
   1. Does `permissions.request` work from the side panel? (F11)
-     → Not yet answered: Chromium's source says yes; manual check M1 (`docs/spikes.md`).
+     → **Yes**, also after a short wait or another call first; F11's "ask first" rule stays as a
+     margin (R192).
   2. Does `fetch` from the panel to the store work under activeTab, without cookies? (F5, P9)
      → **Yes** (2026-12-10): after the click, any extension page can read the clicked site, and
      no cookies go with `credentials: "omit"`. How Shopify treats cookie-less requests is spike 8.
@@ -1379,12 +1401,12 @@ the answer). Answers so far, with their evidence: `docs/spikes.md` (first run 20
      → **Yes**, about 9 s, and it finishes even if the panel closes (R189).
   5. Can the side panel use `showSaveFilePicker` / `showDirectoryPicker` and write large files
      straight to the chosen folder, and can a Worker write with `createWritable()`? (F11)
-     → Partly: a Worker can write with `createWritable()`; the pickers from the real panel and a
-     1 GB write to a chosen folder: manual check M2.
+     → **Yes**: both pickers open from the real panel; 1 GB written in about 13 s from the panel
+     or a Worker (R192).
   6. Does Chrome block `http://` image fetches or downloads from the panel? (F11)
-     → **No** (R187); confirmed again by hand in branded Chrome (check M3).
+     → **No** (R187), in branded Chrome too (R192).
   7. Is the PDF viewer refused like other restricted pages? (B5, S0)
-     → **No**: the probe runs in the PDF tab's top document (R186); check M4 in branded Chrome.
+     → **No**: the probe runs in the PDF tab's top document (R186), in branded Chrome too (R192).
 - **Shopify data**
   8. Does a browser-side scan at 2–4 parallel requests trigger 429/430, and do requests without
      cookies get limited more often? (F5)
@@ -1406,11 +1428,15 @@ the answer). Answers so far, with their evidence: `docs/spikes.md` (first run 20
       → **Yes, but never with a plain `<img>`** (R184).
 - **Screenshots**
   18. Can a capture keep running with the side panel closed, so the page isn't narrowed? (F12)
-      → **Yes**: full width, and the click's access survives (R188); check M5 in branded Chrome.
+      → **Yes**: full width, and the click's access survives (R188), in branded Chrome too; one
+      run had two frames refused for no known reason (R194).
   19. Chrome's canvas limits are known (area ≤ 268,435,456 px, each side ≤ 65,535 px): does a
       16,384 px part at 2× scale stitch reliably in a Worker's OffscreenCanvas on our machines, or
       must the part height be lower? (F12)
-      → **Yes** in software rendering, up to 32,768 px; the graphics-card path: manual check M6.
+      → **Yes**, up to 32,768 px, headless and in branded Chrome (R193).
+  20. Can the service worker hand Chrome's downloader a blob URL made by an offscreen document,
+      for a screenshot part of 50 MB or more, and does the address stay valid until the download
+      ends? (F12, R195)
 
 **Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
 pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).
@@ -1467,8 +1493,9 @@ pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size s
    screenshot tools into a second extension sharing the same code only if Web Store review rejects
    it. (Not a v1 blocker — team-first.)
 7. ~~Should big image jobs keep running when the panel is closed?~~ **Decided 2026-12-10 (user):**
-   no — v1 pauses and resumes (P7); no offscreen document. "Save to a folder you choose" (F11)
-   reduces the need if its spike passes.
+   no — v1 pauses and resumes (P7); no offscreen document for image jobs. "Save to a folder you
+   choose" (F11) reduces the need (spike 5 passed). The one offscreen document, for full-width
+   screenshots only, is R195.
 
 **No open questions remain.** Everything still unknown is a numbered M0.5 spike or a store-matrix
 check (B13).

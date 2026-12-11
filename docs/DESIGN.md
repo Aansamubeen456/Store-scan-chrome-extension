@@ -1,13 +1,13 @@
 # Store Scan — Technical Design
 
-**Version:** 1.1 · **Date:** 2026-12-10 · **Implements:** SRS v1.3
+**Version:** 1.2 · **Date:** 2026-12-11 · **Implements:** SRS v1.4
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D64 are agreed (D19 replaced by
-D36). The SRS changes the review found are applied in SRS v1.2 (R173–R183, §16). Later changes
-are logged in §18 from V118; the first M0.5 spike answers are applied in V122–V131
-(`docs/spikes.md`).
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D65 are agreed (D19 replaced by
+D36; D65 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+§16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
+V122–V131, and the checks by hand in branded Chrome in V132–V135 (`docs/spikes.md`).
 
 ---
 
@@ -81,6 +81,8 @@ Shopify Store Scan/
 │   │   └── dom/             the only code that needs a document: HTML/XML parsing, DOMPurify,
 │   │                        SVG rasterising (§6, §9.5, §11.3)
 │   ├── welcome/             first-run page (F0)
+│   ├── offscreen/           offscreen document for full-width screenshots: runs the image
+│   │                        worker and makes blob addresses (§10.5, D65)
 │   ├── app/                 job runner, queue, locks, checkpoints, start-up tasks; joins
 │   │                        core to db and platform (§4.6, §5)
 │   ├── inject/              page scripts, each built as one self-contained file (§4.4)
@@ -114,6 +116,7 @@ Shopify Store Scan/
 | `inject` | `shared/limits` only (inlined at build) | everything else — each page script must be one small file |
 | `sw` | `shared`, `platform` | `core`, `app`, `db`, `panel` |
 | `panel`, `welcome` | everything except `inject` source | — |
+| `offscreen` | `shared`, `platform`; starts the image worker by address | `core`, `app`, `db`, `panel` |
 
 ### 3.1 TypeScript projects (D29)
 
@@ -123,7 +126,7 @@ tool's settings target Node. So there are four projects, checked together by `ts
 | Project | Covers | Type libraries | Why |
 |---|---|---|---|
 | `tsconfig.base.json` | Shared settings only | — | The upload tool's strictness: `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `isolatedModules`, `exactOptionalPropertyTypes: false`. Browser settings: target ES2023, `module: ESNext`, `moduleResolution: Bundler`. |
-| `tsconfig.page.json` | `panel`, `welcome`, `app`, `inject`, plus `platform` and `shared` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
+| `tsconfig.page.json` | `panel`, `welcome`, `offscreen`, `app`, `inject`, plus `platform` and `shared` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
 | `tsconfig.worker.json` | `core`, `db`, `workers`, `sw`, `vendor`, plus `platform` and `shared` | ES2023, WebWorker | Code that runs without a document. Checking `core` here makes the compiler refuse DOM-only APIs such as `DOMParser` (D28). |
 | `tsconfig.node.json` | `scripts`, Vite and test configs, unit and end-to-end tests | ES2023, Node types | The build machine |
 
@@ -158,7 +161,8 @@ accepts their extensionless imports `[confirm at M1]`.
 
 | Context | Does | Never |
 |---|---|---|
-| Service worker | Toolbar click, shortcut and right-click item → open the panel; on install: create the menu item and open the welcome page — nothing else (D30) | Hold job state; fetch store data; touch IndexedDB; listen for page connections |
+| Service worker | Toolbar click, shortcut and right-click item → open the panel; on install: create the menu item and open the welcome page (D30). One exception, "Capture at full width": close the panel, run the capture loop with the helper, save the parts (§10.5, D65) | Hold job state beyond that one capture; fetch store data; touch IndexedDB; listen for page connections |
+| Offscreen document | Only during a full-width capture: runs the image worker, makes a `blob:` address for each finished part (§10.5, D65) | Call any `chrome.*` API but `runtime`; outlive the capture |
 | Side panel | Everything the user sees; start-up tasks (§4.6); runs jobs (`app`); every network request; downloads; permission prompts; DOMPurify, SVG rasterising, HTML and XML parsing (`panel/dom`) | Run work longer than ~50 ms on its main thread — that goes to a worker |
 | Probe (MAIN world) | Reads `window.Shopify` and related objects, F4 page signals; the `blob:` fallback (§4.4) | Change the page; call page functions or getters |
 | Helper (ISOLATED world) | F10 scan, picker and area overlay, auto-scroll, F12 page changes, the undo list, `blob:` image reads | Make network requests; stay active after the panel disconnects |
@@ -1016,8 +1020,8 @@ writes it once and the manifest points to it (F9).
 
 ### 9.4 Saving to a chosen folder (F11)
 
-- `showDirectoryPicker()` is called in the click handler `[confirm in manual check M2,
-  docs/spikes.md: the picker opening from the real side panel]`. The folder handle
+- `showDirectoryPicker()` is called in the click handler; it opens from the real side panel
+  (spike 5 in Chrome 157: 1 GB written in about 13 s). The folder handle
   is stored in IndexedDB `handles`; when it's reused, `requestPermission` (needs a click) asks
   Chrome's permission again.
 - Files and ZIPs are written with `createWritable()` **in the worker**: spike 5 showed a Worker
@@ -1136,12 +1140,16 @@ writes it once and the manifest points to it (F9).
 | Save each part as it completes | Panel (§9.4 or §9.6) |
 
 In **"Capture at full width"** (F12, §10.5) the panel is closed, so the service worker takes the
-panel's steps, and stitches too.
+panel's steps, and the image worker runs inside an offscreen document (D65).
 
 ### 10.2 Each frame
 
 - **Pacing:** captures at least 550 ms apart (Chrome allows 2 per second). A "too many calls"
   error waits 1 s and retries once (F12).
+- **Refused for missing access** ("Either the '<all_urls>' or 'activeTab' permission is
+  required"): waits 0.5 s and retries once, after checking the tab again; a second refusal stops
+  the capture under §10.4, reason "access ended" (F12, V133). Spike 18 saw this once in branded
+  Chrome with no known cause; it also happens when the tab goes to another site.
 - **Waiting for the page** (F12 "wait for lazy images"): after each scroll the helper waits two
   screen redraws (`requestAnimationFrame` twice), then for the images on screen to finish loading
   (`img.decode()`), **at most 1.5 s**. Images still loading are counted in the result ("3 images
@@ -1194,39 +1202,46 @@ panel's steps, and stitches too.
   already captured, F12's rule applies: restart once, then finish and warn about seams.
 - **A stopped or cancelled capture keeps what it has:** parts already saved stay; the frames
   captured so far are finished into a last part named `…_incomplete.png`; the result says why it
-  stopped (your input, a tab switch, the scale, an error).
+  stopped (your input, a tab switch, the scale, access ended, an error).
 
 ### 10.5 Modes
 
 - **Visible part:** one frame. **Copy to clipboard** starts inside the click: the `ClipboardItem`
   is created at once with a promise of the PNG, so Chrome doesn't refuse the write after the click
   is past.
-- **Full page:** §10.2–§10.4; parts 16,384 px high (spike 19: reliable up to 32,768 px in software
-  rendering; the graphics-card path is manual check M6), checked against the canvas area limit for
-  the actual width × scale. Each part is encoded and handed off as soon as
+- **Full page:** §10.2–§10.4; parts 16,384 px high (spike 19: reliable up to 32,768 px, headless
+  and in branded Chrome 157), checked against the canvas area limit for the actual width × scale. Each part is encoded and handed off as soon as
   it's full, so frames are never all held at once (F12).
 - **Area:** the rectangle drawn on our overlay is kept in page pixels; one frame is taken and
   cropped at the measured scale.
 - **Element** (picked with the F10 picker): its box (`getBoundingClientRect()`) is read again
   after each scroll, because it can move, and each frame is cropped to it. An element inside an
   inner scroll area scrolls that area.
-- **Capture at full width** (F12; spike 18, V126): the service worker calls
+- **Capture at full width** (F12; spike 18, V126, V134): the service worker calls
   `chrome.sidePanel.close({windowId})` (Chrome 141+), waits for the page to lay out again, and
-  runs the capture loop itself. The click's access survives the panel closing: in spike 18 three
-  captures at 2 a second came back at the window's full width (1,264 px, against 878 px with the
-  panel open). How it works without the panel:
+  runs the capture loop itself. The click's access survives the panel closing: headless, 8 of 8
+  frames from 0.3 s to 4.9 s after the close; in branded Chrome 157, 3 of 3 from 1.5 s, at the
+  window's full width (1,920 px, against 1,534 px with the panel open). One earlier branded run
+  had two frames refused for no known reason; §10.2's retry covers it. How it works without the
+  panel (D65):
   - **Helper and restore:** the service worker injects the helper and holds its port, so the
     undo rules (§10.3) are unchanged.
-  - **Stitching:** a service worker can't start Workers, so it stitches in its own
-    `OffscreenCanvas` (spike 19: up to 126 MP worked; a 42 MP part encodes in about 1.3 s).
+  - **Stitching and saving:** a service worker can't start Workers or make a `blob:` address, so
+    it opens an **offscreen document** (`chrome.offscreen.createDocument`, reasons `WORKERS` and
+    `BLOBS`) that runs the same image worker as the panel. Each frame's `data:` address goes to
+    it over `runtime.sendMessage` as it's taken; each finished part comes back as a `blob:`
+    address, which the service worker hands to `chrome.downloads.download` under §9.6's rules
+    (id recorded, file name read back, an interrupted part retried once). The document releases
+    each address once Chrome reports the download complete or interrupted, and closes when the
+    capture ends. `[confirm in spike 20]`
+  - **Nothing stored:** frames and parts stay in memory until saved (§10.6). Full-width parts go
+    to Downloads only: no chosen folder, no clipboard copy (F12).
   - **Lifetime:** each extension call resets the service worker's 30 s idle timer, and the loop
     makes one at least every half second.
-  - **Saving:** a service worker has no `URL.createObjectURL`, so finished parts are kept in
-    IndexedDB and saved by the panel at the next click; a `data:` address handed to
-    `chrome.downloads.download` would save them at once `[confirm in M5: the largest part Chrome
-    accepts that way]`.
   - **Signals:** the icon's badge shows progress, then "done"; the panel can't reopen itself
-    (`sidePanel.open()` needs a click).
+    (`sidePanel.open()` needs a click). The service worker never touches IndexedDB, so it leaves
+    the result — file names and why it stopped, nothing else (§10.6) — in `chrome.storage.session`;
+    the panel opened by the next click shows it and records the job.
   - With the panel open, the loop stays in the panel and the capture-width warning applies.
 
 ### 10.6 Privacy (F12, P3)
@@ -1473,6 +1488,11 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   - **"Give lasting access to this store"** — an optional permission for that exact site, asked
     for inside the click and removed after the job unless remembered (§12.2, F11).
 - → **SRS change applied in SRS v1.2 (§16, item 10).**
+- **May shrink after the store matrix** (SRS R196, V135): the Dawn demo store lets any page read
+  `/meta.json` and `/products.json` (`Access-Control-Allow-Origin: *`), though not `/cart.js`. If
+  most matrix stores do the same, catalog requests don't need the click's access, and the pause
+  above applies only to requests that do (`/cart.js`, HTML pages). Nothing changes until the
+  matrix shows it (§17).
 
 ### 12.4 Keyboard shortcut (F14)
 
@@ -1672,8 +1692,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 
 ### 14.1 Builds
 
-- `vite.config.ts`: the panel and welcome pages (HTML entries); the service worker (`sw.js`, an ES
-  module); the workers, which Vite bundles from `new URL(…)`; the manifest, copied with the version
+- `vite.config.ts`: the panel, welcome and offscreen pages (HTML entries); the service worker
+  (`sw.js`, an ES module); the workers, which Vite bundles from `new URL(…)`; the manifest, copied with the version
   from `package.json`; the icons from `public/icons/`.
 - A build step writes `THIRD_PARTY_NOTICES.txt` and fails on a licence outside the allowed list
   (§2, D31).
@@ -1708,7 +1728,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
     "background": { "service_worker": "sw.js", "type": "module" },
     "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+S" } } },
     "permissions": ["activeTab", "scripting", "sidePanel", "contextMenus",
-                    "storage", "unlimitedStorage", "downloads"],
+                    "storage", "unlimitedStorage", "downloads", "offscreen"],
     "optional_host_permissions": ["https://*/*", "http://*/*"],
     "externally_connectable": { "ids": [], "matches": [] },
     "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self';" },
@@ -1717,7 +1737,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   ```
 
   `icons` is added once the icon files exist: Chrome refuses to load an extension whose manifest
-  names a missing icon. The suggested shortcut is only a suggestion — if another extension or
+  names a missing icon. `offscreen` (SRS B9, R195) is added with the code that uses it in M5,
+  together with the manifest test's list; until then the test checks B9 without it. The suggested shortcut is only a suggestion — if another extension or
   Chrome already uses it, Chrome leaves it unassigned and Settings shows "none assigned" (§12.4).
   The permissions match SRS B9 exactly, and a test enforces it (§14.4). No
   `web_accessible_resources` are needed: files injected with `executeScript` don't have to be
@@ -1832,7 +1853,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D27 | An `app` layer for the job runner, scheduler and start-up tasks | Jobs must save to IndexedDB, and `core` may not import `db` | Job engine inside `core` (breaks the layering) | Agreed 2026-12-10 (review of §1–§3) |
 | D28 | Code that needs a document lives only in `panel/dom/`; `core` gets a parsing function | `core` must also run in workers, which have no `DOMParser` | HTML parsing inside `core` adapters | Agreed 2026-12-10 (review of §1–§3) |
 | D29 | Four TypeScript projects: page, worker, Node, shared base | DOM and worker types can't mix; the compiler then enforces D28 | One project with the upload tool's Node settings | Agreed 2026-12-10 (review of §1–§3) |
-| D30 | The service worker only opens the panel, adds the menu item and opens the welcome page; settings defaults apply on read; the app list is seeded and the database upgraded at panel start-up | Keeps the service worker free of `core` and `db`; same outcome as F0 | Install tasks in the service worker | Agreed 2026-12-10 (review of §1–§3); F0 wording change applied in SRS v1.2 (§16, item 2) |
+| D30 | The service worker only opens the panel, adds the menu item and opens the welcome page; settings defaults apply on read; the app list is seeded and the database upgraded at panel start-up | Keeps the service worker free of `core` and `db`; same outcome as F0 | Install tasks in the service worker | Agreed 2026-12-10 (review of §1–§3); F0 wording change applied in SRS v1.2 (§16, item 2); one exception added by D65 (2026-12-11) |
 | D31 | Licence notices generated at build; build fails on a licence outside the allowed list | Notices must ship with copies; enforces "no GPL" | Credits on the About panel only | Agreed 2026-12-10 (review of §1–§3) |
 | D32 | `blob:` images read by the helper in the ISOLATED world; MAIN world only as a fallback | The page can't replace `fetch` or fake the bytes there | MAIN-world reading only | Agreed 2026-12-10 (review of §4); F10 wording change applied in SRS v1.2 (§16, item 3) |
 | D33 | Helpers carry the build id; an old or cut-off helper stands down and is replaced | Old helpers can linger in a page after an extension update | Reusing whatever instance is found | Agreed 2026-12-10 (review of §4) |
@@ -1867,6 +1888,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D62 | An older version finding newer data shows a message, starts nothing and deletes nothing; this handling ships from the first release | Going back after a database upgrade fails with `VersionError`; older code can only handle what it already knows | Leaving the error unhandled | Agreed 2026-12-10 (review of §14); F0 edge case applied in SRS v1.2 (§16, item 11) |
 | D63 | CI on every push and pull request; actions pinned by commit hash; read-only token; no secrets; no live requests | Catches breakage early without widening the supply-chain surface | No CI; actions pinned by tag | Agreed 2026-12-10 (review of §14) |
 | D64 | `npm audit` at every release; a high or critical advisory in a runtime library blocks it | Exact pins never update by themselves | Automatic dependency updates | Agreed 2026-12-10 (review of §14) |
+| D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks) | Agreed 2026-12-11 (SRS R195); `[confirm in spike 20]` |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -1952,6 +1974,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | A helper from an older build is detected and stands down after an extension update | §4.4 | M1 |
 | A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M1 |
 | How often matrix stores redirect their JSON endpoints, including within the same site — recorded while running spike 2, whose own question is different | §5.5 | M0.5, with spike 2 |
+| Whether matrix stores send `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` (SRS R196) | §12.3 | Store matrix |
 | `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M1 |
 | What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
@@ -2109,3 +2132,7 @@ R numbers.
 | V129 | Spike 2: click access covers the panel's store requests, but `permissions.contains` doesn't see it | §12.3: store jobs don't ask at Start; `permissions.contains` only answers "lasting access?". |
 | V130 | Spike run: `Extensions.triggerAction` gives tests a real toolbar click and the real side panel | §13.2: end-to-end tests drive the real click; the fixture host access stays only for flows a click can't set up. |
 | V131 | Spike answers for the remaining design tags | §9.4: files written in the worker (spike 5), picker still manual check M2; §10.5 part height cites spike 19. Header: implements SRS v1.3. |
+| V132 | Checks by hand in branded Chrome 157: spike 5 (pickers from the real panel) and spike 19 (every size) passed | §9.4's `[confirm in manual check M2]` resolved; §10.5's part height cites both runs. **SRS R192, R193.** |
+| V133 | Spike 18, run 2: two frames refused for missing access, cause unknown | §10.2: a refused frame waits 0.5 s and retries once; §10.4: a second refusal stops with "access ended". **SRS R194.** |
+| V134 | V126 kept full-width parts in IndexedDB, breaking §10.6 and F12 ("saved straight to a file"), and gave the service worker work D30 forbids | §10.5 rewritten: an offscreen document runs the image worker and makes `blob:` addresses, parts saved to Downloads at once, the result passed through `storage.session`; D65 added, D30 notes the exception; §3, §3.1, §4.1, §10.1 and §14.1 updated. **SRS R195.** |
+| V135 | Spike 2 in branded Chrome: the Dawn demo store lets any page read its JSON | §12.3 note and a §17 check on the matrix stores. **SRS R196.** |
