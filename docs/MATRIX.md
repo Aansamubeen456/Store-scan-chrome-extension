@@ -1,0 +1,113 @@
+# Store Scan — Store matrix
+
+**Version:** 1.0 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+fixtures (DESIGN §13.3) and the live check (§13.7)
+
+Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
+seen, when, and which spikes and flows use it.
+
+## How the stores were checked
+
+- **Script:** `spikes/matrix-check.mjs`, run by hand on 2026-12-11. It makes at most 4 requests per
+  site (the home page, then `/meta.json`, `/products.json?limit=1` and `/collections.json?limit=1`
+  at the address the home page ended on), one at a time, 3 s apart, and names itself
+  `StoreScan-matrix-check/0.1`. It keeps status codes, a few headers, the theme record, currency,
+  locale and counts — **never product content**. Raw results are in `spikes/results/`
+  (git-ignored).
+- **39 sites tried:** 25 Shopify online stores, 6 Hydrogen (headless) stores, 3 sites that refused
+  the script, 4 sites that aren't Shopify stores, and 1 name that doesn't resolve.
+- **Limits of this check:**
+  - These were **server-side requests**, which Shopify limits harder than a shopper's browser (SRS
+    F5 facts). A refusal here is a lead to recheck in a browser, not a fact.
+  - **Answers depend on where the request comes from.** This run came from Pakistan, without
+    cookies: three stores showed prices in PKR, and four sent this PC to a different address for
+    its country (Findings 3). Spikes 10 and 11 must record the requester's country.
+  - Stores change themes, markets and catalogs often. Recheck a store before relying on it, and
+    replace it if it no longer fits.
+
+## The matrix
+
+"Confirmed" means the check showed the property; "lead" means it still needs a browser.
+
+| # | Kind (SRS B11) | Store(s) | What the check showed (2026-12-11) | Used by | Status |
+|---|---|---|---|---|---|
+| 1 | Dawn-based small store | `theme-dawn-demo.myshopify.com` | Dawn 15.0.0, Theme Store id 887; 32 products, 14 collections; CAD; an alternate address `/en-fr` | Spikes 9, 10, 12; F3 | Confirmed |
+| 1b | Renamed copy of Dawn | `www.reebok.ae` | Theme "REEBOK-REVAMP-MASTER", `schema_name` Dawn 15.4.1, no Theme Store id; 1,421 products; AED | F3 ("Renamed copy of Dawn") | Confirmed |
+| 2 | Large store (> 25,000 products) | `www.culturekings.com.au`, `www.jbhifi.com.au`, `www.dollskill.com`, `kith.com` | `/meta.json` reports **25,001** products for all four (Findings 2); 1,158 to 14,486 collections | Spikes 8, 12; F5 page cap | Confirmed as "more than 25,000" |
+| 2b | Mid-size stores | `www.justmylook.com`, `www.shoepalace.com`, `www.princesspolly.com.au` | 17,930, 11,997 and 10,190 products | Spike 12; F5 | Confirmed |
+| 3 | Multi-market store (market subfolders) | `www.goodamerican.com`, `nour-hammour.com`, `kotn.com`, `www.madewithmanners.com` | Good American lists 201 alternate addresses (`/en-ae`, `/en-be` …) and sent this PC to `/en-pk`; Nour Hammour has `/en-fr`, `/en-eu`, `/en-int` (EUR) and sent this PC to `/en-int`; Kotn `/en-gb`; Made With Manners `/en-gb` (base AED) | Spikes 10, 11 | Confirmed |
+| 4 | Multi-language store (language prefix) | `kotn.com`, `denimtears.com`, `store.yuimanakazato.com`, `ohpolly.ae` | Kotn `/fr`; Denim Tears `/ja`, `/ko`, `/fr`; Yuima Nakazato `/en` (base Japanese); Oh Polly AE `/ar` (locale `ar`) | Spike 14 | Confirmed (whether the prefix translates the JSON is spike 14's question) |
+| 5 | Product with 250+ variants | — | None among the sites checked (the most on a first product: 30) | F5 truncation | **Gap** |
+| 6 | Password-protected store | — | None found | F1 (S5) | **Gap** |
+| 7 | Headless (Hydrogen) store | `hydrogen.shop`, `www.showpo.com`, `www.skims.com`, `factorbikes.com`, `www.fashionnova.com`, `mejuri.com` | All send `powered-by: Shopify, Oxygen, Hydrogen`; `/meta.json`, `/products.json` and `/collections.json` answer 404. `hydrogen.shop` is Shopify's own demo; Showpo, SKIMS and Mejuri use market subfolders | Spike 9; F5-FB; S4 | Confirmed |
+| 8 | Store behind a bot challenge | `humanmade.jp`, `www.cettire.com`, `www.gymshark.com` | Human Made: Cloudflare "Attention Required!" page (403); Cettire: 403 from CloudFront; Gymshark: home page 200 but `/products.json` 403. None showed Shopify signals, so none is confirmed as Shopify | S6 | **Lead** — the script was refused; a browser may not be |
+| 9 | Redirects to a per-country domain | `www.princesspolly.com`; also `www.allbirds.com`, `peppermayo.com`, `kith.com`, `representclo.com`, `www.ohpolly.com` | Princess Polly sent this PC from `.com` to `.com.au` (302). The others list a separate domain per country (`allbirds.co.uk`, `peppermayo.co.uk`, `eu.kith.com`, `uk.representclo.com`, `ohpolly.ae` …) but didn't redirect this PC | Spike 11; F1, B7 redirects | Confirmed (Princess Polly); the others by their country lists |
+| 10 | Zero-decimal currency (JPY) | `francfranc.com`, `store.yuimanakazato.com` | JPY, locale `ja`; 3,785 and 75 products; `products.json` prices like `"1500"` and `"430000"` — no decimal part (Findings 5) | Spike 13 | Confirmed |
+| 11 | Site with a Shopify Buy Button | `shopify.github.io/buy-button-js/` | Loads the Buy Button script; no storefront `Shopify` object | F2 (Buy Button row) | Confirmed; the script address is recorded in M1 |
+| 12 | Not Shopify: WordPress + WooCommerce | `woocommerce.com` | WordPress and WooCommerce markers; no Shopify signals | S2 | Confirmed |
+| 13 | Right-to-left / Unicode store | `originals.co.il`, `ohpolly.ae/ar` | Original's: Hebrew (`he`), ILS, 3,762 products; Oh Polly AE: Arabic (`ar`), AED. Neither sets `dir` on `<html>` (it may be set lower down; see in a browser) | F7, F8, F10 | Confirmed |
+| 14 | Store with zero products | — | None found (but see Findings 4) | F5 (empty catalog) | **Gap** |
+| 15 | Our dev store | aansa-dev | Not checked here | M2 export check | — |
+
+Also checked, fitting no row: `www.whitefoxboutique.com` (6,964 products), `www.polywood.com`
+(3,134), `frankandoak.com` (123). Not Shopify stores: `www.nanamica.com` and `kapten-son.com` (no
+Shopify signals in the page). `www.bandq.com.sa`: the name doesn't resolve.
+
+## Which stores each spike uses
+
+| Spike | Question (SRS B13) | Stores | Requests |
+|---|---|---|---|
+| 8 | Do 2–4 parallel requests from a browser trigger 429/430, with and without cookies? | One row-2 store, chosen when the spike runs, scanned once | Up to 100 pages of 250 — the load a real catalog scan makes |
+| 9 | Tokenless Storefront GraphQL from the panel | `theme-dawn-demo.myshopify.com`, `kotn.com`; Hydrogen: `hydrogen.shop`, `www.showpo.com` | A few queries each |
+| 10 | Does a market prefix or `?currency=` change `products.json` prices? | `www.goodamerican.com`, `nour-hammour.com`, `theme-dawn-demo.myshopify.com` (`/en-fr`), `www.madewithmanners.com` | A few pages each, with and without the prefix |
+| 11 | Does `/cart.js` report the same currency as `products.json`? | The stores of spike 10, and `www.princesspolly.com.au` | One `/cart.js` and one `products.json` page each |
+| 12 | In what order does `products.json` return products? | `theme-dawn-demo.myshopify.com` (32), `www.justmylook.com` (17,930), one row-2 store | All pages of the small store; the first and last pages of the others |
+| 13 | How do `.js` integer prices map for JPY? | `francfranc.com`, `store.yuimanakazato.com` | A few `.js` products each |
+| 14 | Does a language prefix translate titles and handles? | `kotn.com` (`/fr`), `denimtears.com` (`/ja`), `ohpolly.ae` (`/ar`), `store.yuimanakazato.com` (`/en`) | One page with and one without the prefix each |
+
+## Findings
+
+1. **All 25 Shopify online stores send `Access-Control-Allow-Origin: *`** on `/meta.json`,
+   `/products.json` and `/collections.json` — the SRS R196 check. The requests carried no
+   `Origin` header and no cookies, so the header is fixed, not echoed back. The Hydrogen stores
+   have no such addresses (404). `/cart.js` wasn't requested.
+2. **`published_products_count` appears to stop at 25,001.** Four large stores reported exactly
+   25,001, so for those the number means "more than 25,000", not a count. `/meta.json` had 16
+   keys on all 25 online stores (the SRS F2 list of 16 was seen on two; the names weren't
+   compared this time).
+3. **The answer depends on the requester's country.** Without cookies, from Pakistan: Good
+   American, Denim Tears and Kith set the page currency to PKR (rate 284.39); SKIMS and Good
+   American redirected the home page to `/en-pk`, Nour Hammour to `/en-int`, and Princess Polly to
+   its `.com.au` domain. Eight stores set `Shopify.country` to `PK`. Whether `products.json`
+   prices follow the requester's country is spike 10's question.
+4. **A store can return an empty `products.json` while reporting products.** Denim Tears reports
+   324 published products, yet `/products.json?limit=1` returned `{"products":[]}` twice. A
+   likely cause is that its products aren't offered in the requester's market; spike 10 can
+   check. SRS F5 called every empty first page "This store publishes no products to its online
+   store", which would have been wrong here; R204 now tells the two cases apart.
+5. **JPY prices have no decimal part in `products.json`** (`"1500"`, `"430000"`). This fits the
+   SRS rule to keep prices as the exact strings received (B7); F5's facts table now shows a JPY
+   example too (R207).
+6. **JSON addresses weren't redirected.** Of the 75 JSON requests to the online stores (at the
+   address each home page ended on), none was redirected, even where the home page was. Only
+   Mejuri (Hydrogen) redirected them, into `/world/en/`, then answered 404. Home pages were
+   redirected on 15 of 39 sites (mostly `www.` ↔ bare domain, and the country cases in
+   Findings 3). This is a first answer to DESIGN §17's redirect question, from server-side
+   requests.
+7. **Theme Store ids seen:** Dawn 887, Modular 849 (Shoe Palace), Horizon 2481 (Made With
+   Manners). The other 22 online stores' themes have none (custom or renamed builds).
+
+**Applied:** SRS v1.7 (R202–R207) and DESIGN v1.5 (V141–V143), agreed by the user on
+2026-12-11.
+
+## Not covered by this run
+
+- **Gaps 5, 6, 14** (250+ variants, password page, zero products): no public store found. Each
+  can be made on a development store we own.
+- **Row 8** needs a browser to tell a real challenge from a refusal of scripts.
+- **Image checks (R190):** reading `/cdn/shop/…` images without access, and which CDN request
+  returns the file as uploaded. Not needed by spikes 8–14; due before M4.
+- **Checked in the matrix, not spikes (SRS B13):** Buy Button script address, theme role names,
+  pixel-frame address pattern, thumbnail size option, CDN size suffixes — recorded when M1 and M4
+  need them.
+- **Password and challenge page markers** (DESIGN §5.4) — need rows 6 and 8.

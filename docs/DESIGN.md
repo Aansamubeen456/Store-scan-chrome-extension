@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.4 · **Date:** 2026-12-11 · **Implements:** SRS v1.6
+**Version:** 1.5 · **Date:** 2026-12-11 · **Implements:** SRS v1.7
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -8,7 +8,7 @@ then a consistency check of §15–§17 (V113–V117). All decisions D1–D65 ar
 D36; D65 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`).
+V137–V140 (`docs/spikes.md`), and the store matrix in V141–V143 (`docs/MATRIX.md`).
 
 ---
 
@@ -103,7 +103,7 @@ Shopify Store Scan/
 ├── scripts/                 sync/check the validator copy, sign the app list, package,
 │                            generate the synthetic store, check traceability (§13.8, §13.11)
 ├── tests/                   unit/, browser/, e2e/, perf/, live/ (§13)
-└── docs/                    SRS.md, DESIGN.md; later MATRIX.md, qa/, perf.md, trace-exempt.md
+└── docs/                    SRS.md, DESIGN.md, MATRIX.md; later qa/, perf.md, trace-exempt.md
 ```
 
 **Import rules** — enforced by ESLint `no-restricted-imports`, so the layers can't drift:
@@ -478,7 +478,10 @@ these same limits (§9.8).
   store sends our requests to another address. Open the store at the address you want to scan,
   then click the Store Scan icon." The user's own tab usually shows that address already. → **SRS
   change applied in SRS v1.2 (§16, item 1).**
-- `[confirm while running spike 2 (§17): how often matrix stores redirect their JSON endpoints,
+- **Store matrix (V142):** none of the 75 JSON requests to the 25 online stores was redirected (at
+  the address each home page ended on); only one Hydrogen store redirected them, into its market
+  path, then answered 404. So the rule stays. Those were server-side requests:
+  `[confirm from the panel while running spikes 8–14 (§17): how often JSON endpoints redirect,
   including redirects within the same site, which this rule also stops]`. If same-site redirects turn out to be common,
   the alternative is `redirect: "follow"` and discarding any answer whose final address is another
   site — which means that site does receive one request without cookies. That choice would come
@@ -1507,11 +1510,13 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   - **"Give lasting access to this store"** — an optional permission for that exact site, asked
     for inside the click and removed after the job unless remembered (§12.2, F11).
 - → **SRS change applied in SRS v1.2 (§16, item 10).**
-- **May shrink after the store matrix** (SRS R196, V135): the Dawn demo store lets any page read
-  `/meta.json` and `/products.json` (`Access-Control-Allow-Origin: *`), though not `/cart.js`. If
-  most matrix stores do the same, catalog requests don't need the click's access, and the pause
-  above applies only to requests that do (`/cart.js`, HTML pages). Nothing changes until the
-  matrix shows it (§17).
+- **Catalog requests outlive the click's access** (store matrix, SRS R202, V141): all 25 online
+  stores in the matrix let any page read `/meta.json`, `/products.json` and `/collections.json`
+  (`Access-Control-Allow-Origin: *`); the Dawn demo store doesn't for `/cart.js` (V135). So when
+  the click access is marked ended, `/meta.json` and the `products.json` and `collections.json`
+  readers (§6.1, with the job's pinned prefix) go on. If one of them fails in that state — a
+  store that doesn't send the header — the job pauses as above. Every other request (`/cart.js`,
+  HTML pages, `.js` products, sitemaps, Storefront GraphQL) pauses at once, as before.
 
 ### 12.4 Keyboard shortcut (F14)
 
@@ -1902,7 +1907,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D53 | Elements hidden by our attribute plus our stylesheet, never by editing their style | Undo must not overwrite changes the page made during the capture | Saving and restoring each element's inline style | Agreed 2026-12-10 (review of §10) |
 | D54 | `externally_connectable` declared empty; no external message listeners; every handler checks its sender; no `web_accessible_resources` | Without the key, any installed extension can connect to ours | Relying on Chrome's defaults | Agreed 2026-12-10 (review of §11) |
 | D55 | Our page marks (screenshot attribute, overlay host element) get random names per session | A fixed name tells any page that Store Scan is installed and working | Fixed `data-storescan-…` names | Agreed 2026-12-10 (review of §11) |
-| D56 | When the store access from the click ends, running jobs on that store pause; resume by clicking the icon on the store again or giving lasting access to that one store | Chrome ends the access when the tab leaves the site or closes; scans take minutes | Asking for lasting store access on every scan (a prompt every time); letting requests fail and retry | Agreed 2026-12-10 (review of §12); F1 edge case applied in SRS v1.2 (§16, item 10) |
+| D56 | When the store access from the click ends, running jobs on that store pause; resume by clicking the icon on the store again or giving lasting access to that one store. Catalog JSON requests that any page may read go on (§12.3) | Chrome ends the access when the tab leaves the site or closes; scans take minutes | Asking for lasting store access on every scan (a prompt every time); letting requests fail and retry | Agreed 2026-12-10 (review of §12); F1 edge case applied in SRS v1.2 (§16, item 10); narrowed by the store matrix 2026-12-11 (SRS R202, V141) |
 | D57 | Site access is removed only when no running or paused job uses it and it isn't remembered; checked and removed under a lock | Chrome's permissions are shared by all jobs | Each job removing what it was granted | Agreed 2026-12-10 (review of §12) |
 | D58 | Every agreed decision and SRS acceptance item is tagged in a test or manual QA script; `check:trace` fails `npm test` otherwise | Rules could ship untested without anyone noticing | A review-time checklist | Agreed 2026-12-10 (review of §13) |
 | D59 | A live check against the matrix stores, by hand before each release, from a browser page; never in CI or on a schedule | Recorded fixtures can't show Shopify's changes; automated runs would hit other businesses' stores repeatedly | A scheduled live check in CI | Agreed 2026-12-10 (review of §13) |
@@ -1996,8 +2001,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Chrome's cap on one extension message is 64 MiB | §4.3 | M1 |
 | A helper from an older build is detected and stands down after an extension update | §4.4 | M1 |
 | A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M1 |
-| How often matrix stores redirect their JSON endpoints, including within the same site — recorded while running spike 2, whose own question is different | §5.5 | M0.5, with spike 2 |
-| Whether matrix stores send `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` (SRS R196) | §12.3 | Store matrix |
+| How often JSON endpoints redirect from the panel, including within the same site. Server-side, the store matrix saw none in 75 requests (V142) | §5.5 | M0.5, with spikes 8–14 |
 | `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M1 |
 | What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
@@ -2164,3 +2168,6 @@ R numbers.
 | V138 | Spike 16: zip.js keeps 2.4–2.7 KB per entry until the part closes | §9.3 and D49: a part also closes at 10,000 entries (estimate near 140 MB, to measure in M4); Zip64 becomes a safety net. **SRS R199.** |
 | V139 | Spike 16: writing to a file is 2–5 times slower because of zip.js's many small writes | §9.4: writes collected into 4 MB (tested); §9.3 chosen-folder line points to it. **SRS R200.** |
 | V140 | Spike 16 couldn't try 7-Zip or Explorer's "Extract all" by hand | §13.10: manual QA opens a Zip64 part and a Unicode-named part in both. **SRS R201.** |
+| V141 | Store matrix: all 25 online stores let any page read their `/meta.json`, `/products.json` and `/collections.json` | §12.3: those requests go on when the click's access ends, and a failure then pauses the job as before; D56 narrowed; the §17 row is closed. **SRS R202.** |
+| V142 | Store matrix: none of 75 JSON requests to online stores was redirected (server-side) | §5.5: result recorded, `redirect: "manual"` kept; its `[confirm]` and the §17 row move to spikes 8–14, from the panel. No SRS change. |
+| V143 | Store matrix written (`docs/MATRIX.md`) | §3 folder tree. SRS R203–R207 (F2 count and country label, F5 empty-list message, spikes 10–11 notes, JPY example) change no design text. |

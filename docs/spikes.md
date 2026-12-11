@@ -71,7 +71,7 @@ R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
 | 19 | 16,384 px parts at 2× in a Worker canvas | **Yes**, up to 126 MP, headless and in branded Chrome | High | — |
 | 20 | Service worker saves a `blob:` address made by an offscreen document | **Yes**, up to 256 MB, even when the address is revoked or the document closed right after the start. Also: a `data:` address from the service worker alone saved up to 89 MB | High (headless) | Optional: the lab's spike 20 button in branded Chrome |
 | 16 | zip.js: memory for 5,000 images; Zip64 in Windows Explorer and 7-Zip; no extra workers or WebAssembly | **No workers, no WebAssembly.** 5,000 images (1 GB): fine. **But memory grows by about 2.5 KB per entry** until the part closes, and writing to a file is 2–5 times slower unless writes are batched. Explorer opens all three archives, Zip64 included | High (headless; Windows tools on this PC) | 7-Zip and "Extract all" by hand: M4 manual QA (R201) |
-| 8–14 | Shopify data spikes | Not run: they need the store matrix | — | — |
+| 8–14 | Shopify data spikes | Not run yet. The store matrix is ready: `docs/MATRIX.md` names the stores for each | — | — |
 
 ### 1 — `permissions.request` from the panel
 

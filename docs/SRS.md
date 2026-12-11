@@ -1,10 +1,10 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.6 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.7 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
-spike 16 (R198–R201).
+spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -12,7 +12,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201).
+spike 16 (R198–R201) · store matrix (R202–R207).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -195,13 +195,16 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      official (Shopify changelog, Oct 2024); `theme_store_id` is null for non-Theme-Store themes;
      `routes.root` always ends in `/` and carries the market prefix (e.g. `/en-ca/`). The rest come
      from community typings and `ShopifyAnalytics.meta` is undocumented → every field optional;
-     `Shopify.country` meaning is disputed → shown as "storefront country", not "store location".
+     `Shopify.country` is the country the store chose for the visitor, not the store's own (store
+     matrix: 8 stores reported `PK`, the requester's country, while their own was US, AU, GB or
+     FR) → shown as "Country the store detected for you", never as the store's location (R205).
      **The page controls these objects, so they are untrusted input.** A site can fake
      `window.Shopify` or plant getters that loop, throw or report what we read. The probe
      therefore reads only the listed fields, copies only strings, numbers and booleans that pass
      type and length checks (strings ≤ 500 characters), wraps every read in try/catch, stops at a
      time budget, never calls a page function, and returns plain data only.
-  2. **`/meta.json`** (undocumented; same 16 keys seen on two large stores): `id, name, city,
+  2. **`/meta.json`** (undocumented; the same 16 keys seen on two large stores, and 16 keys on
+     all 25 online stores in the store matrix): `id, name, city,
      province, country, currency, domain, url, myshopify_domain, description, ships_to_countries,
      money_format, published_collections_count, published_products_count,
      shopify_pay_enabled_card_brands, offers_shop_pay_installments`. Every key optional. Fetched
@@ -210,7 +213,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   4. **Revisit:** if this store has a saved profile (history on, F13), show it at once labelled
      "as of <time>", then refresh it. Differences (theme, apps, counts) are handed to change tracking (F13).
 - **Output:** profile card: name, domain + myshopify domain, country, base currency vs viewing
-  currency, locale/market, product and collection counts (labelled "store-reported"), theme
+  currency, locale/market, product and collection counts (labelled "store-reported"; a
+  product count of exactly 25,001 means "more than 25,000" and is shown that way, R203), theme
   (F3), apps (F4), **oldest product date** (after F5; labelled as exactly that — it is not the
   store's founding date).
 - **Special cases (not a store, or not the storefront):**
@@ -329,7 +333,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Product fields: id, title, handle, body_html, published/created/updated_at, vendor, product_type, tags, variants, images, options | observed live |
   | Variant fields: id, title, option1-3, sku, requires_shipping, taxable, featured_image, **available**, price, grams, compare_at_price, position | observed live |
   | **Missing:** barcode, inventory quantity; image **alt** appears only in a variant's `featured_image` | observed live |
-  | Prices are decimal strings (`"64.80"`) | observed live |
+  | Prices are decimal strings (`"64.80"`); a zero-decimal currency has no decimal part (`"1500"` in JPY) | observed live; JPY in the store matrix (R207) |
   | **Variants cut at 250 per product, with no flag** (products can have up to 2,048) | shopify.dev Ajax docs |
   | No hard rate limit for Ajax, but bot protection applies; since May 2026 unsigned bots get stricter limits, **430** for suspected abuse; unsigned server requests got **429, Retry-After: 60** on 3 big stores | shopify.dev changelog + observed |
   | Whether requests from a real browser session count as buyer traffic | **unknown → spike** |
@@ -345,7 +349,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      rules make bursts risky); on 429 wait `Retry-After` (default 60 s) and halve concurrency; 5xx →
      backoff 1, 2, 4 … 60 s with jitter; max 5 retries per page. **430 → stop at once (S6).**
      **Planning:** the store-reported count (F2) only decides how many pages to request in
-     parallel at first. If the last planned page is full, keep going page by page.
+     parallel at first. If the last planned page is full, keep going page by page. A reported
+     count of 25,001 means "more than 25,000" (R203): the panel says at the start that the store
+     has more products than `products.json` can list, so the page-cap fallback will be offered.
   2. **Stop rule:** do not trust the store-reported count. Continue until a page returns fewer
      than `limit` items or is empty, or page 100 is reached (→ fallback "page cap").
   2b. **Truncation check:** any product with exactly 250 variants is flagged "variants may be
@@ -385,7 +391,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". |
   | 430 or bot challenge (S6) | Stop immediately, keep partial data, no automatic retry. |
   | Store changes mid-scan | Dedupe + completeness report shows expected vs received; offer "rescan changed pages". |
-  | Empty catalog (0 products) | Not an error: "This store publishes no products to its online store." |
+  | Empty first page, and `/meta.json` reports 0 products or no count | Not an error: "This store publishes no products to its online store." |
+  | Empty first page, but `/meta.json` reports products (store matrix: a store reporting 324 returned none, R204) | Not "no products": "The store reports N products, but its product list came back empty." Offer fallbacks (a) and (b) above, under the fallback cost rule. Why it happens (likely: products not offered in the requester's market) is spike 10's question. |
   | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
   | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
 - **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
@@ -1159,6 +1166,9 @@ max 1 MB, 7 days.
   headless (Hydrogen) store, store behind a bot challenge, store that **redirects to a per-country
   domain**, store in a **zero-decimal currency (e.g. JPY)**, **site with a Shopify Buy Button**,
   non-Shopify WordPress/WooCommerce site, RTL/Unicode store, store with zero products.
+  Collected in `docs/MATRIX.md` (2026-12-11, R202). The 250+ variants, password-protected and
+  zero-product stores are still to come (from a development store we own); the bot-challenge
+  store is only a lead.
   **Image checks on matrix stores (R190):** whether images on the store's own domain
   (`/cdn/shop/…`) can be read without access; and which request to Shopify's image CDN returns
   the file exactly as uploaded (format and bytes), since the CDN converts by what the request
@@ -1167,6 +1177,7 @@ max 1 MB, 7 days.
   `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` (the
   Dawn demo store does, but not on `/cart.js`). If most do, catalog scans can read them without
   any access, and needn't pause when the click's access ends (DESIGN §12.3).
+  → **Yes on all 25 online stores in the store matrix**; DESIGN §12.3 applies it (R202).
 - **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
 - **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
   in-extension validator); headers and value formats match the locked aansa-dev sample
@@ -1380,6 +1391,12 @@ max 1 MB, 7 days.
 | R199 | Spike 16: zip.js keeps 2.4–2.7 KB per file until the part closes (8–14 KB passing through); 70,000 small files took the extension's process to about 1 GB | F11 ZIP rules, F9, B4: a part also closes at **10,000 files** (agreed by the user 2026-12-11). Parts therefore never need Zip64; it stays as a safety net. A job of many small images makes more parts. |
 | R200 | Spike 16: writing a ZIP to a file is 2–5 times slower than building it in memory, because zip.js makes many small writes (70,000 files: 263 s against 52 s) | No SRS text changes; DESIGN §9.4 collects writes into 4 MB (tested: 52 s; 1 GB of images 31 → 65 MB/s). |
 | R201 | Spike 16 could not try 7-Zip (not installed on the test PC) and reached Explorer through its programming interface, not "Extract all" | B11: manual QA opens our ZIPs in 7-Zip and with "Extract all" (DESIGN §13.10). |
+| R202 | Store matrix (`docs/MATRIX.md`, 2026-12-11): all 25 Shopify online stores checked send `Access-Control-Allow-Origin: *` on `/meta.json`, `/products.json` and `/collections.json` | B11: R196's check answered; where the matrix lives and its open slots. DESIGN §12.3: catalog requests to those addresses go on when the click's access ends (V141). |
+| R203 | Store matrix: four large stores all reported exactly 25,001 products in `/meta.json` | F2: a count of 25,001 is shown as "more than 25,000"; F5 planning: the panel says at the start that the page cap will be reached. F2's `/meta.json` note: 16 keys on all 25 stores. |
+| R204 | Store matrix: a store reporting 324 products returned an empty `products.json` twice, which F5 would have called "publishes no products" | F5-FB: "no products" only when the reported count is 0 or missing; otherwise "reports N products, but its product list came back empty", and the fallbacks are offered. |
+| R205 | Store matrix: 8 stores set `Shopify.country` to the requester's country (`PK`), not their own | F2: shown as "Country the store detected for you". |
+| R206 | Store matrix: currency, address and `Shopify.country` changed with the requester's country | B13: spikes 10 and 11 record the requester's country and whether cookies were sent. |
+| R207 | Store matrix: JPY prices in `products.json` have no decimal part (`"1500"`) | F5 facts table gains the example; no rule changes (B7 already keeps prices exactly as received). |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1424,6 +1441,8 @@ by hand in branded Chrome 157).
   9. Does tokenless Storefront GraphQL work from the panel, on a normal and a Hydrogen store? (F5-FB)
   10. Does a market prefix or `?currency=` change `products.json` prices? (F2)
   11. Does `/cart.js` (no cookies) report the same currency as the `products.json` prices? (F5 step 0)
+      Spikes 10 and 11 record the requester's country and whether cookies were sent: the store
+      matrix showed answers change with them (R206).
   12. In what order does `products.json` return products? (F5 step 4)
   13. How do `.js` integer prices map for zero-decimal currencies (JPY)? (F5 converters)
   14. Does a language prefix (e.g. `/fr/`) translate `products.json` / `collections.json` titles and
