@@ -1,13 +1,14 @@
 # Store Scan — Technical Design
 
-**Version:** 1.2 · **Date:** 2026-12-11 · **Implements:** SRS v1.4
+**Version:** 1.3 · **Date:** 2026-12-11 · **Implements:** SRS v1.5
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D65 are agreed (D19 replaced by
 D36; D65 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
-V122–V131, and the checks by hand in branded Chrome in V132–V135 (`docs/spikes.md`).
+V122–V131, the checks by hand in branded Chrome in V132–V135, and spike 20 in V136
+(`docs/spikes.md`).
 
 ---
 
@@ -1233,7 +1234,10 @@ panel's steps, and the image worker runs inside an offscreen document (D65).
     address, which the service worker hands to `chrome.downloads.download` under §9.6's rules
     (id recorded, file name read back, an interrupted part retried once). The document releases
     each address once Chrome reports the download complete or interrupted, and closes when the
-    capture ends. `[confirm in spike 20]`
+    capture ends. **Spike 20** (headless) confirmed the route: a 2,560 × 16,384 part (45 MB PNG)
+    was made in 1.5 s and saved in about 0.5 s; files up to 256 MB saved even when the address
+    was revoked, or the document closed, right after the download started. A worst-case frame
+    (9.5 MB `data:` address) reached the document and was decoded in about 180 ms.
   - **Nothing stored:** frames and parts stay in memory until saved (§10.6). Full-width parts go
     to Downloads only: no chosen folder, no clipboard copy (F12).
   - **Lifetime:** each extension call resets the service worker's 30 s idle timer, and the loop
@@ -1888,7 +1892,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D62 | An older version finding newer data shows a message, starts nothing and deletes nothing; this handling ships from the first release | Going back after a database upgrade fails with `VersionError`; older code can only handle what it already knows | Leaving the error unhandled | Agreed 2026-12-10 (review of §14); F0 edge case applied in SRS v1.2 (§16, item 11) |
 | D63 | CI on every push and pull request; actions pinned by commit hash; read-only token; no secrets; no live requests | Catches breakage early without widening the supply-chain surface | No CI; actions pinned by tag | Agreed 2026-12-10 (review of §14) |
 | D64 | `npm audit` at every release; a high or critical advisory in a runtime library blocks it | Exact pins never update by themselves | Automatic dependency updates | Agreed 2026-12-10 (review of §14) |
-| D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks) | Agreed 2026-12-11 (SRS R195); `[confirm in spike 20]` |
+| D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks); stitching in the service worker's own `OffscreenCanvas` and saving `data:` addresses (works — spike 20 saved up to 89 MB — but about 3 times slower per part, a third larger in memory as text, its own stitching code, and the largest 4K part, about 195 MB as text, untested; kept as the fallback) | Agreed 2026-12-11 (SRS R195); confirmed by spike 20 and kept by the user over the service-worker-only route (SRS R197) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2136,3 +2140,4 @@ R numbers.
 | V133 | Spike 18, run 2: two frames refused for missing access, cause unknown | §10.2: a refused frame waits 0.5 s and retries once; §10.4: a second refusal stops with "access ended". **SRS R194.** |
 | V134 | V126 kept full-width parts in IndexedDB, breaking §10.6 and F12 ("saved straight to a file"), and gave the service worker work D30 forbids | §10.5 rewritten: an offscreen document runs the image worker and makes `blob:` addresses, parts saved to Downloads at once, the result passed through `storage.session`; D65 added, D30 notes the exception; §3, §3.1, §4.1, §10.1 and §14.1 updated. **SRS R195.** |
 | V135 | Spike 2 in branded Chrome: the Dawn demo store lets any page read its JSON | §12.3 note and a §17 check on the matrix stores. **SRS R196.** |
+| V136 | Spike 20: the offscreen route works up to 256 MB; the service worker alone can also save `data:` addresses (up to 89 MB), against the reason given for D65 | §10.5's `[confirm in spike 20]` resolved with the timings; D65 keeps the offscreen document (the user's choice) and lists the service-worker-only route as the tested fallback. **SRS R197.** |

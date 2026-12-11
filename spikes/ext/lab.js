@@ -486,6 +486,17 @@ $('s18-show').onclick = () =>
 // Spike 19.
 $('s19').onclick = () => void run('19 canvas sizes', () => canvas());
 
+// Spike 20: runs in the service worker, which opens the offscreen document itself.
+$('s20').onclick = () => {
+  log('20: running in the service worker. Wait for OK on the icon, then press "Show".');
+  chrome.runtime.sendMessage({ type: 'spike20' }).catch(() => {});
+};
+$('s20-show').onclick = () =>
+  void run('20 offscreen downloads', async () => {
+    const { spike20Result } = await chrome.storage.session.get('spike20Result');
+    return spike20Result ?? { error: 'No result yet.' };
+  });
+
 // Log: restore what earlier panels wrote, keep anything logged meanwhile; a new log starts with
 // the browser's version.
 $('log-copy').onclick = () => {

@@ -15,7 +15,8 @@
     "contextMenus",
     "storage",
     "unlimitedStorage",
-    "downloads"
+    "downloads",
+    "offscreen"
   ],
   "host_permissions": ["http://fixture.test/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],

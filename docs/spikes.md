@@ -25,7 +25,12 @@ none of the new diagnostics, and the new control button went unanswered. Chrome 
 extension's service worker on its old code until the extension is reloaded. Then M4, on a PDF.
 A third close ran, still on the old code; its result wasn't shown.
 
-**Applied** (agreed by the user 2026-12-10): SRS v1.3, R184–R191; DESIGN v1.1, V122–V131.
+**Run 6 — 2026-12-11, headless:** spike 20 (DESIGN D65), run twice; the second run added larger
+`data:` addresses and a service-worker-only part. Both runs agreed.
+
+**Applied** (agreed by the user): SRS v1.3, R184–R191, and DESIGN v1.1, V122–V131 (2026-12-10);
+SRS v1.4, R192–R196, and DESIGN v1.2, V132–V135 (2026-12-11); SRS v1.5, R197, and DESIGN v1.3,
+V136 — the offscreen route of D65 kept over the service-worker-only one (2026-12-11).
 
 ## How the harness works
 
@@ -59,6 +64,7 @@ A third close ran, still on the old code; its result wasn't shown.
 | 17 | Previews without cookies | **Yes, but not with a plain `<img>`** (details below) | High | — |
 | 18 | Capture with the side panel closed | Full width: **yes** in both. Access after the close: **yes** headless (8 of 8); branded Chrome **3 of 3** in run 5, but **1 of 3** in run 2, unexplained (below) | High (headless) / Medium (branded) | M5 with the new diagnostics |
 | 19 | 16,384 px parts at 2× in a Worker canvas | **Yes**, up to 126 MP, headless and in branded Chrome | High | — |
+| 20 | Service worker saves a `blob:` address made by an offscreen document | **Yes**, up to 256 MB, even when the address is revoked or the document closed right after the start. Also: a `data:` address from the service worker alone saved up to 89 MB | High (headless) | Optional: the lab's spike 20 button in branded Chrome |
 | 8–14, 16 | Shopify data spikes; zip.js | Not run: 8–14 need the store matrix; 16 needs zip.js installed | — | — |
 
 ### 1 — `permissions.request` from the panel
@@ -255,6 +261,32 @@ pessimistic.
 - Chrome doesn't report whether it drew a canvas on the GPU or in software, and the tallest sizes
   are above most GPUs' texture limit. So this shows the sizes work in the user's real Chrome,
   whichever path Chrome picked. **16,384 px parts are confirmed.**
+
+### 20 — saving from the offscreen document (D65)
+
+The service worker opened an offscreen document (reasons `WORKERS` and `BLOBS`); the document made
+each file and its `blob:` address; the service worker passed the address to
+`chrome.downloads.download`.
+
+| Case | Made in the document | Saved |
+|---|---|---|
+| 64 MB of bytes | 0.02 s | complete, 1.1 s |
+| A real screenshot part, 2,560 × 16,384, from the image worker inside the document | 1.5 s (PNG encode), 45 MB | complete, 0.4–0.6 s, `image/png` |
+| 256 MB, address revoked right after the start | 0.06 s | complete, 2.6–3.4 s |
+| 256 MB, document closed right after the start | 0.06 s | complete, 1.4–1.8 s |
+
+- **Frames to the document:** a worst-case frame (1,920 × 1,080 of random pixels, a 9.5 MB `data:`
+  address) went from the service worker to the document and was decoded in about 180 ms, round
+  trip. Real page frames are far smaller; at 2 captures a second this fits.
+- **The service worker can stitch on its own:** it has `OffscreenCanvas` (it made the test frame
+  itself), though it can't start Workers or make `blob:` addresses.
+- **`data:` addresses are not capped near 2 MB,** as assumed when D65 was proposed. From the
+  service worker, `data:` downloads of 1, 3, 16 and 64 MB (addresses up to 89 MB) all completed.
+  The same 2,560 × 16,384 part stitched in the service worker (1.4 s), turned into a 60 MB
+  `data:` address (1.7 s) and saved in 3.0 s — about 6 s in all, against about 2 s through the
+  offscreen document.
+- **Untested:** the largest part (3,840 × 16,384 at 2×; spike 19 saw a 146 MB PNG) as a `data:`
+  address, about 195 MB; and branded Chrome (the lab has a spike 20 button).
 
 ## Checks by hand in branded Chrome (about 15 minutes)
 

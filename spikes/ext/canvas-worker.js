@@ -3,9 +3,33 @@
 // Posts one result per size, so a crash at a large size still leaves the smaller results.
 
 self.onmessage = async ({ data }) => {
+  if (data.part) return void self.postMessage(await makePart(data.part, data.frameHeight));
   for (const size of data.sizes) self.postMessage(await tryCanvas(size, data.frameHeight));
   self.postMessage({ done: true });
 };
+
+// Spike 20: one finished PNG part, handed back as a Blob (the offscreen document's request).
+async function makePart({ width, height }, frameHeight) {
+  try {
+    const t0 = performance.now();
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+    const frame = new OffscreenCanvas(width, frameHeight);
+    const fctx = frame.getContext('2d');
+    for (let y = 0, i = 0; y < height; y += frameHeight, i += 1) {
+      paintFrame(fctx, width, frameHeight, i);
+      const bitmap = frame.transferToImageBitmap();
+      ctx.drawImage(bitmap, 0, y);
+      bitmap.close();
+    }
+    const drawMs = Math.round(performance.now() - t0);
+    const t1 = performance.now();
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    return { ok: true, blob, drawMs, pngMs: Math.round(performance.now() - t1) };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+}
 
 async function tryCanvas({ width, height }, frameHeight) {
   const base = { width, height, megapixels: Math.round((width * height) / 1e6) };

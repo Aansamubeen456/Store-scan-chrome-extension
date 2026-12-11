@@ -1,16 +1,16 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.4 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.5 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
-the checks by hand in branded Chrome (R192–R196).
+the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
 **Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
-answers applied (R184–R191) · branded-Chrome checks applied (R192–R196).
+answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -1367,8 +1367,9 @@ max 1 MB, 7 days.
 | R192 | M0.5 checks by hand in branded Chrome 157 (`docs/spikes.md`, runs 2–5) | B13 spike list: 1 (also after a short wait), 5 (pickers from the real panel, 1 GB in about 13 s), 6, 7 and 18 answered in branded Chrome; the manual-check pointers are gone. |
 | R193 | Spike 19 run in branded Chrome: every size up to 126 MP worked | F12: part height 16,384 px confirmed; "graphics-card check pending" removed. |
 | R194 | Spike 18, run 2: two frames refused for missing access, cause unknown; access also ends when the tab goes to another site | F12: a refused frame is retried once, a second refusal stops the capture with a message and keeps what it has. |
-| R195 | DESIGN V126 kept full-width screenshots in IndexedDB, against F12's "saved straight to a file"; a service worker can't make a file address | F12, B4, B7, F11, B9, B14-7: full-width parts are stitched in an offscreen document and saved to Downloads at once; `offscreen` joins B9 (no install warning); new spike 20. |
+| R195 | DESIGN V126 kept full-width screenshots in IndexedDB, against F12's "saved straight to a file"; a service worker can't make a file address | F12, B4, B7, F11, B9, B14-7: full-width parts are stitched in an offscreen document and saved to Downloads at once; `offscreen` joins B9 (no install warning); new spike 20. Reason corrected by R197. |
 | R196 | Spike 2 in branded Chrome: the Dawn demo store lets any page read `/meta.json` and `/products.json` | B11: store-matrix check of that header on the store JSON endpoints. |
+| R197 | Spike 20: the service worker saved `blob:` addresses from the offscreen document up to 256 MB. It also saved `data:` addresses up to 89 MB on its own, so R195's reason ("a service worker can't make a file address") was wrong | B13: spike 20 answered. R195's decision kept by the user (2026-12-11): the offscreen route is about 3 times faster per part, reuses the panel's image worker, and has room for the largest parts; the service-worker-only route stays a known fallback (DESIGN D65). |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1437,6 +1438,8 @@ by hand in branded Chrome 157).
   20. Can the service worker hand Chrome's downloader a blob URL made by an offscreen document,
       for a screenshot part of 50 MB or more, and does the address stay valid until the download
       ends? (F12, R195)
+      → **Yes** (headless): up to 256 MB, even when the address is revoked or the document closed
+      right after the download starts (R197).
 
 **Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
 pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).

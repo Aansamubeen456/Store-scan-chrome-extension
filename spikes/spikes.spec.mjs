@@ -374,3 +374,14 @@ test('19: tall canvases in a Worker (headless: software rendering)', async () =>
   test.setTimeout(8 * 60 * 1000);
   record('19', await lab.evaluate(() => window.spike.canvas()));
 });
+
+test('20: the service worker saves a blob address made by an offscreen document', async () => {
+  test.setTimeout(5 * 60 * 1000);
+  // Wake the service worker, then run the spike inside it (DESIGN D65).
+  await lab.evaluate(() => chrome.runtime.sendMessage({ type: 'ping' }).catch(() => {}));
+  const sw = context
+    .serviceWorkers()
+    .filter((w) => w.url().startsWith(`chrome-extension://${extensionId}/`))
+    .at(-1);
+  record('20', await sw.evaluate(() => self.spike20()));
+});
