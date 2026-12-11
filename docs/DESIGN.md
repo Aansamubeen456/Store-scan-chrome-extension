@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.6 · **Date:** 2026-12-11 · **Implements:** SRS v1.8
+**Version:** 1.8 · **Date:** 2026-12-11 · **Implements:** SRS v1.10
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -8,7 +8,7 @@ then a consistency check of §15–§17 (V113–V117). All decisions D1–D66 ar
 D36; D65 and D66 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), and spikes 8–14 in V144–V148.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, and M1 slice A in V153–V158.
 
 ---
 
@@ -129,13 +129,13 @@ tool's settings target Node. So there are four projects, checked together by `ts
 | `tsconfig.base.json` | Shared settings only | — | The upload tool's strictness: `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `isolatedModules`, `exactOptionalPropertyTypes: false`. Browser settings: target ES2023, `module: ESNext`, `moduleResolution: Bundler`. |
 | `tsconfig.page.json` | `panel`, `welcome`, `offscreen`, `app`, `inject`, plus `platform` and `shared` | ES2023, DOM, DOM.Iterable | Code that runs in a document |
 | `tsconfig.worker.json` | `core`, `db`, `workers`, `sw`, `vendor`, plus `platform` and `shared` | ES2023, WebWorker | Code that runs without a document. Checking `core` here makes the compiler refuse DOM-only APIs such as `DOMParser` (D28). |
-| `tsconfig.node.json` | `scripts`, Vite and test configs, unit and end-to-end tests | ES2023, Node types | The build machine |
+| `tsconfig.node.json` | `scripts`, Vite and test configs, unit and end-to-end tests | ES2023, DOM, DOM.Iterable, Node and Chrome types | The build machine. DOM types because end-to-end tests write code that runs in the page (`page.evaluate`) and unit tests import page-side modules such as `app` (V156) |
 
 `platform` and `shared` are used from both sides, so both projects check them: code there must
 compile with and without a document.
 
 The copied validator files compile unchanged: the strictness matches, and `Bundler` resolution
-accepts their extensionless imports `[confirm at M1]`.
+accepts their extensionless imports `[confirm at M2]`.
 
 ## 4. Runtime architecture
 
@@ -271,7 +271,7 @@ can't load modules, and a small file injects fast.
     - after an extension update or reload, an old helper can linger in the page, cut off from the
       extension (`chrome.runtime.id` is gone). An instance from another build, or a cut-off one,
       restores the page, removes its listeners and overlay, and stands down; the new helper takes
-      its place `[confirm in M1]`;
+      its place `[confirm in M4]`;
     - a cut-off helper also notices on its own: its port closes, so it restores the page then.
 
 ### 4.5 Workers
@@ -368,7 +368,7 @@ further ones queue (B7, §5.7). Both limits are locks, so they hold across windo
 Every panel and worker of the extension shares one origin, so they share Chrome's **Web Locks**
 (`navigator.locks`). A lock is held for as long as its holder wants it, and **Chrome releases it
 by itself the moment the holding panel closes or crashes** — no timers, nothing that background
-timer throttling can break `[confirm in M1]`.
+timer throttling can break `[confirm in M2]`.
 
 | Lock name | Held by | Guarantees |
 |---|---|---|
@@ -466,8 +466,10 @@ these same limits (§9.8).
   | Network error while the store's click access is marked ended (§12.3) | "access ended" — the job pauses; not retried |
   | Body over the size limit | "response too large" — not retried |
 
-  The markers that identify password and challenge pages are collected from the matrix stores and
-  kept in one table, each with a fixture (§13.3).
+  The markers that identify password and challenge pages are kept in one table, each with a
+  fixture (§13.3): the password page's from the development store we own (matrix row 6), the
+  challenge page's from Cloudflare's challenge answer (header `cf-mitigated: challenge`)
+  `[confirm on the first real challenge page met]`. The live check (§13.7) checks both (V149).
 
 ### 5.5 Redirects (D20)
 
@@ -559,7 +561,7 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
 - **One key: the product id as an exact decimal string.** `gid://shopify/Product/123` → `"123"`.
   A JSON number above 2^53 loses digits inside `JSON.parse`, before any converter sees it, so the
   readers take ids from the raw text with `JSON.parse`'s source-text reviver (Chrome 114+)
-  `[confirm in M1]`. A product known only from the sitemap is keyed by its handle until its id is
+  `[confirm in M2]`. A product known only from the sitemap is keyed by its handle until its id is
   read.
 - **Which value wins.** Another source only **fills a blank**; it never overwrites.
 
@@ -704,6 +706,8 @@ What we do:
 |---|---|---|
 | Settings, URL rules, CSS selector history | `chrome.storage.local`, **one key per setting** (§12.1, D45) | Small; never `chrome.storage.sync` (F14). Two windows changing different settings can't overwrite each other; every panel follows `storage.onChanged` |
 | Connect hand-off from the service worker | `chrome.storage.session` | Memory only, gone at browser restart |
+| When clean-up last ran (`cleanup:lastRunAt`) | `chrome.storage.session` | Keeps clean-up to once an hour across panels (§7.4); a browser restart lets it run again (V155) |
+| Which Store Scan version last created or upgraded the database (`data:madeBy`) | `chrome.storage.local` | Readable when IndexedDB refuses to open, to name the version needed (§7.3, D62, V154) |
 | Everything else | IndexedDB database `storescan` | Large; usable from workers; `unlimitedStorage` |
 | Chosen save folder (F11) | IndexedDB (folder handles can be stored there) | Chrome asks for permission again when it's used |
 
@@ -721,13 +725,18 @@ What we do:
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
 | `fingerprints` | `"active"` | — | The current app list — the bundled copy seeded at start-up (§4.6), or a newer signed update — and the last check's result (F15) |
-| `diagnostics` | auto id | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
+| `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
 | `handles` | `name` | — | The chosen folder handle (F11) |
 
 - **`storeKey`** is the storefront's host as the browser shows it. A store reached through two
   domains gets two entries, linked by `myshopifyDomain` and shown together in History.
 - **Ids** of snapshots, jobs and diagnostics entries are random UUIDs (`crypto.randomUUID()`), so
   history imported from another computer can't collide with ours (§7.5).
+- **Index names** (as `db/schema.ts` creates them): an index on one field is named after it; the
+  compound ones are `storeKindFinished` (`[storeKey, kind, finishedAt]`), `snapshotFetchIndex`
+  (`[snapshotId, fetchIndex]`), `snapshotProduct` (`[snapshotId, productId]`), `jobPart`
+  (`[jobId, part]`) and `jobStatus` (`[jobId, status]`). `pinned` is stored as 0 or 1, because
+  IndexedDB can't index booleans (V157).
 - **Record hash** (D43) = `v1:` + SHA-256 of the normalised product written in the **JSON
   Canonicalization Scheme (RFC 8785)**, which fixes key order, number format and string escaping.
   Missing fields are left out, never written as `null`; arrays keep their order. The `v1:` prefix
@@ -786,7 +795,9 @@ What we do:
 - **An older version meets newer data** (D62) — a teammate goes back to an earlier release after
   a database upgrade: opening fails with IndexedDB's `VersionError`. The panel shows "This data was
   made by a newer Store Scan (version X). Install that version or newer." It starts no jobs and
-  **deletes nothing**. Older code can only do this if it already knows how, so **this handling
+  **deletes nothing**. `VersionError` says only that the data is newer, so **version X** comes
+  from `data:madeBy` in `chrome.storage.local`, written by every start-up that creates or upgrades
+  the database (§7.1); without that key the message leaves the version out (V154). Older code can only do this if it already knows how, so **this handling
   ships from the first release**. Releases that upgrade the database say so in `CHANGELOG.md`
   (§14.4). → **SRS change applied in SRS v1.2 (§16, item 11).**
 
@@ -1452,6 +1463,9 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 - `core/settings/schema.ts` is **F14's table in code**: key, default, allowed range or options,
   hard limit, owning flow. The defaults, the Settings screen, import checks and the "changed safety
   choice" notices are all generated from it, so they can't disagree.
+- **Two files** (V158): `platform/settings.ts` reads and writes the stored values as they are —
+  only `platform` calls `chrome.*`, and it may import only `shared` (§3); `app/settings.ts` holds
+  them to the schema in `core` and runs the settings upgrades.
 - Stored in `chrome.storage.local` **one key per setting** (`setting:<key>`), plus
   `settings:schemaVersion`, with upgrade steps per schema version (D45). Two windows changing
   different settings can't overwrite each other, and every panel follows `storage.onChanged` so
@@ -1464,7 +1478,7 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
   at most **100 saved URL rules** (F10's limit of 5 active per page stays).
 - **Missing values take their defaults when read,** so installing writes nothing (D30, F0). Only
   values the user changes are stored.
-- `clamp(values)` runs on every read, every import and at the start of every job: a value outside
+- `clampSettings(values)` runs on every read, every import and at the start of every job: a value outside
   its range, or above a hard limit, is brought within it (F14 acceptance).
 - A job keeps its own copy from its start (`jobs.settings`) and never reads live settings again.
 - **Import:** size cap 256 KB; unknown keys ignored; URL rules re-checked (F10); site access, the
@@ -1590,7 +1604,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
     about 40 s, so they run in the end-to-end suite only;
   - an image host on a second local name that sends **no CORS headers** (§11.3).
 - **Site access removed mid-job** (§12.2): the test build lists the second local name as an
-  optional host permission, and the test removes it while a job runs. `[confirm in M1 that a test
+  optional host permission, and the test removes it while a job runs. `[confirm in M2 that a test
   can grant it without Chrome's prompt; if not, the pause is tested with a faked
   permissions.onRemoved event, and the real path is in the manual QA scripts (§13.10)]`
 
@@ -1637,11 +1651,15 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   §9.6) and the sandboxed description frame (§11.3) may not be attributed to the extension, so
   the test doesn't rely on attribution: **every** request in the log must go to a host allowed for
   that test.
-- **Chromium's own background traffic is switched off** with its command-line switches (e.g.
-  `--disable-background-networking`, `--disable-component-update`); Playwright already passes some
-  of them. A **baseline run** — Chromium with the extension loaded and nothing done — must log zero
-  requests outside the fixture server; it proves the switches are enough. `[confirm in M1 which
-  switches are still needed]`
+- **Chromium's own background traffic is switched off** with its command-line switches.
+  Playwright already passes `--disable-background-networking`, `--disable-component-update` and
+  others; the first run (M1, Windows 11, 2026-12-11) needed one more, `--no-proxy-server`,
+  because Chromium's proxy auto-detection looked up the host `wpad` (V153). The switches live in
+  `tests/e2e/netlog.ts`. The fresh-install run (F0) doubles as the **baseline run** — Chromium
+  with the extension loaded and nothing done but the welcome page and a first panel — and must log
+  zero requests; it proves the switches are enough.
+- **A control run** has an extension page fetch a local test server and checks that the log
+  lists that request, so an empty log can't pass by mistake.
 
 ### 13.6 Interruption tests (resume)
 
@@ -1728,6 +1746,11 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - A decision with nothing to test — a choice of tool, such as D3 (React) — is listed in
   `docs/trace-exempt.md` with a reason. An exemption without a reason fails the check.
 - Proposed decisions are checked once they are agreed.
+- **Phase-in by milestone** (V150): `docs/trace-milestones.json` gives each flow (whose acceptance
+  items it covers) and each agreed decision the milestone that builds it, plus the milestone
+  reached. Items of later milestones are reported as "not built yet (Mx)" and don't fail the
+  check; once their milestone is reached, a missing tag fails it. So `check:trace` is in
+  `npm test` from M1.
 
 ## 14. Build and release
 
@@ -1923,7 +1946,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D55 | Our page marks (screenshot attribute, overlay host element) get random names per session | A fixed name tells any page that Store Scan is installed and working | Fixed `data-storescan-…` names | Agreed 2026-12-10 (review of §11) |
 | D56 | When the store access from the click ends, running jobs on that store pause; resume by clicking the icon on the store again or giving lasting access to that one store. Catalog JSON requests that any page may read go on (§12.3) | Chrome ends the access when the tab leaves the site or closes; scans take minutes | Asking for lasting store access on every scan (a prompt every time); letting requests fail and retry | Agreed 2026-12-10 (review of §12); F1 edge case applied in SRS v1.2 (§16, item 10); narrowed by the store matrix 2026-12-11 (SRS R202, V141) |
 | D57 | Site access is removed only when no running or paused job uses it and it isn't remembered; checked and removed under a lock | Chrome's permissions are shared by all jobs | Each job removing what it was granted | Agreed 2026-12-10 (review of §12) |
-| D58 | Every agreed decision and SRS acceptance item is tagged in a test or manual QA script; `check:trace` fails `npm test` otherwise | Rules could ship untested without anyone noticing | A review-time checklist | Agreed 2026-12-10 (review of §13) |
+| D58 | Every agreed decision and SRS acceptance item is tagged in a test or manual QA script; `check:trace` fails `npm test` otherwise, once the item's milestone is reached (V150) | Rules could ship untested without anyone noticing | A review-time checklist | Agreed 2026-12-10 (review of §13) |
 | D59 | A live check against the matrix stores, by hand before each release, from a browser page; never in CI or on a schedule | Recorded fixtures can't show Shopify's changes; automated runs would hit other businesses' stores repeatedly | A scheduled live check in CI | Agreed 2026-12-10 (review of §13) |
 | D60 | `@axe-core/playwright` for automated accessibility checks, tests only | B8's accessibility rules need a repeatable check; it never ships | Manual checks only | Agreed 2026-12-10 (review of §13) |
 | D61 | Release ZIPs come only from `npm run package`: empty `dist/`, release mode, test code removed by one build flag, output checked (test marker, source maps, permissions equal to B9) | Test-only access and stale files must never ship | Building by hand from a reused `dist/` | Agreed 2026-12-10 (review of §14) |
@@ -2010,13 +2033,13 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 
 | Check | Section | When |
 |---|---|---|
-| The copied validator files compile unchanged under our TypeScript settings | §3.1 | M1 |
+| The copied validator files compile unchanged under our TypeScript settings | §3.1 | M2 |
 | `tabs.connect` port closes on the page side when the panel closes, crashes or reloads | §4.3 | M0.5 test harness, with spike 18 |
 | The ISOLATED world can read a `blob:` URL the page created, and a ~27 MB base64 message passes over the port | §4.3, §4.4 | M4 |
-| Chrome's cap on one extension message is 64 MiB | §4.3 | M1 |
-| A helper from an older build is detected and stands down after an extension update | §4.4 | M1 |
-| A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M1 |
-| `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M1 |
+| Chrome's cap on one extension message is 64 MiB | §4.3 | M4 |
+| A helper from an older build is detected and stands down after an extension update | §4.4 | M4 |
+| A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M2 |
+| `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M2 |
 | What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
 | Width and height can be read from AVIF, HEIC and TIFF file headers before decoding | §9.5 | M4 |
@@ -2029,7 +2052,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | An empty `externally_connectable` blocks every other extension | §11.8 | M1 |
 | Vitest merges coverage from its Node and browser projects | §13.1 | M1 |
 | Puppeteer `triggerExtensionAction` opens the side panel | §13.2 | M1 |
-| A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M1 |
+| A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M2 |
 | Which Chromium switches leave a baseline run with zero outside requests | §13.5 | M1 |
 | Panel memory can be read through the DevTools protocol from Playwright | §13.8 | M2 |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
@@ -2190,3 +2213,13 @@ R numbers.
 | V146 | Spike 12: `products.json`'s `updated_at` is the time of the response | §6.2: updated date only from GraphQL, `[confirm in M2]`. **SRS R212.** |
 | V147 | Spikes 8–14: no JSON request from the panel was redirected; 6 of 12 product pages were, to the visitor's own market | §5.5 result recorded; D66 added; §6.1 `pageHtml` row; the §17 row is closed. **SRS R216.** |
 | V148 | Spikes 8, 10, 11 and 14, and the correction of R205 | SRS R208, R210, R211, R214 and R215 change no design text. |
+| V149 | M1 planning: the matrix has no password-protected store and no store that challenges on demand | §5.4: password markers from a development store we own, challenge markers from Cloudflare's challenge answer, both in the live check. **SRS R217.** |
+| V150 | M1 planning: `check:trace` would fail on every later milestone's items | §13.11: phase-in by milestone (`docs/trace-milestones.json`); D58 narrowed. |
+| V151 | M1 planning: 6 of the 13 §17 checks due in M1 concern later features | §17 and their `[confirm]` tags: 4 move to M2, 2 to M4. |
+| V152 | M1 planning: theme roles, the theme list and M1's scope | SRS R218–R220 change no design text; the job engine (§5) is built in M2. |
+| V153 | M1 slice A: the privacy test's first run listed `wpad`, Chromium's proxy auto-detection | §13.5: `--no-proxy-server` added and the `[confirm]` resolved; the fresh-install run doubles as the baseline; a control run proves the log catches an extension's own request. |
+| V154 | M1 slice A: `VersionError` can't say which version made the data | §7.3: "version X" comes from `data:madeBy` in `chrome.storage.local`, written whenever the database is created or upgraded; §7.1 lists it. |
+| V155 | M1 slice A: clean-up's once-an-hour rule needs its last run time where every panel can read it | §7.1: `cleanup:lastRunAt` in `chrome.storage.session`. |
+| V156 | M1 slice A: end-to-end tests run code in the page, and unit tests import `app` | §3.1: the node project adds the DOM type libraries. |
+| V157 | M1 slice A: §7.2's table said "auto id" for diagnostics against its own UUID rule, and named no indexes | §7.2: diagnostics keyed by `id` (a UUID); index names listed; `pinned` stored as 0 or 1. |
+| V158 | M1 slice A: `platform` may import only `shared`, so it can't hold settings to the schema in `core` | §12.1: `platform/settings.ts` stores raw values, `app/settings.ts` clamps them and runs the upgrades; `clamp` is named `clampSettings`. |

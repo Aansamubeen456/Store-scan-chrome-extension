@@ -1,0 +1,103 @@
+// IndexedDB schema version 1 (docs/DESIGN.md §7.2). Only the panel's start-up creates or upgrades
+// it (§7.3, D42); workers open exactly DB_VERSION afterwards.
+import type { DBSchema } from 'idb';
+import type { DiagnosticEntry } from '../shared/diagnostics';
+
+export const DB_NAME = 'storescan';
+export const DB_VERSION = 1;
+
+/** Rows whose shape is defined by a later milestone are typed loosely until then. */
+type LaterRow = Record<string, unknown>;
+
+export interface StoreScanDB extends DBSchema {
+  stores: {
+    key: string;
+    value: LaterRow & { storeKey: string };
+    indexes: { lastUsedAt: number; myshopifyDomain: string };
+  };
+  snapshots: {
+    key: string;
+    value: LaterRow & { id: string };
+    // `pinned` is stored as 0 or 1: IndexedDB can't index booleans.
+    indexes: { storeKindFinished: [string, string, number]; pinned: number; deleteAfter: number };
+  };
+  productRecords: { key: string; value: LaterRow & { hash: string } };
+  snapshotProducts: {
+    key: [string, string];
+    value: LaterRow & { snapshotId: string; productId: string };
+    indexes: { hash: string; snapshotFetchIndex: [string, number] };
+  };
+  collections: { key: [string, string]; value: LaterRow };
+  memberships: {
+    key: [string, string, string];
+    value: LaterRow;
+    indexes: { snapshotProduct: [string, string] };
+  };
+  jobs: {
+    key: string;
+    value: LaterRow & { id: string };
+    indexes: { state: string; storeKey: string };
+  };
+  jobItems: {
+    key: [string, number];
+    value: LaterRow;
+    indexes: { jobPart: [string, number]; jobStatus: [string, string] };
+  };
+  hostGrants: { key: string; value: LaterRow & { origin: string } };
+  // One row under the fixed key "active" (out-of-line key).
+  fingerprints: { key: string; value: LaterRow };
+  diagnostics: { key: string; value: DiagnosticEntry; indexes: { time: number } };
+  handles: { key: string; value: LaterRow & { name: string } };
+}
+
+export type StoreName =
+  | 'stores'
+  | 'snapshots'
+  | 'productRecords'
+  | 'snapshotProducts'
+  | 'collections'
+  | 'memberships'
+  | 'jobs'
+  | 'jobItems'
+  | 'hostGrants'
+  | 'fingerprints'
+  | 'diagnostics'
+  | 'handles';
+
+/** The tables and indexes version 1 creates — the §7.2 table, checked by an end-to-end test. */
+export const SCHEMA_V1: Record<
+  StoreName,
+  { keyPath: string | string[] | null; indexes: Record<string, string | string[]> }
+> = {
+  stores: {
+    keyPath: 'storeKey',
+    indexes: { lastUsedAt: 'lastUsedAt', myshopifyDomain: 'myshopifyDomain' },
+  },
+  snapshots: {
+    keyPath: 'id',
+    indexes: {
+      storeKindFinished: ['storeKey', 'kind', 'finishedAt'],
+      pinned: 'pinned',
+      deleteAfter: 'deleteAfter',
+    },
+  },
+  productRecords: { keyPath: 'hash', indexes: {} },
+  snapshotProducts: {
+    keyPath: ['snapshotId', 'productId'],
+    indexes: { hash: 'hash', snapshotFetchIndex: ['snapshotId', 'fetchIndex'] },
+  },
+  collections: { keyPath: ['snapshotId', 'collectionId'], indexes: {} },
+  memberships: {
+    keyPath: ['snapshotId', 'collectionId', 'productId'],
+    indexes: { snapshotProduct: ['snapshotId', 'productId'] },
+  },
+  jobs: { keyPath: 'id', indexes: { state: 'state', storeKey: 'storeKey' } },
+  jobItems: {
+    keyPath: ['jobId', 'seq'],
+    indexes: { jobPart: ['jobId', 'part'], jobStatus: ['jobId', 'status'] },
+  },
+  hostGrants: { keyPath: 'origin', indexes: {} },
+  fingerprints: { keyPath: null, indexes: {} },
+  diagnostics: { keyPath: 'id', indexes: { time: 'time' } },
+  handles: { keyPath: 'name', indexes: {} },
+};

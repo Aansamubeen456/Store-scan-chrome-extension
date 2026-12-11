@@ -1,0 +1,20 @@
+/* The welcome page uses the panel's custom properties (D17), on a page-width layout. */
+.welcome {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: calc(var(--space) * 3) var(--space);
+}
+
+.welcome h1 {
+  font-size: 1.5rem;
+  margin: 0 0 calc(var(--space) * 2);
+}
+
+.welcome h2 {
+  font-size: 1.1rem;
+  margin: calc(var(--space) * 2) 0 calc(var(--space) / 2);
+}
+
+.welcome li + li {
+  margin-top: calc(var(--space) / 2);
+}

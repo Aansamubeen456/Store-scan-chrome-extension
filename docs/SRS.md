@@ -1,11 +1,12 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.8 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.10 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
 spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applies spikes 8–14
-(R208–R216).
+(R208–R216); v1.9 sets M1's scope (R217–R220); v1.10 records when F0's opt-in question arrives
+(R221).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -13,7 +14,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -149,7 +150,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 ### F0 — Install and first run
 - **Trigger:** extension installed / updated.
 - **Steps:** on install open a local welcome page (no external URL) with the usage notice (B1), a
-  3-step how-to, and the opt-in question for app-list updates (F15; no answer = off). Default
+  3-step how-to, and the opt-in question for app-list updates (F15; no answer = off). The
+  question names the host the update comes from, so it arrives with F15 in M3; until then there
+  are no updates to opt in to and the setting stays off (R221). Default
   settings apply until changed; the bundled app list is stored, and any IndexedDB upgrade runs,
   the first time the panel opens (R174).
 - **Edge cases:** update with a new IndexedDB schema → run versioned migration; on failure keep old
@@ -245,8 +248,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   in **our theme list** (part of the fingerprint DB, F15) → official name, developer, Theme Store
   URL, latest known version, and the date we last checked that entry (`checkedAt`).
 - **Our theme list:** Shopify publishes no list of Theme Store ids, so we build and maintain it
-  ourselves (from matrix stores and Theme Store pages). Until an id is in the list, show the
-  reported name and the id, with no link.
+  ourselves (from matrix stores and Theme Store pages). An entry is added only when its id was
+  seen on a store next to its `schema_name`, and its official name, developer and latest version
+  were read from its Theme Store page, with that date as `checkedAt`. The first list ships in M1
+  with themes only; apps follow in M3 (R219). Until an id is in the list, show the reported name
+  and the id, with no link.
 - **Labels (the wording is part of the requirement):**
   | Situation | Label |
   |---|---|
@@ -255,7 +261,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Merchant's name ≠ `schema_name` | "Renamed copy: '<merchant's name>'" |
   | No Theme Store id | "Installed outside the Theme Store". Neutral on purpose: we never suggest a theme is unlicensed. |
   | No Theme Store id and no `schema_name` | "Custom theme (publishes no theme information)" |
-  | `role` is anything other than `main` | "Not the live theme (role: <role>)". Covers preview links and Shopify CLI development themes. Role names besides `main` to confirm in the store matrix. |
+  | `role` is anything other than `main` | "Not the live theme (role: <role>)" for `unpublished`, `development` and `demo`; "Not the live theme" for any other role — `archived`, `locked` (Shopify's word for an unlicensed theme) or one we don't know — so a label never hints at licensing. Covers preview links and Shopify CLI development themes. Role names from Shopify's `ThemeRole` list (R218). |
   | Every theme result | Footnote "Theme served to this browser" — theme A/B testing apps can show different visitors different themes. |
   | Headless (S4) | "Headless — no Online Store theme" |
 - **Update available:** "vX → vY" only when our entry's `checkedAt` is within the last 60 days;
@@ -1423,6 +1429,11 @@ max 1 MB, 7 days.
 | R214 | Spike 14: a language prefix translates titles, never handles; translated Arabic titles came wrapped in invisible characters | F6 translated stores answered; F7 search ignores invisible format characters; F8 writes titles as received and counts those with the characters. B13 answered. |
 | R215 | Spikes 8–14: 7 stores set `Shopify.country` to their own country (`JP`, `CA`, `AE`, `AU`, `GB`), so R205 was too strong | F2: "Market country for this visit". Corrects R205. |
 | R216 | Spikes 8–14: no JSON request from the panel was redirected; 6 of 12 product pages were, to the visitor's own market | F4 step 7 and F7b request HTML pages under the viewing prefix; a page that still redirects is reported, never followed. |
+| R217 | M1 planning: no public password-protected store was found, and no store challenges us on demand | B13 M1 "done when": S5 on a development store we own (matrix row 6); S6 on hand-made test pages. |
+| R218 | M1 planning: Shopify's theme roles include `locked` (an unlicensed theme) and `archived` | F3 names the role only for `unpublished`, `development` and `demo`. |
+| R219 | M1 planning: the theme list had no rule for adding an entry | F3: an entry needs its id seen on a store with its `schema_name` and its Theme Store page read, dated; M1 ships themes only. |
+| R220 | M1 planning: F2's revisit needs saved profiles; F0–F3 need no jobs | B13: M1 adds F0, the v1 database, the history setting and saved profiles; the job engine, and resuming a job paused under an older version, move to M2. |
+| R221 | M1 slice A: F0's opt-in question must name the update host, which is chosen in M3 | F0 and B13: the welcome page ships in M1 without the question; it arrives with F15 in M3, and until then the setting stays off. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1430,9 +1441,9 @@ max 1 MB, 7 days.
 |---|---|---|
 | M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats) | User approves |
 | M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
-| M1 | Skeleton, side panel, F1 connect, F2 profile, F3 theme | All page states S0–S6 shown correctly on matrix stores |
-| M2 | F5 catalog, F6 collections, F7 browser, F8 CSV/JSON export | Exports validate + re-import on aansa-dev |
-| M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
+| M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
+| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, F6 collections, F7 browser, F8 CSV/JSON export | Exports validate + re-import on aansa-dev |
+| M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
 | M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |
 | M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |

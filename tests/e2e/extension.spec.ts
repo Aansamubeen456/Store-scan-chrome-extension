@@ -1,29 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium, expect, test as base, type BrowserContext, type Worker } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { extensionIdFromKey, type Manifest } from '../../scripts/manifest';
-
-const dist = resolve('dist');
-
-// Playwright can't open the real side panel, so the panel page is opened as a tab (§13.2).
-const test = base.extend<{ context: BrowserContext; serviceWorker: Worker; extensionId: string }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
-  context: async ({}, use) => {
-    const context = await chromium.launchPersistentContext('', {
-      channel: 'chromium',
-      args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
-    });
-    await use(context);
-    await context.close();
-  },
-  serviceWorker: async ({ context }, use) => {
-    const [running] = context.serviceWorkers();
-    await use(running ?? (await context.waitForEvent('serviceworker')));
-  },
-  extensionId: async ({ serviceWorker }, use) => {
-    await use(new URL(serviceWorker.url()).host);
-  },
-});
+import { dist, pageUrl, test } from './extension';
 
 test('[D22] the extension loads with the ID fixed by its manifest key', async ({ extensionId }) => {
   const manifest = JSON.parse(readFileSync(resolve(dist, 'manifest.json'), 'utf8')) as Manifest;
@@ -41,7 +20,7 @@ test('[F1] a panel without a click shows "click the icon" (S1)', async ({
   extensionId,
 }) => {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/panel/index.html`);
+  await page.goto(pageUrl(extensionId, 'panel/index.html'));
   await expect(page.getByRole('heading', { name: 'Store Scan' })).toBeVisible();
   await expect(page.getByText('Click the Store Scan icon to connect this page.')).toBeVisible();
 });
@@ -52,7 +31,7 @@ test('[D12] the panel follows the stored hand-off and later messages for its win
   extensionId,
 }) => {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/panel/index.html`);
+  await page.goto(pageUrl(extensionId, 'panel/index.html'));
   const windowId = await page.evaluate(async () => (await chrome.windows.getCurrent()).id);
   expect(windowId).toBeDefined();
 
@@ -67,10 +46,16 @@ test('[D12] the panel follows the stored hand-off and later messages for its win
 
   // Then a message to the open panel. One for another window is ignored.
   await serviceWorker.evaluate((id) => {
-    void chrome.runtime.sendMessage({ type: 'connect', tabId: 99, windowId: id + 1000, at: 2 });
+    void chrome.runtime.sendMessage({
+      v: 1,
+      type: 'connect',
+      tabId: 99,
+      windowId: id + 1000,
+      at: 2,
+    });
   }, windowId as number);
   await serviceWorker.evaluate((id) => {
-    void chrome.runtime.sendMessage({ type: 'connect', tabId: 42, windowId: id, at: 3 });
+    void chrome.runtime.sendMessage({ v: 1, type: 'connect', tabId: 42, windowId: id, at: 3 });
   }, windowId as number);
   await expect(page.getByText('Tab 42.', { exact: false })).toBeVisible();
   await expect(page.getByText('Tab 99.', { exact: false })).toHaveCount(0);

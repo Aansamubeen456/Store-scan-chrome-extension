@@ -15,7 +15,7 @@ describe('[D12] click hand-off from the service worker to the panel', () => {
 
   it('accepts a well-formed hand-off and message', () => {
     expect(isConnectHandoff(handoff)).toBe(true);
-    expect(isConnectMessage({ type: 'connect', ...handoff })).toBe(true);
+    expect(isConnectMessage({ v: 1, type: 'connect', ...handoff })).toBe(true);
   });
 
   it.each([
@@ -30,7 +30,12 @@ describe('[D12] click hand-off from the service worker to the panel', () => {
   });
 
   it('refuses a message of another type', () => {
-    expect(isConnectMessage({ type: 'other', ...handoff })).toBe(false);
+    expect(isConnectMessage({ v: 1, type: 'other', ...handoff })).toBe(false);
+  });
+
+  it('refuses a message from another protocol version (an older build, §4.3)', () => {
+    expect(isConnectMessage({ type: 'connect', ...handoff })).toBe(false);
+    expect(isConnectMessage({ v: 2, type: 'connect', ...handoff })).toBe(false);
   });
 
   it('keeps the newer hand-off whichever arrives first', () => {

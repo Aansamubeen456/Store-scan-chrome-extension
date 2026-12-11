@@ -1,4 +1,5 @@
 // The hand-off from the service worker to the side panel after a click (docs/DESIGN.md §4.2).
+import { PROTOCOL_VERSION } from './protocol';
 
 /** Which tab the user clicked, in which window, and when. */
 export interface ConnectHandoff {
@@ -8,6 +9,7 @@ export interface ConnectHandoff {
 }
 
 export interface ConnectMessage extends ConnectHandoff {
+  v: typeof PROTOCOL_VERSION;
   type: 'connect';
 }
 
@@ -32,7 +34,10 @@ export function isConnectHandoff(value: unknown): value is ConnectHandoff {
 }
 
 export function isConnectMessage(value: unknown): value is ConnectMessage {
-  return isConnectHandoff(value) && (value as { type?: unknown }).type === 'connect';
+  if (!isConnectHandoff(value)) return false;
+  const record = value as unknown as Record<string, unknown>;
+  // A message from another build (after an extension update) is dropped (§4.3).
+  return record.v === PROTOCOL_VERSION && record.type === 'connect';
 }
 
 /** The newer of two hand-offs: a message and the stored value can arrive in either order. */

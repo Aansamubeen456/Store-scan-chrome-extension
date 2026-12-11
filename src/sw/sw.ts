@@ -1,11 +1,19 @@
-// Service worker: opens the panel and adds the menu item — nothing else (docs/DESIGN.md §4.1, D30).
+// Service worker: opens the panel, adds the menu item and opens the welcome page on install —
+// nothing else (docs/DESIGN.md §4.1, D30).
 // It holds no state, fetches no store data and never listens for outside messages (§11.8, D54).
 import { connectKey, type ConnectHandoff, type ConnectMessage } from '../shared/connect';
+import { PROTOCOL_VERSION } from '../shared/protocol';
 import { STRINGS } from '../shared/strings';
 
 const MENU_ID = 'storescan-connect';
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
+  // F0: a fresh install opens the local welcome page — no outside address (D30).
+  if (details.reason === chrome.runtime.OnInstalledReason.INSTALL) {
+    void chrome.tabs.create({ url: chrome.runtime.getURL('welcome/index.html') }).catch(() => {
+      // The welcome page can be opened again from the panel's About section (F14).
+    });
+  }
   // Menu items are dropped when the extension updates or reloads, so they are created again here.
   void chrome.contextMenus.removeAll().then(() => {
     chrome.contextMenus.create(
@@ -33,7 +41,7 @@ function connect(tab: chrome.tabs.Tab): void {
   });
 
   const handoff: ConnectHandoff = { tabId, windowId: tab.windowId, at: Date.now() };
-  const message: ConnectMessage = { type: 'connect', ...handoff };
+  const message: ConnectMessage = { v: PROTOCOL_VERSION, type: 'connect', ...handoff };
   void chrome.storage.session
     .set({ [connectKey(tab.windowId)]: handoff })
     .then(() => chrome.runtime.sendMessage(message))

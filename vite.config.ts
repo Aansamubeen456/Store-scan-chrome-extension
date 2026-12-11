@@ -36,6 +36,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         panel: fromRoot('src/panel/index.html'),
+        welcome: fromRoot('src/welcome/index.html'),
         sw: fromRoot('src/sw/sw.ts'),
       },
       output: {

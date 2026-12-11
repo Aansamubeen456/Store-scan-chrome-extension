@@ -1,0 +1,35 @@
+// Small values that aren't settings and must be readable before the database opens.
+
+/**
+ * `chrome.storage.local` key holding the Store Scan version that last created or upgraded the
+ * database. An older version that can't open newer data reads it to name the version it needs
+ * (docs/DESIGN.md §7.3, D62): IndexedDB itself refuses to open, so the answer can't live there.
+ */
+const DATA_MADE_BY_KEY = 'data:madeBy';
+
+export function extensionVersion(): string {
+  const manifest = chrome.runtime.getManifest();
+  return manifest.version_name ?? manifest.version;
+}
+
+export async function recordDataMadeBy(): Promise<void> {
+  await chrome.storage.local.set({ [DATA_MADE_BY_KEY]: extensionVersion() });
+}
+
+/** The version that made the data, if it recorded one in a form we accept. */
+export async function readDataMadeBy(): Promise<string | null> {
+  const value: unknown = (await chrome.storage.local.get(DATA_MADE_BY_KEY))[DATA_MADE_BY_KEY];
+  return typeof value === 'string' && /^\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]{1,40})?$/.test(value)
+    ? value
+    : null;
+}
+
+/** A number kept in memory for this browser session only (`chrome.storage.session`). */
+export async function readSessionNumber(key: string): Promise<number | null> {
+  const value: unknown = (await chrome.storage.session.get(key))[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export async function writeSessionNumber(key: string, value: number): Promise<void> {
+  await chrome.storage.session.set({ [key]: value });
+}

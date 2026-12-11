@@ -1,0 +1,59 @@
+// The diagnostics log's entries and their checks (docs/DESIGN.md §11.7, SRS F14). Plain types and
+// functions, so the database layer and tests can use them. The log takes only our own codes and
+// fixed details — never response bodies, page content, product data, cookies or headers.
+
+export type DiagnosticArea = 'startup' | 'db' | 'settings';
+
+/** Every code the log accepts. A new code is added here, so the log never takes free text. */
+export const DIAGNOSTIC_CODES = [
+  'db.newer-data',
+  'db.blocked',
+  'db.closed-for-upgrade',
+  'db.closed-by-browser',
+  'settings.newer',
+  'startup.failed',
+  'cleanup.failed',
+] as const;
+export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
+
+export interface DiagnosticInput {
+  area: DiagnosticArea;
+  code: DiagnosticCode;
+  /** Only for Shopify store work (F1–F8); image and screenshot work never names a site. */
+  storeDomain?: string;
+  /** An error's name (see `errorName`) — never its message, which may quote the page. */
+  detail?: string;
+}
+
+export interface DiagnosticEntry extends DiagnosticInput {
+  id: string;
+  time: number;
+}
+
+/** `TypeError`, `QuotaExceededError`… Anything that isn't a plain name becomes `Error`. */
+export function errorName(error: unknown): string {
+  const name: unknown =
+    typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
+  return typeof name === 'string' && /^[A-Za-z]{1,60}$/.test(name) ? name : 'Error';
+}
+
+const HOST = /^(?=.{1,253}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+
+/** The entry as stored, or null when any part isn't ours to log. */
+export function toDiagnosticEntry(
+  input: DiagnosticInput,
+  now: number,
+  id: string,
+): DiagnosticEntry | null {
+  if (!(DIAGNOSTIC_CODES as readonly string[]).includes(input.code)) return null;
+  const entry: DiagnosticEntry = { id, time: now, area: input.area, code: input.code };
+  if (input.storeDomain !== undefined) {
+    if (!HOST.test(input.storeDomain)) return null;
+    entry.storeDomain = input.storeDomain;
+  }
+  if (input.detail !== undefined) {
+    if (!/^[A-Za-z]{1,60}$/.test(input.detail)) return null;
+    entry.detail = input.detail;
+  }
+  return entry;
+}

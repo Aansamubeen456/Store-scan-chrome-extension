@@ -14,12 +14,14 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
+    "test": "vitest run && node scripts/check-trace.ts",
+    "check:trace": "node scripts/check-trace.ts",
     "e2e": "vite build && playwright test",
     "spikes": "playwright test -c spikes"
   },
   "dependencies": {
     "@zip.js/zip.js": "2.25.1",
+    "idb": "8.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
