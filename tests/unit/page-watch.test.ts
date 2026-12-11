@@ -1,7 +1,9 @@
-// The panel's page watcher with Chrome replaced (SRS F1; docs/DESIGN.md §4.2): which tab it reads,
-// when, and which answers it drops.
+// The panel's page watcher with Chrome and the network replaced (SRS F1, B5; docs/DESIGN.md §4.2):
+// which tab it reads, when, which answers it drops, and when it asks the store.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watchPage, type PageState, type PageWatch } from '../../src/app/page';
+import type { StoreRequestOptions } from '../../src/app/net';
+import type { Outcome } from '../../src/core/net/limiter';
 import type { ConnectHandoff } from '../../src/shared/connect';
 import type { ProbeOutcome } from '../../src/platform/probe';
 import type { TabEvents, TabStatus } from '../../src/platform/tabs';
@@ -13,6 +15,8 @@ const chrome = vi.hoisted(() => ({
   onHandoff: null as ((handoff: ConnectHandoff) => void) | null,
   probe: vi.fn<(tabId: number, timeoutMs: number) => Promise<ProbeOutcome>>(),
   log: vi.fn(),
+  request: vi.fn<(url: string, options: StoreRequestOptions) => Promise<Outcome>>(),
+  onOnline: null as (() => void) | null,
 }));
 
 vi.mock('../../src/platform/tabs', () => ({
@@ -38,6 +42,20 @@ vi.mock('../../src/platform/connect', () => ({
   },
 }));
 vi.mock('../../src/platform/diagnostics', () => ({ logDiagnostic: chrome.log }));
+vi.mock('../../src/app/net', () => ({
+  storeRequest: (url: string, options: StoreRequestOptions) => chrome.request(url, options),
+}));
+vi.mock('../../src/platform/online', () => ({
+  isOnline: () => true,
+  whenOnline: (onOnline: () => void) => {
+    chrome.onOnline = onOnline;
+    return () => {
+      chrome.onOnline = null;
+    };
+  },
+}));
+
+const META = { name: 'Fixture Shop', myshopify_domain: 'shop1.myshopify.com', currency: 'EUR' };
 
 const storePage = (tabId: number): ProbeOutcome => ({
   kind: 'read',
@@ -58,7 +76,7 @@ let states: PageState[];
 let watch: PageWatch;
 const last = (): PageState | undefined => states.at(-1);
 const shopOf = (state: PageState | undefined): string | null =>
-  state?.kind === 'read' && state.reading.kind === 'shopify' ? state.reading.shop : null;
+  state?.kind === 'store' && state.status.kind === 'checked' ? state.reading.shop : null;
 
 beforeEach(() => {
   chrome.active = 1;
@@ -66,6 +84,9 @@ beforeEach(() => {
   chrome.probe.mockReset();
   chrome.probe.mockImplementation((tabId) => Promise.resolve(storePage(tabId)));
   chrome.log.mockReset();
+  chrome.request.mockReset();
+  chrome.request.mockResolvedValue({ kind: 'json', value: META, poweredBy: 'Shopify' });
+  chrome.onOnline = null;
   states = [];
 });
 
@@ -202,6 +223,120 @@ describe('watchPage', () => {
     // No status event: the once-a-second check finds it.
     await vi.advanceTimersByTimeAsync(1_000);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
+  });
+
+  it('[F1] asks a store page’s /meta.json once, with no cookies, and shows S3', async () => {
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
+    expect(states.map((state) => state.kind)).toEqual(['reading', 'store', 'store']);
+    expect(chrome.request).toHaveBeenCalledTimes(1);
+    const [url, options] = chrome.request.mock.calls[0] ?? [];
+    expect(url).toBe('https://shop1.example/meta.json');
+    expect(options?.expect).toBe('json');
+    const final = last();
+    expect(final?.kind === 'store' && final.status).toEqual({
+      kind: 'checked',
+      check: {
+        state: 'online',
+        meta: { name: 'Fixture Shop', myshopifyDomain: 'shop1.myshopify.com', currency: 'EUR' },
+        problem: null,
+        warnings: [],
+      },
+    });
+  });
+
+  it('[F1] no request for a page without a Shopify signal (S2)', async () => {
+    chrome.probe.mockResolvedValue({
+      kind: 'read',
+      value: { v: 1, origin: 'https://blog.example', path: '/', resources: [], shopDomains: [] },
+    });
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() =>
+      expect(last()).toEqual({
+        kind: 'read',
+        tabId: 1,
+        reading: { kind: 'not-shopify', truncated: false },
+      }),
+    );
+    expect(chrome.request).not.toHaveBeenCalled();
+  });
+
+  it('[P4] moving around a store reuses its check; a click and "Try again" ask afresh', async () => {
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
+    chrome.events?.status(1, 'complete');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chrome.probe).toHaveBeenCalledTimes(2);
+    expect(chrome.request).toHaveBeenCalledTimes(1);
+    chrome.onHandoff?.({ tabId: 1, windowId: 7, at: Date.now() + 1 });
+    await vi.waitFor(() => expect(chrome.request).toHaveBeenCalledTimes(2));
+    watch.recheck();
+    await vi.waitFor(() => expect(chrome.request).toHaveBeenCalledTimes(3));
+  });
+
+  it('[F1] shows the wait the store asked for, then its state', async () => {
+    let answer: (outcome: Outcome) => void = () => undefined;
+    chrome.request.mockImplementationOnce((_url, options) => {
+      options.onWait?.('limited', 1_000);
+      return new Promise<Outcome>((resolve) => (answer = resolve));
+    });
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() =>
+      expect(last()?.kind === 'store' && last()).toMatchObject({
+        status: { kind: 'checking', wait: { reason: 'limited', until: 1_000 } },
+      }),
+    );
+    answer({ kind: 'paused', until: 9_000 });
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({
+        status: {
+          kind: 'checked',
+          check: { state: 'limited', reason: 'rate-limited', until: 9_000 },
+        },
+      }),
+    );
+  });
+
+  it('[F1] offline: says so, and checks again by itself once back online', async () => {
+    chrome.request.mockResolvedValueOnce({ kind: 'offline' });
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({
+        status: { kind: 'checked', check: { state: 'unchecked', reason: 'offline' } },
+      }),
+    );
+    expect(chrome.onOnline).not.toBeNull();
+    chrome.onOnline?.();
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({ status: { kind: 'checked', check: { state: 'online' } } }),
+    );
+    expect(chrome.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('[F1] stops the check of a page it left', async () => {
+    let signal: AbortSignal | undefined;
+    chrome.request.mockImplementationOnce((_url, options) => {
+      signal = options.signal;
+      return new Promise<Outcome>(() => undefined);
+    });
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    chrome.events?.activated(2);
+    await vi.waitFor(() => expect(shopOf(last())).toBe('shop2.myshopify.com'));
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('[F2] a changed /meta.json format is logged by code and host only', async () => {
+    chrome.request.mockResolvedValueOnce({ kind: 'unexpected-answer' });
+    watch = watchPage((state) => states.push(state));
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({
+        status: { kind: 'checked', check: { state: 'online', meta: null, problem: 'changed' } },
+      }),
+    );
+    expect(chrome.log.mock.calls).toEqual([
+      [{ area: 'store', code: 'meta.changed', storeDomain: 'shop1.example' }],
+    ]);
   });
 
   it('[D35] a click after the panel opened connects to that tab; older or repeated ones do not', async () => {

@@ -1,9 +1,12 @@
-// One view per page state (SRS B5, F1, F2 special cases). Page-supplied text is shown as plain text
-// only — React escapes it — never as HTML (F2).
-import type { PageState } from '../../app/page';
+// One view per page state (SRS B5, F1, F2 special cases). Page-supplied and store-supplied text is
+// shown as plain text only — React escapes it — never as HTML (F2).
+import type { PageState, StoreStatus } from '../../app/page';
 import { SHOPIFY_SIGNALS, type PageReading } from '../../core/page/classify';
+import type { StoreCheck } from '../../core/shopify/store-check';
 import { STRINGS } from '../../shared/strings';
 import { Message } from './Message';
+
+type StoreState = Extract<PageState, { kind: 'store' }>;
 
 function SignalList({ signals }: { signals: readonly (keyof typeof STRINGS.signal)[] }) {
   return (
@@ -15,7 +18,7 @@ function SignalList({ signals }: { signals: readonly (keyof typeof STRINGS.signa
   );
 }
 
-function ReadingView({ reading }: { reading: PageReading }) {
+function ReadingView({ reading }: { reading: Extract<PageState, { kind: 'read' }>['reading'] }) {
   switch (reading.kind) {
     case 'pdf':
       return <Message text={STRINGS.restricted} detail={STRINGS.restrictedPdf} />;
@@ -42,20 +45,115 @@ function ReadingView({ reading }: { reading: PageReading }) {
           <p className="panel__muted">{STRINGS.topFrameOnly}</p>
         </>
       );
-    case 'shopify':
+  }
+}
+
+/** What the page showed: the store's address and the signals found (the evidence, P1). */
+function Evidence({ reading }: { reading: Extract<PageReading, { kind: 'shopify' }> }) {
+  return (
+    <>
+      {reading.shop ? <p>{STRINGS.shopifyShop(reading.shop)}</p> : null}
+      <p>{STRINGS.signalsFound}</p>
+      <SignalList signals={reading.signals} />
+      {reading.truncated ? <p className="panel__muted">{STRINGS.partialReading}</p> : null}
+    </>
+  );
+}
+
+const timeOf = (at: number): string =>
+  new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function TryAgain({ onRecheck }: { onRecheck(): void }) {
+  return (
+    <button type="button" onClick={onRecheck}>
+      {STRINGS.storeTryAgain}
+    </button>
+  );
+}
+
+function CheckView({
+  check,
+  state,
+  onRecheck,
+}: {
+  check: StoreCheck;
+  state: StoreState;
+  onRecheck(): void;
+}) {
+  switch (check.state) {
+    case 'online':
       return (
         <>
-          <h2 className="panel__heading">{STRINGS.shopifyFound[reading.strength]}</h2>
-          {reading.shop ? <p>{STRINGS.shopifyShop(reading.shop)}</p> : null}
-          <p>{STRINGS.signalsFound}</p>
-          <SignalList signals={reading.signals} />
-          <p className="panel__muted">{STRINGS.shopifyNext}</p>
+          <h2 className="panel__heading">{STRINGS.storeOnline}</h2>
+          <Evidence reading={state.reading} />
+          {check.problem ? (
+            <Message
+              text={STRINGS.storeDetailsMissing[check.problem]}
+              detail={STRINGS.storeDetailsFromPage}
+            />
+          ) : null}
+          <p className="panel__muted">{STRINGS.storeNext}</p>
+        </>
+      );
+    case 'headless':
+      return (
+        <>
+          <h2 className="panel__heading">
+            {STRINGS.storeHeadless[check.confirmed ? 'confirmed' : 'possible']}
+          </h2>
+          <p className="panel__muted">{STRINGS.storeHeadlessDetail}</p>
+          <Evidence reading={state.reading} />
+        </>
+      );
+    case 'password':
+      return <h2 className="panel__heading">{STRINGS.storePassword}</h2>;
+    case 'limited':
+      return (
+        <>
+          <h2 className="panel__heading">{STRINGS.storeLimited}</h2>
+          <Message
+            text={STRINGS.storeLimitedReason[check.reason]}
+            detail={
+              check.until === null ? undefined : STRINGS.storeLimitedUntil(timeOf(check.until))
+            }
+          />
+          <TryAgain onRecheck={onRecheck} />
+        </>
+      );
+    case 'redirected':
+      return <Message text={STRINGS.storeRedirected} />;
+    case 'unchecked':
+      return (
+        <>
+          <Message text={STRINGS.storeUnchecked[check.reason]} />
+          {check.reason === 'offline' ? null : <TryAgain onRecheck={onRecheck} />}
         </>
       );
   }
 }
 
-export function PageView({ state, onScanAnyway }: { state: PageState; onScanAnyway(): void }) {
+function StoreView({ state, onRecheck }: { state: StoreState; onRecheck(): void }) {
+  const status: StoreStatus = state.status;
+  if (status.kind === 'checking') {
+    return (
+      <Message
+        text={STRINGS.checking}
+        detail={status.wait === null ? undefined : STRINGS.checkingWait[status.wait.reason]}
+      />
+    );
+  }
+  return <CheckView check={status.check} state={state} onRecheck={onRecheck} />;
+}
+
+export function PageView({
+  state,
+  onScanAnyway,
+  onRecheck,
+}: {
+  state: PageState;
+  onScanAnyway(): void;
+  onRecheck(): void;
+}) {
   switch (state.kind) {
     case 'starting':
     case 'reading':
@@ -83,5 +181,7 @@ export function PageView({ state, onScanAnyway }: { state: PageState; onScanAnyw
       return <Message text={STRINGS.unreadable} detail={STRINGS.tryAgain} />;
     case 'read':
       return <ReadingView reading={state.reading} />;
+    case 'store':
+      return <StoreView state={state} onRecheck={onRecheck} />;
   }
 }

@@ -25,14 +25,46 @@ export const STRINGS = {
   buyButtonShop: (shop: string): string => `Linked store: ${shop}`,
   shopifyAdmin: 'This is the Shopify admin. Open the storefront to scan.',
   themeEditor: 'You’re in the theme editor. Open the storefront to scan.',
-  shopifyFound: {
-    store: 'Shopify store',
-    headless: 'Shopify store without Shopify’s online store pages (headless)',
-    possible: 'Possibly a Shopify store',
-  },
   shopifyShop: (shop: string): string => `Store address: ${shop}`,
   signalsFound: 'Signals found:',
-  shopifyNext: 'Checking the store with Shopify is the next build step.',
+  // Store checks: one `/meta.json` request decides S3–S6 (SRS B5, F1 step 2c; DESIGN §5.4, §5.5).
+  checking: 'Checking the store…',
+  checkingWait: {
+    limited: 'The store asked Store Scan to wait. Trying again shortly.',
+    retry: 'The store didn’t answer. Trying again shortly.',
+  },
+  storeOnline: 'Shopify online store',
+  storeDetailsMissing: {
+    'not-available': 'The store doesn’t share its details (/meta.json isn’t there).',
+    refused: 'The store refused the request for its details.',
+    changed: 'The store’s details came back in a format Store Scan doesn’t know.',
+    'unexpected-page': 'The store answered the request for its details with a web page.',
+    moved: 'The store sent the request for its details to another address.',
+  },
+  storeDetailsFromPage: 'Its profile will use what the page shows.',
+  storeNext: 'The store profile is the next build step.',
+  storeHeadless: {
+    confirmed: 'Shopify store without Shopify’s online store pages (headless)',
+    possible: 'Possibly a Shopify store without Shopify’s online store pages',
+  },
+  storeHeadlessDetail: 'Shopify’s online store data isn’t available on this site.',
+  storePassword: 'This store is password-protected or login-only. Nothing to scan.',
+  storeLimited: 'The store is limiting automated requests.',
+  storeLimitedReason: {
+    challenge: 'It answered with a check meant for people (a challenge page).',
+    blocked: 'It turned Store Scan’s request away.',
+    'rate-limited': 'It asked Store Scan to wait.',
+  },
+  storeLimitedUntil: (time: string): string => `Try again after ${time}.`,
+  storeRedirected:
+    'This store sends our requests to another address. Open the store at the address you want to scan, then click the Store Scan icon.',
+  storeUnchecked: {
+    offline: 'You’re offline. Store Scan will check the store when you’re back online.',
+    failed: 'Store Scan couldn’t reach the store.',
+    'too-large': 'The store’s answer was too large to read.',
+    cancelled: 'The check was stopped.',
+  },
+  storeTryAgain: 'Try again',
   signal: {
     'store-object': 'Shopify’s storefront object (Shopify.shop)',
     oxygen: 'Files from Shopify’s Oxygen hosting',

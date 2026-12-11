@@ -1,12 +1,13 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.11 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.12 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
 spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applies spikes 8–14
 (R208–R216); v1.9 sets M1's scope (R217–R220); v1.10 records when F0's opt-in question arrives
-(R221); v1.11 applies what M1 slice B found while building the page states (R222–R228).
+(R221); v1.11 applies what M1 slice B found while building the page states (R222–R228); v1.12
+applies what M1 slice C found while building the store check (R229–R232).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -135,10 +136,10 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, Chrome's error pages, file:// without access, a blank tab). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. **A PDF is not refused** (spike 7, R186): the probe runs in the tab's top document, so the probe reports the document's type and `application/pdf` also means S0. **A blank tab is refused in the same words as a page without access** (checked 2026-12-11), so a page is also S0 when the probe is still refused right after a click on it, once it has loaded: the click gave all the access Chrome allows (R225). | "This page can't be scanned." Image tools disabled. |
 | S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
-| S3 Shopify online store | Shopify signals + `/meta.json` OK | All features. |
+| S3 Shopify online store | `Shopify.shop` on the page + `/meta.json` answers with the store's details. **Also S3** when, on such a page, `/meta.json` is missing, refused (a 403 without challenge markers), changed (JSON without any known key) or an unexpected page: the panel says which, and the profile comes from the page (F2 edge case "`/meta.json` 404"; R230). | All features. |
 | S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
-| S5 Shopify, password/closed | Redirect to `/password`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login | "Store is password-protected / login-only. Nothing to scan." No bypass. |
-| S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later. |
+| S5 Shopify, password/closed | `/meta.json` redirects while the tab itself shows `/password` (also under a market prefix): Chrome hides where a redirect points, so the tab's own path tells (R231) `[confirm on the development store, matrix row 6]`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
+| S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
 
 ---
 
@@ -171,7 +172,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   2. Classify page state S0–S6 (B5), **probe first, network second**:
      a. Inject the MAIN-world probe (F2 step 1). If Chrome refuses → S0 or S1 from the error (B5).
      b. Probe finds no Shopify signal → S2, with **no request to the site**.
-     c. Probe finds any Shopify signal → one `/meta.json` call decides S3 / S4 / S5 / S6.
+     c. Probe finds any Shopify signal → one `/meta.json` call decides S3 / S4 / S5 / S6. The
+        answer is kept for that site while the panel is open (up to 20 sites), so moving around
+        a store doesn't ask it again (P4); a click on the icon, "Scan anyway" or "Try again" asks
+        afresh, and a check that couldn't be made (offline, failed) is never kept (R229).
+        Offline → checked again by itself when Chrome is back online (R232).
   3. Show the matching panel view.
   4. Panel listens to `tabs.onActivated` / `tabs.onUpdated`: same-origin navigation keeps the
      session; another origin or another tab without a grant → S1 "Click the icon to connect".
@@ -1445,6 +1450,10 @@ max 1 MB, 7 days.
 | R226 | M1 slice B: Shopify's consent API on `window.Shopify` holds visitor tokens | F2 step 1: its presence is a signal; the probe never reads inside it. |
 | R227 | M1 slice B: `Shopify.currency.rate` is a string on a live store | F2 step 1 records it. |
 | R228 | M1 slice B: measured how activeTab behaves while a page loads | F1: a once-a-second status check while waiting; a click in the first moments of a page load loses its access, and the panel says to click again. |
+| R229 | M1 slice C: moving around a store would ask `/meta.json` again on every page | F1 step 2c: the answer is kept per site while the panel is open (up to 20 sites); a click, "Scan anyway" or "Try again" asks afresh; a check that couldn't be made is never kept. |
+| R230 | M1 slice C: a store page whose `/meta.json` is missing, refused or changed had no state | B5 S3: still S3, with the reason shown; the profile comes from the page (F2 edge case). |
+| R231 | M1 slice C: `redirect: "manual"` hides a redirect's target, so "a redirect to `/password`" can't be seen | B5 S5: a redirect while the tab itself shows `/password`; any other redirect gets DESIGN §5.5's message, or S4 on a headless page. To confirm on the development store. |
+| R232 | M1 slice C: "offer retry later" and being offline had no defined behaviour for the store check | B5 S6: a "Try again" button that waits out a running 429 wait; F1 step 2c: offline → checked again by itself when Chrome is back online. |
 
 ## B13. Milestones (after SRS sign-off)
 

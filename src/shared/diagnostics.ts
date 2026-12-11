@@ -2,7 +2,7 @@
 // functions, so the database layer and tests can use them. The log takes only our own codes and
 // fixed details — never response bodies, page content, product data, cookies or headers.
 
-export type DiagnosticArea = 'startup' | 'db' | 'settings' | 'page';
+export type DiagnosticArea = 'startup' | 'db' | 'settings' | 'page' | 'store';
 
 /** Every code the log accepts. A new code is added here, so the log never takes free text. */
 export const DIAGNOSTIC_CODES = [
@@ -15,6 +15,8 @@ export const DIAGNOSTIC_CODES = [
   'cleanup.failed',
   'probe.timeout',
   'probe.malformed',
+  // A store's `/meta.json` answered in a format we don't know (docs/DESIGN.md §6.7).
+  'meta.changed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

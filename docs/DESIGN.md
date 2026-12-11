@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.9 · **Date:** 2026-12-11 · **Implements:** SRS v1.11
+**Version:** 1.10 · **Date:** 2026-12-11 · **Implements:** SRS v1.12
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -8,7 +8,7 @@ then a consistency check of §15–§17 (V113–V117). All decisions D1–D66 ar
 D36; D65 and D66 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, and M1 slice B in V159–V165.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, and M1 slice C in V166–V174.
 
 ---
 
@@ -190,7 +190,26 @@ accepts their extensionless imports `[confirm at M2]`.
    tab or frame → follow the window's active tab; any other refusal → **S1** (B5, V161). The probe
    reports `document.contentType` `application/pdf` → S0, because Chrome doesn't refuse PDF tabs
    (spike 7, V124); no Shopify signal → S2, no request; Shopify signal → one `/meta.json` request
-   → S3–S6.
+   → S3–S6 (`core/shopify/store-check.ts`):
+   - JSON with the store's details → **S3**. On a page with `Shopify.shop`, a missing, refused
+     (403 without challenge markers), changed (§6.7) or unexpected answer is **still S3**: the
+     panel names the problem and the profile comes from the page (V167, SRS R230). On a page with
+     weaker signals the same answers mean **S4**: "confirmed" when the signal is Shopify's own
+     files, analytics or consent API, or when the answer's `powered-by` header names Shopify;
+     otherwise "possibly". Under the click's access the panel reads that header even on a 404
+     that sends no CORS header (measured in the end-to-end tests, 2026-12-11; V170).
+   - 401 or a password page → S5; 430, a challenge, or a 429 that pauses (§5.4) → S6; an opaque
+     redirect → §5.5.
+   - **Kept checks** (V166, SRS R229): the panel keeps up to 20 finished checks per origin
+     (`STORE_CHECKS_KEPT`) while it is open, so a reload or another page of the same store shows
+     the kept answer without a request (P4). A click on the icon, "Scan anyway" and "Try again"
+     always ask afresh. A check that couldn't be made (offline, failed, too large, cancelled) is
+     never kept. Every new reading cancels the check in flight.
+   - **Waiting and retrying** (V171, SRS R232): while the limiter waits (a 429 or a retry), the
+     view says until when. Offline → "not checked", and checked again by itself on Chrome's
+     `online` event if the page is still shown. S6 and the other "not checked" results offer "Try
+     again"; while a 429 wait shared through §5.2 still runs, it shows that wait and asks only
+     when it ends.
 5. The panel follows `tabs.onActivated` and `tabs.onUpdated` for its own window. Without the `tabs`
    permission these give tab ids and load status, not URLs. On each completed load the probe runs
    again: it reports the origin if we still have access, and is refused if the user went to
@@ -487,6 +506,9 @@ these same limits (§9.8).
   - **430, or a challenge page:** stop every job on that host (S6).
   - Limits live in `shared/limits.ts`, and every value from settings or an import is clamped
     there — nothing can exceed them (F14 acceptance).
+  - **The settings ceiling is read when a host's limiter is made** (once per host per panel), so
+    a changed setting applies from the next panel opening. Following a change while jobs run
+    comes with the job engine in M2 (V172).
 - **Response classification** (F5 step 3, B5):
 
   | Response | Result |
@@ -494,7 +516,7 @@ these same limits (§9.8).
   | 200 + JSON of the expected shape | ok |
   | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
   | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
-  | 401, or a redirect to `/password` | S5 |
+  | 401 | S5 (a redirect to `/password` can't be seen: §5.5) |
   | 403 with challenge markers | S6 |
   | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried |
   | 404 | "not available" (the caller picks a fallback) |
@@ -507,10 +529,18 @@ these same limits (§9.8).
   | Network error while the store's click access is marked ended (§12.3) | "access ended" — the job pauses; not retried |
   | Body over the size limit | "response too large" — not retried |
 
-  The markers that identify password and challenge pages are kept in one table, each with a
-  fixture (§13.3): the password page's from the development store we own (matrix row 6), the
-  challenge page's from Cloudflare's challenge answer (header `cf-mitigated: challenge`)
-  `[confirm on the first real challenge page met]`. The live check (§13.7) checks both (V149).
+  The markers that identify password and challenge pages are kept in one place
+  (`core/net/answer.ts`), each with a fixture (§13.3) (V169):
+  - **Password page:** a hidden input with `name="form_type"` and `value="storefront_password"`,
+    which Shopify documents as the output of Liquid's `{% form 'storefront_password' %}`. Its
+    fixture is written from that documentation until the development store we own (matrix row 6)
+    gives a real page `[confirm on the development store]`.
+  - **Challenge:** the header `cf-mitigated: challenge`, which Cloudflare documents on all its
+    challenge pages. It is read **at any status**, a 200 OK challenge page included, before the
+    status is. Nothing in the page body counts, so a challenge without the header reads as
+    "refused" (403) or "unexpected page" `[confirm on the first real challenge page met]`.
+
+  The live check (§13.7) checks both (V149).
 
 ### 5.5 Redirects (D20)
 
@@ -521,6 +551,13 @@ these same limits (§9.8).
   store sends our requests to another address. Open the store at the address you want to scan,
   then click the Store Scan icon." The user's own tab usually shows that address already. → **SRS
   change applied in SRS v1.2 (§16, item 1).**
+- **What an opaque redirect on `/meta.json` means** (`core/shopify/store-check.ts`; V168, SRS
+  R231). The target is hidden, so "a redirect to `/password`" can't be seen. Instead:
+  - the tab itself shows `/password` (or `/<market>/password`) → **S5**: a closed store sends
+    its pages there `[confirm on the development store, matrix row 6]`;
+  - otherwise, on a page with `Shopify.shop` → the message above;
+  - on a page with weaker signals → **S4** (the matrix's Mejuri case: a redirect into its market
+    path, then 404).
 - **Store matrix (V142):** none of the 75 JSON requests to the 25 online stores was redirected (at
   the address each home page ended on); only one Hydrogen store redirected them, into its market
   path, then answered 404. So the rule stays.
@@ -1476,6 +1513,8 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 
 - **Page reading** (`area: 'page'`, V164): `probe.timeout` and `probe.malformed` — a code only,
   never the page's address or Chrome's refusal text, which can name the page.
+- **Store checks** (`area: 'store'`, V173): `meta.changed` — `/meta.json` answered JSON with none
+  of the 16 known keys (§6.7). It carries `storeDomain` as the host only, never an address.
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1588,6 +1627,8 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   the header, V145) go on. If one of them fails in that state — a store that doesn't send the
   header — the job pauses as above. Every other request (`/cart.js`, HTML pages, sitemaps,
   Storefront GraphQL) pauses at once, as before.
+- **Built with jobs in M2** (V172): marking the access ended and the "access ended" result. M1's
+  one `/meta.json` check has no job to pause, and a new click asks afresh.
 
 ### 12.4 Keyboard shortcut (F14)
 
@@ -1633,12 +1674,21 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - **The panel page opened as a tab** (`chrome-extension://<id>/panel/index.html`) in the same
   window as the test pages: it follows them as the side panel would (§4.2 step 5), and tests read
   it directly; no `?tabId=` flag is needed (V165). The welcome tab (F0) is closed first, so no tab
-  opens or takes the front behind a test's back. A click also opens the real side panel; Playwright
-  can find it as a page target, but reaching into it is not relied on.
+  opens or takes the front behind a test's back. A click also opens the real side panel, which
+  runs a second page watcher and asks the store again (measured 2026-12-11: two `/meta.json`
+  requests per click). So the fixture turns it off with `chrome.sidePanel.setOptions({enabled:
+  false})` once the panel tab is open: the service worker's `sidePanel.open` is then refused, and
+  its hand-off still goes out (V174).
 - **Test pages** come from a local server (`tests/e2e/server.ts`, pages in `tests/e2e/pages/`)
   under `.test` names mapped with `--host-resolver-rules`. Outside script addresses are written
   with `type="text/plain"`: the page names them, Chrome never fetches them. They include a
   booby-trapped `window.Shopify` whose traps count every call (D14). (V165)
+- **Store answers** (V174): every `.test` name maps to the local server
+  (`--host-resolver-rules=MAP *.test 127.0.0.1`), and each store answer has its own host
+  (`STORES` in `tests/e2e/server.ts`): an online store's JSON with `Access-Control-Allow-Origin:
+  *`, a Hydrogen 404 with `powered-by`, a 200 password page, a 302 to `/password`, a 403
+  challenge, a 430, a 429 with `Retry-After: 600`, and a 301 to another host. The server records
+  each `/meta.json` request's `Cookie` and `Referer`, so tests check that neither was sent.
 - **The test build's fixture host access** stays only for flows a click can't set up, such as a
   second image host. The release-build check compares the shipped manifest's permissions with
   SRS B9's list exactly, so no test-only access can ship (§14.4).
@@ -2101,7 +2151,6 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Every build and test tool works with install scripts off | §11.6 | M1 |
 | An empty `externally_connectable` blocks every other extension | §11.8 | M1 |
 | Vitest merges coverage from its Node and browser projects | §13.1 | M1 |
-| Puppeteer `triggerExtensionAction` opens the side panel | §13.2 | M1 |
 | A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M2 |
 | Which Chromium switches leave a baseline run with zero outside requests | §13.5 | M1 |
 | Panel memory can be read through the DevTools protocol from Playwright | §13.8 | M2 |
@@ -2280,3 +2329,12 @@ R numbers.
 | V163 | M1 slice B: measured activeTab while a page loads; a missed "complete" event would leave "Waiting for page…" up | §4.2 step 5: the once-a-second status check, "Scan anyway", the early click that loses its access (SRS R228). |
 | V164 | M1 slice B: the probe's new limits and the diagnostics codes weren't written down | §4.4: the 1 s budget, the myshopify names, the inline-script caps; §11.7: the `page` codes. |
 | V165 | M1 slice B: §13.2 kept a `?tabId=` flag the tests don't need, and didn't say how test pages are served | §13.2: the panel tab in the same window, the welcome tab closed first, the local `.test` server, outside scripts that are never fetched. |
+| V166 | M1 slice C: the store check would be asked again on every page of a store | §4.2 step 4: up to 20 kept checks per origin; what asks afresh; a check that couldn't be made is never kept; a new reading cancels the check in flight (SRS R229). |
+| V167 | M1 slice C: the S3/S4 split for a missing or bad `/meta.json` wasn't written down | §4.2 step 4: on a `Shopify.shop` page it stays S3 with the reason; on weaker signals it is S4, confirmed or possible (SRS R230). |
+| V168 | M1 slice C: an opaque redirect hides `/password` | §5.4: the 401 row; §5.5: the tab's own `/password` path → S5, otherwise the "another address" message, or S4 on a headless page (SRS R231). |
+| V169 | M1 slice C: the marker table named no concrete markers | §5.4: the `storefront_password` form input; `cf-mitigated: challenge` at any status, the body never read; both still to confirm. |
+| V170 | M1 slice C, measured: under the click's access the panel reads `powered-by` on a 404 with no CORS header | §4.2 step 4: the header confirms a weak-signal page as headless. |
+| V171 | M1 slice C: waiting, offline and retrying weren't defined for the store check | §4.2 step 4: the wait note, the recheck on `online`, "Try again" (SRS R232). |
+| V172 | M1 slice C: following settings changes and "access ended" aren't needed before jobs | §5.4: the ceiling is read when a host's limiter is made; §12.3: "access ended" is built with jobs in M2. |
+| V173 | M1 slice C: a new diagnostics code | §11.7: area `store`, code `meta.changed`, host only. |
+| V174 | M1 slice C, measured: a test click also opens Chrome's real side panel, which checks the store a second time | §13.2: the fixture turns it off; the test server's store hosts and request log; §17's `triggerExtensionAction` row closed (the DevTools command it wraps opens the side panel). |

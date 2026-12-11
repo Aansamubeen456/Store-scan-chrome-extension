@@ -1,80 +1,7 @@
-// Page states with no network (SRS B5, F1, F2 special cases; docs/DESIGN.md §4, §13.2). The panel
-// page is opened as a tab in the same window as the test pages, so it follows them as the side
-// panel would; the toolbar icon is clicked for real through the DevTools protocol.
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+// Page states with no network (SRS B5, F1, F2 special cases; docs/DESIGN.md §4, §13.2).
+import { expect } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { launchExtension, pageUrl, test as base } from './extension';
-import { startPageServer, type PageServer } from './server';
-
-const SHOP = 'shop.test';
-const OTHER = 'other.test';
-
-const test = base.extend<{ panel: Page }, { server: PageServer }>({
-  server: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
-    async ({}, use) => {
-      const server = await startPageServer();
-      await use(server);
-      await server.close();
-    },
-    { scope: 'worker' },
-  ],
-  // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
-  context: async ({}, use) => {
-    const context = await launchExtension([
-      `--host-resolver-rules=MAP ${SHOP} 127.0.0.1, MAP ${OTHER} 127.0.0.1`,
-      // Lets the DevTools protocol click the toolbar icon (Extensions.triggerAction), §13.2.
-      '--enable-unsafe-extension-debugging',
-    ]);
-    await use(context);
-    await context.close();
-  },
-  panel: async ({ context, extensionId }, use) => {
-    // The welcome tab opens on install (F0). Wait for it, then close every tab, so no tab opens or
-    // takes the front behind a test's back, and the only blank tab is one a test makes.
-    await expect
-      .poll(() => context.pages().some((page) => page.url().endsWith('/welcome/index.html')))
-      .toBe(true);
-    for (const page of context.pages()) await page.close();
-    const panel = await context.newPage();
-    await panel.goto(pageUrl(extensionId, 'panel/index.html'));
-    await expect(panel.getByRole('heading', { name: STRINGS.appName })).toBeVisible();
-    await use(panel);
-  },
-});
-
-let serial = 0;
-/** Each tab gets its own address, so the click finds the right one. */
-const unique = (url: string): string => `${url}?n=${++serial}`;
-
-async function openTab(
-  context: BrowserContext,
-  url: string,
-  waitUntil: 'load' | 'domcontentloaded' = 'load',
-): Promise<Page> {
-  const page = await context.newPage();
-  await page.goto(url, { waitUntil });
-  await page.bringToFront();
-  return page;
-}
-
-/** A real click on the toolbar icon in the tab showing `url`: it grants activeTab (§13.2). */
-async function clickIcon(context: BrowserContext, extensionId: string, url: string): Promise<void> {
-  const browser = context.browser();
-  if (browser === null) throw new Error('No browser to send the click through.');
-  const cdp = await browser.newBrowserCDPSession();
-  try {
-    // triggerAction wants the tab target, which the default target list leaves out.
-    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
-    const target = targetInfos.find((info) => info.type === 'tab' && info.url === url);
-    if (target === undefined) throw new Error(`No tab shows ${url}`);
-    await cdp.send('Extensions.triggerAction', { id: extensionId, targetId: target.targetId });
-  } finally {
-    await cdp.detach();
-  }
-}
-
-const heading = (panel: Page, name: string) => panel.getByRole('heading', { name, exact: true });
+import { clickIcon, heading, openTab, OTHER, SHOP, test, unique } from './page-fixture';
 
 test('[F1] [D35] a page shows "click the icon" until the icon is clicked, then what it is', async ({
   context,
@@ -87,7 +14,7 @@ test('[F1] [D35] a page shows "click the icon" until the icon is clicked, then w
   await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
 
   await clickIcon(context, extensionId, url);
-  await expect(heading(panel, STRINGS.shopifyFound.store)).toBeVisible();
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   await expect(panel.getByText(STRINGS.shopifyShop('fixture-store.myshopify.com'))).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['store-object'])).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['cdn-files'])).toBeVisible();
@@ -105,8 +32,9 @@ test('[D14] a booby-trapped window.Shopify runs none of its getters', async ({
 
   // Data properties only: the consent API is there, but no store name (a getter) and no theme
   // editor (a getter). The trap's own source text does name myshopify.com addresses, and reading
-  // text runs no page code, so that signal is found.
-  await expect(heading(panel, STRINGS.shopifyFound.headless)).toBeVisible();
+  // text runs no page code, so that signal is found. (This host's /meta.json answers as an online
+  // store does, so the store check calls it one.)
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['consent-api'])).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['myshopify-address'])).toBeVisible();
   await expect(panel.getByText(STRINGS.shopifyShop('').trim(), { exact: false })).toHaveCount(0);
@@ -123,11 +51,6 @@ const SPECIAL_CASES = [
     name: 'a site with a Buy Button',
     path: '/buy-button.html',
     shows: [STRINGS.buyButton, STRINGS.buyButtonShop('fixture-shop.myshopify.com')],
-  },
-  {
-    name: 'a headless store',
-    path: '/headless.html',
-    shows: [STRINGS.shopifyFound.headless, STRINGS.signal.oxygen],
   },
   {
     name: 'a site that is not Shopify (S2)',
@@ -193,7 +116,7 @@ test('[F1] the panel follows tab switches and loses a tab that moves to another 
   const url = unique(server.url(SHOP, '/store.html'));
   const store = await openTab(context, url);
   await clickIcon(context, extensionId, url);
-  await expect(heading(panel, STRINGS.shopifyFound.store)).toBeVisible();
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
 
   // Another tab, never clicked.
   await openTab(context, unique(server.url(OTHER, '/plain.html')));
@@ -201,7 +124,7 @@ test('[F1] the panel follows tab switches and loses a tab that moves to another 
 
   // Back to the clicked tab: its access is still there.
   await store.bringToFront();
-  await expect(heading(panel, STRINGS.shopifyFound.store)).toBeVisible();
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
 
   // The same site keeps access; another site loses it.
   await store.goto(unique(server.url(SHOP, '/plain.html')));
@@ -231,7 +154,7 @@ test('[F1] a page still loading shows "Waiting for page…", and "Scan anyway" a
   await expect(scanAnyway).toBeVisible({ timeout: 25_000 });
   // A DOM click: bringing the panel's tab to the front would make it follow itself.
   await scanAnyway.dispatchEvent('click');
-  await expect(heading(panel, STRINGS.shopifyFound.store)).toBeVisible();
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
 });
 
 test('[D14] a page that doesn’t answer within 2 s is reported, not waited on', async ({

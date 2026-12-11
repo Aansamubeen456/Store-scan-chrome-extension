@@ -13,7 +13,7 @@ function useStartup(): StartupState {
 }
 
 /** What the panel's page is, followed through tab switches, loads and clicks (SRS F1). */
-function usePage(): { state: PageState; scanAnyway(): void } {
+function usePage(): { state: PageState; scanAnyway(): void; recheck(): void } {
   const [state, setState] = useState<PageState>({ kind: 'starting' });
   const watch = useRef<PageWatch | null>(null);
 
@@ -23,7 +23,11 @@ function usePage(): { state: PageState; scanAnyway(): void } {
     return () => next.stop();
   }, []);
 
-  return { state, scanAnyway: () => watch.current?.scanAnyway() };
+  return {
+    state,
+    scanAnyway: () => watch.current?.scanAnyway(),
+    recheck: () => watch.current?.recheck(),
+  };
 }
 
 function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready' }> }) {
@@ -48,8 +52,8 @@ function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready
 }
 
 function ConnectView() {
-  const { state, scanAnyway } = usePage();
-  return <PageView state={state} onScanAnyway={scanAnyway} />;
+  const { state, scanAnyway, recheck } = usePage();
+  return <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />;
 }
 
 export function App() {

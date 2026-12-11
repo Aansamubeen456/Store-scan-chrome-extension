@@ -45,3 +45,37 @@ export const URL_RULES_ACTIVE_MAX = 5;
 
 /** §4.5, D34: heavy jobs running at once across all stores. */
 export const HEAVY_JOBS_MAX = 2;
+
+/** §5.4, B7: a request with no answer, or no new bytes, for this long is stopped (not a total limit). */
+export const REQUEST_STALL_MS = 30_000;
+
+/** §5.4: the most a response may hold, counted while it arrives. */
+export const RESPONSE_JSON_MAX_BYTES = 20_000_000;
+export const RESPONSE_HTML_MAX_BYTES = 10_000_000;
+
+/** §5.4, F5, F14: requests in flight to one host — where each limiter starts, and its hard maximum. */
+export const STORE_REQUESTS_START = 2;
+export const STORE_REQUESTS_MAX = 4;
+export const CDN_REQUESTS_START = 2;
+export const CDN_REQUESTS_MAX = 6;
+export const OTHER_REQUESTS_START = 2;
+export const OTHER_REQUESTS_MAX = 4;
+
+/** §5.4: a limiter allows one more request in flight after this many successes in a row. */
+export const LIMITER_GROWTH_AFTER = 20;
+
+/** §5.4: the wait after a 429 without a usable `Retry-After`. */
+export const RETRY_AFTER_DEFAULT_MS = 60_000;
+
+/** §5.4: a wait longer than this, or this many 429s in a row at one request at a time, pauses. */
+export const RETRY_AFTER_PAUSE_MS = 5 * 60_000;
+export const LIMITED_IN_A_ROW_MAX = 3;
+
+/** §5.4: retries after a 5xx answer or a network error, waiting 1, 2, 4 … up to 60 s, ±20 %. */
+export const RETRIES_MAX = 5;
+export const BACKOFF_FIRST_MS = 1_000;
+export const BACKOFF_MAX_MS = 60_000;
+export const BACKOFF_JITTER = 0.2;
+
+/** F1: store checks kept per origin while the panel is open (a click always checks afresh). */
+export const STORE_CHECKS_KEPT = 20;

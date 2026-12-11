@@ -1,0 +1,85 @@
+// What an answer means (docs/DESIGN.md §5.4 response classification; SRS B5, F5 step 3). A 200 OK
+// HTML page is never read as "no results": it is a password page (S5), a challenge (S6) or an
+// unexpected page. The markers come from documentation and are kept here, in one table:
+// - Cloudflare: every challenge page carries the header `cf-mitigated: challenge` — Cloudflare's
+//   documented check (developers.cloudflare.com, "Detect a Challenge Page response").
+// - Shopify: `{% form 'storefront_password' %}`, the password template's form, outputs a hidden
+//   input `name="form_type" value="storefront_password"` (shopify.dev, Liquid `form` tag).
+// Both are still to be seen on a real page: a development store we own (store matrix row 6) and
+// the first real challenge page met (§5.4).
+import { RETRY_AFTER_DEFAULT_MS } from '../../shared/limits';
+import type { RawAnswer } from './request';
+
+export type Answer =
+  /** 200 with a JSON body, parsed; its shape is the reader's to check (§6.7). */
+  | { kind: 'json'; value: unknown; poweredBy: string | null }
+  /** 200 that isn't JSON or HTML, or JSON that doesn't parse. */
+  | { kind: 'unexpected-answer' }
+  /** 200 HTML that is neither a password page nor a challenge. */
+  | { kind: 'unexpected-page' }
+  /** S5: 401, or the store's password page. */
+  | { kind: 'password' }
+  /** S6: a challenge page (any status). */
+  | { kind: 'challenge' }
+  /** S6: 430, Shopify's answer to suspected bots. */
+  | { kind: 'blocked' }
+  /** 403 without challenge markers: this endpoint stops, not retried. */
+  | { kind: 'refused' }
+  /** 404, 410 and other 4xx: the caller picks a fallback. */
+  | { kind: 'not-available'; status: number; poweredBy: string | null }
+  | { kind: 'rate-limited'; retryAfterMs: number }
+  /** 5xx: retried with backoff. */
+  | { kind: 'server-error' }
+  | { kind: 'redirected' }
+  | { kind: 'network-error' }
+  | { kind: 'timeout' }
+  | { kind: 'too-large' }
+  | { kind: 'cancelled' };
+
+const INPUT_TAG = /<input\b[^>]*>/gi;
+const FORM_TYPE = /\bname\s*=\s*(["']?)form_type\1[\s/>]/i;
+const PASSWORD_FORM = /\bvalue\s*=\s*(["']?)storefront_password\1[\s/>]/i;
+
+/** The store's password page: the documented hidden input of the `storefront_password` form. */
+export function isPasswordPage(html: string): boolean {
+  for (const [tag] of html.matchAll(INPUT_TAG)) {
+    if (FORM_TYPE.test(tag) && PASSWORD_FORM.test(tag)) return true;
+  }
+  return false;
+}
+
+/** `Retry-After` in seconds or as an HTTP date; anything else means the default 60 s (§5.4). */
+export function retryAfterMs(value: string | null, now: number): number {
+  if (value === null) return RETRY_AFTER_DEFAULT_MS;
+  const text = value.trim();
+  if (/^\d{1,9}$/.test(text)) return Number(text) * 1000;
+  const date = Date.parse(text);
+  if (/[a-z]/i.test(text) && Number.isFinite(date)) return Math.max(0, date - now);
+  return RETRY_AFTER_DEFAULT_MS;
+}
+
+const isJson = (type: string): boolean => /^application\/([\w.+-]+\+)?json\b/.test(type);
+const isHtml = (type: string): boolean => /^(text\/html|application\/xhtml\+xml)\b/.test(type);
+
+export function readAnswer(raw: RawAnswer, now: number): Answer {
+  if (raw.kind !== 'answer') return { kind: raw.kind };
+  const { status, headers, body } = raw;
+  if (headers.cfMitigated?.trim().toLowerCase() === 'challenge') return { kind: 'challenge' };
+  if (status === 430) return { kind: 'blocked' };
+  if (status === 429)
+    return { kind: 'rate-limited', retryAfterMs: retryAfterMs(headers.retryAfter, now) };
+  if (status === 401) return { kind: 'password' };
+  if (status === 403) return { kind: 'refused' };
+  if (status >= 500) return { kind: 'server-error' };
+  if (status >= 400) return { kind: 'not-available', status, poweredBy: headers.poweredBy };
+  if (status !== 200) return { kind: 'unexpected-answer' };
+  if (isHtml(headers.contentType)) {
+    return isPasswordPage(body) ? { kind: 'password' } : { kind: 'unexpected-page' };
+  }
+  if (!isJson(headers.contentType)) return { kind: 'unexpected-answer' };
+  try {
+    return { kind: 'json', value: JSON.parse(body) as unknown, poweredBy: headers.poweredBy };
+  } catch {
+    return { kind: 'unexpected-answer' };
+  }
+}

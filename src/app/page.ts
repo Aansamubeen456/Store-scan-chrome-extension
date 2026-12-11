@@ -1,15 +1,33 @@
 // Which page the panel shows, and what it is (SRS F1, B5; docs/DESIGN.md §4.2). The panel follows
 // its own window: the active tab, each tab switch and each finished load, and each click on the
-// icon (D35). No network request is made here — S3–S6 need `/meta.json`, the next step's work.
+// icon (D35). Probe first, network second: only a page with a Shopify signal gets one `/meta.json`
+// request, which decides S3–S6 (F1 step 2c).
 import { classifyPage, type PageReading } from '../core/page/classify';
 import { classifyRefusal } from '../core/page/injection';
 import { parseProbeResult, type ProbeResult } from '../core/page/probe-result';
+import { isMetaAnswer, metaUrl } from '../core/shopify/meta';
+import { checkStore, type StoreCheck } from '../core/shopify/store-check';
 import { followConnectHandoff } from '../platform/connect';
 import { newerHandoff, type ConnectHandoff } from '../shared/connect';
 import { logDiagnostic } from '../platform/diagnostics';
+import { whenOnline } from '../platform/online';
 import { runProbe, type ProbeOutcome } from '../platform/probe';
 import { activeTabId, currentWindowId, followTabs, tabStatus } from '../platform/tabs';
-import { PAGE_LOAD_WAIT_MS, PAGE_STATUS_RECHECK_MS, PROBE_TIMEOUT_MS } from '../shared/limits';
+import {
+  PAGE_LOAD_WAIT_MS,
+  PAGE_STATUS_RECHECK_MS,
+  PROBE_TIMEOUT_MS,
+  STORE_CHECKS_KEPT,
+} from '../shared/limits';
+import { storeRequest } from './net';
+
+type ShopifyReading = Extract<PageReading, { kind: 'shopify' }>;
+
+/** The `/meta.json` check of a page with a Shopify signal. */
+export type StoreStatus =
+  /** `wait`: the store asked us to wait, or a failed request is about to be retried (§5.4). */
+  | { kind: 'checking'; wait: { reason: 'limited' | 'retry'; until: number } | null }
+  | { kind: 'checked'; check: StoreCheck };
 
 export type PageState =
   | { kind: 'starting' }
@@ -24,19 +42,41 @@ export type PageState =
   | { kind: 'no-answer'; tabId: number }
   /** The probe answered with something that isn't a reading. */
   | { kind: 'unreadable'; tabId: number }
-  /** S2, a special case (admin, theme editor, Buy Button) or a page with a Shopify signal. */
-  | { kind: 'read'; tabId: number; reading: PageReading; probe: ProbeResult };
+  /** S2, or a special case (admin, theme editor, Buy Button): no request is made. */
+  | { kind: 'read'; tabId: number; reading: Exclude<PageReading, ShopifyReading> }
+  /** A page with a Shopify signal: S3–S6 once its check is done. */
+  | {
+      kind: 'store';
+      tabId: number;
+      reading: ShopifyReading;
+      probe: ProbeResult;
+      status: StoreStatus;
+    };
 
 /**
- * Why a page is read: the panel follows its window's tabs, the user clicked the icon on it, or the
- * user asked to read a page that is still loading ("Scan anyway").
+ * Why a page is read: the panel follows its window's tabs, the user clicked the icon on it, the
+ * user asked to read a page that is still loading ("Scan anyway"), or to check the store again.
+ * Following reuses a store's earlier check; the other three check it afresh.
  */
-type ReadMode = 'follow' | 'clicked' | 'anyway';
+type ReadMode = 'follow' | 'clicked' | 'anyway' | 'recheck';
 
 export interface PageWatch {
   /** "Scan anyway" while a page is still loading (F1). */
   scanAnyway(): void;
+  /** "Try again" after a check that couldn't finish or a store that limited us. */
+  recheck(): void;
   stop(): void;
+}
+
+/**
+ * Checks kept per origin while the panel is open, so moving around a store doesn't ask it again
+ * on every page (P4). A click on the icon, "Scan anyway" and "Try again" always ask afresh.
+ */
+const keepCheck = (check: StoreCheck): boolean => check.state !== 'unchecked';
+
+/** The diagnostics log names a store by host only (§11.7). */
+function hostOf(origin: string): string {
+  return new URL(origin).hostname;
 }
 
 export function watchPage(onState: (state: PageState) => void): PageWatch {
@@ -49,6 +89,10 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   let recheckTimer: ReturnType<typeof setInterval> | undefined;
   let stopTabs = (): void => undefined;
+  /** The store check in flight, stopped when another reading starts. */
+  let checking: AbortController | null = null;
+  let stopOnline = (): void => undefined;
+  const checks = new Map<string, StoreCheck>();
 
   const show = (state: PageState): void => {
     if (!stopped) onState(state);
@@ -57,7 +101,66 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
   const stopWaiting = (): void => {
     clearTimeout(waitTimer);
     clearInterval(recheckTimer);
+    checking?.abort();
+    checking = null;
+    stopOnline();
   };
+
+  const remember = (origin: string, check: StoreCheck): void => {
+    checks.delete(origin);
+    checks.set(origin, check);
+    for (const oldest of checks.keys()) {
+      if (checks.size <= STORE_CHECKS_KEPT) break;
+      checks.delete(oldest);
+    }
+  };
+
+  /** One `/meta.json` request decides S3–S6 (F1 step 2c, F2 step 2; §4.2 step 4). */
+  async function check(
+    tabId: number,
+    reading: ShopifyReading,
+    probe: ProbeResult,
+    fresh: boolean,
+    current: number,
+  ): Promise<void> {
+    const store = (status: StoreStatus): PageState => ({
+      kind: 'store',
+      tabId,
+      reading,
+      probe,
+      status,
+    });
+    const kept = fresh ? undefined : checks.get(probe.origin);
+    if (kept !== undefined) {
+      show(store({ kind: 'checked', check: kept }));
+      return;
+    }
+    show(store({ kind: 'checking', wait: null }));
+    const controller = new AbortController();
+    checking = controller;
+    const outcome = await storeRequest(metaUrl(probe.origin), {
+      expect: 'json',
+      signal: controller.signal,
+      accept: isMetaAnswer,
+      onWait: (reason, until) => {
+        if (current === generation) show(store({ kind: 'checking', wait: { reason, until } }));
+      },
+    });
+    if (current !== generation) return;
+    checking = null;
+    const result = checkStore(reading, probe.path, outcome);
+    if (result.state === 'online' && result.problem === 'changed') {
+      logDiagnostic({ area: 'store', code: 'meta.changed', storeDomain: hostOf(probe.origin) });
+    }
+    if (keepCheck(result)) remember(probe.origin, result);
+    if (result.state === 'unchecked' && result.reason === 'offline') {
+      // Checked again by itself once Chrome is back online, if this page is still shown (§5.4).
+      stopOnline = whenOnline(() => {
+        if (current === generation) void read(tabId, 'recheck');
+      });
+    }
+    show(store({ kind: 'checked', check: result }));
+  }
 
   /** `clicked`: the tab had finished loading when its icon was clicked, so it has access if any. */
   const outcomeState = (
@@ -85,9 +188,11 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
       return { kind: 'unreadable', tabId };
     }
     const reading = classifyPage(probe);
-    return reading.kind === 'pdf'
-      ? { kind: 'restricted', tabId, pdf: true }
-      : { kind: 'read', tabId, reading, probe };
+    if (reading.kind === 'pdf') return { kind: 'restricted', tabId, pdf: true };
+    if (reading.kind === 'shopify') {
+      return { kind: 'store', tabId, reading, probe, status: { kind: 'checking', wait: null } };
+    }
+    return { kind: 'read', tabId, reading };
   };
 
   async function read(tabId: number, mode: ReadMode): Promise<void> {
@@ -119,6 +224,9 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
     if (current !== generation) return;
     const state = outcomeState(tabId, outcome, clicked);
     if (state === 'gone') return followActiveTab();
+    if (state.kind === 'store') {
+      return check(tabId, state.reading, state.probe, mode !== 'follow', current);
+    }
     show(state);
   }
 
@@ -174,6 +282,9 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
   return {
     scanAnyway() {
       if (bound !== null) void read(bound, 'anyway');
+    },
+    recheck() {
+      if (bound !== null) void read(bound, 'recheck');
     },
     stop() {
       stopped = true;
