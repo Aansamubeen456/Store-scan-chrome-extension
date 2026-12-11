@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Slow store</title>
+    <script>
+      window.Shopify = { shop: 'fixture-store.myshopify.com' };
+    </script>
+  </head>
+  <body>
+    <h1>A store whose page never finishes loading</h1>
+    <!-- The server never answers /hang, so the tab stays "loading". -->
+    <img src="/hang" alt="" />
+  </body>
+</html>

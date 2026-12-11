@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.8 · **Date:** 2026-12-11 · **Implements:** SRS v1.10
+**Version:** 1.9 · **Date:** 2026-12-11 · **Implements:** SRS v1.11
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -8,7 +8,7 @@ then a consistency check of §15–§17 (V113–V117). All decisions D1–D66 ar
 D36; D65 and D66 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, and M1 slice A in V153–V158.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, and M1 slice B in V159–V165.
 
 ---
 
@@ -114,7 +114,7 @@ Shopify Store Scan/
 | `db` | `core` (model types), `shared` | `app`, `platform`, `panel` |
 | `app` | `core`, `db`, `platform`, `shared`, `vendor` | `panel` — the UI calls `app`, never the reverse |
 | `workers` | `core`, `db`, `shared`, `vendor` | `app`, `platform`, `panel` |
-| `inject` | `shared/limits` only (inlined at build) | everything else — each page script must be one small file |
+| `inject` | `shared/limits` and its own files in `src/inject` (inlined at build, V160) | everything else — each page script must be one small file |
 | `sw` | `shared`, `platform` | `core`, `app`, `db`, `panel` |
 | `panel`, `welcome` | everything except `inject` source | — |
 | `offscreen` | `shared`, `platform`; starts the image worker by address | `core`, `app`, `db`, `panel` |
@@ -179,15 +179,26 @@ accepts their extensionless imports `[confirm at M2]`.
 3. Then it writes `{tabId, windowId, at}` to `chrome.storage.session` under `connect:<windowId>`
    and sends a runtime message. A panel that was already open gets the message; a panel that is
    just opening reads the value on start. (`storage.session` lives in memory only and holds no
-   settings.)
-4. The panel injects the probe into frame 0 of that tab: refused → S0 or S1 (B5); the probe
+   settings.) A hand-off older than the panel itself is the click that opened it: the panel binds
+   its window's active tab, which is that tab. A later hand-off binds its tab; the stored value and
+   the message can arrive in either order, and twice, so only a newer one counts (V161).
+4. The panel injects the probe into frame 0 of that tab. Refused → **S0** when Chrome's message
+   names a page it never opens to extensions (`chrome://`, `chrome-extension://`,
+   `chrome-untrusted://`, `chrome-error://`, `devtools://`, the Web Store, a `file://` or
+   `about:` address, an error page), **or** when the tab had loaded and its icon was just clicked —
+   Chrome refuses a blank tab in the same words as a page without access (SRS R225); a missing
+   tab or frame → follow the window's active tab; any other refusal → **S1** (B5, V161). The probe
    reports `document.contentType` `application/pdf` → S0, because Chrome doesn't refuse PDF tabs
    (spike 7, V124); no Shopify signal → S2, no request; Shopify signal → one `/meta.json` request
    → S3–S6.
 5. The panel follows `tabs.onActivated` and `tabs.onUpdated` for its own window. Without the `tabs`
    permission these give tab ids and load status, not URLs. On each completed load the probe runs
    again: it reports the origin if we still have access, and is refused if the user went to
-   another site (→ S1).
+   another site (→ S1). While a page loads, the panel shows "Waiting for page…" and also checks
+   the status every second (`PAGE_STATUS_RECHECK_MS`), in case Chrome's event was missed; after
+   20 s it offers "Scan anyway", which reads the page as it is. A click in the first moments of a
+   load loses its access — Chrome clears it as the page commits (SRS R228) — so the panel ends on
+   S1 and the user clicks again (V163).
 
 - **Clicking the icon while the panel is open always means "connect to this tab"** — it never
   closes the panel (D35). The click is the only thing that grants access, so it can't mean anything
@@ -196,7 +207,9 @@ accepts their extensionless imports `[confirm at M2]`.
 - **A panel opened without our click** — from Chrome's own side-panel menu, or restored by Chrome
   after a restart — has no hand-off and maybe no access. It binds to its window's active tab and
   tries the probe anyway (an earlier click may still give access). If the probe is refused, it
-  shows S1: "Click the Store Scan icon to connect this page."
+  shows S1: "Click the Store Scan icon to connect this page." The click that opened a panel is not
+  counted for step 4's after-click rule either, so a blank tab shows S1 until its icon is clicked
+  again (V161).
 
 ### 4.3 Messages
 
@@ -249,9 +262,37 @@ can't load modules, and a small file injects fast.
     - the panel **checks the result again** (types, lengths) and treats it as untrusted (F2);
     - a page that loops forever freezes only its own tab — the probe runs in the page's process,
       not ours.
-  - Copies only strings (≤ 500 characters), finite numbers and booleans; walks at most the listed
-    fields (F2) and the F4 signal lists (capped at 2,000 resources).
-  - Global keys to look for (F4) arrive as arguments, taken from the app list.
+  - Copies only strings (≤ 500 characters; a longer one is skipped, not cut), finite numbers,
+    booleans and null; walks at most the listed fields (F2) and the F4 signal lists: at most 2,000
+    resources (origin + path only, no query), and the `*.myshopify.com` names in the page's links
+    and inline scripts (at most 10 names; at most 50 inline scripts, 50,000 characters each). It
+    stops at its own **1 s** budget and says the reading was cut short, well inside the panel's
+    2 s. Limits in `shared/limits.ts` (V164).
+  - Shopify's consent API (`customerPrivacy`, `trackingConsent`) is checked for **presence only**:
+    it holds visitor tokens, so nothing inside it is read (D14, V162, SRS R226).
+  - **Built as a file whose result is its last value:** `vite.inject.config.ts` turns the IIFE's
+    `var name = (…)()` into the bare expression, so Chrome hands back the reading and the page
+    gets no global (V160).
+  - **Global keys to look for (F4)** can't arrive as arguments: `executeScript({files})` takes
+    none. `[decide in M3: inject runProbe with func + args — it uses nothing outside itself, and
+    a unit test checks that — or build F4's key list into the file]` (V160).
+  - **What the panel makes of a reading** (`core/page/classify.ts`; SRS B5, F2; V159), from the
+    store matrix and pages checked in a browser on 2026-12-11, in this order:
+    - `document.contentType` `application/pdf` → S0;
+    - host `admin.shopify.com`, or a path at or under `/admin` with any Shopify signal → "Shopify
+      admin";
+    - `Shopify.designMode === true` → "theme editor";
+    - **store:** `Shopify.shop` is a `*.myshopify.com` name (every online store in the matrix);
+    - **Buy Button:** a script from `sdks.shopifycdn.com/buy-button/` and no store signal → S2
+      label, with the first `*.myshopify.com` name found; no request;
+    - **headless:** Oxygen files (`cdn.shopify.com/oxygen-v2/`), Shopify's storefront scripts
+      (`cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or the
+      consent API;
+    - **possible:** store files on Shopify's CDN (`cdn.shopify.com/s/files/`, or the site's own
+      `/cdn/shop/`) or a `*.myshopify.com` name in a link or inline script — any site can have
+      these;
+    - not a signal: Shopify's marketing files (`cdn.shopify.com/shopify-marketing_assets/`);
+    - nothing found → S2, listing the signals checked.
 - **`blob:` images** (F10), at save time only, max 20 MB each (D32):
   - read by the **helper** in the ISOLATED world, where the page can't replace `fetch` or feed us
     other bytes, and sent over the port as base64 (§4.3) `[confirm in M4: the ISOLATED world can
@@ -1433,6 +1474,8 @@ All of this code lives in `panel/dom/` (D28).
 of our own fixed messages or an error name — never response bodies, page content, product data,
 cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 
+- **Page reading** (`area: 'page'`, V164): `probe.timeout` and `probe.malformed` — a code only,
+  never the page's address or Chrome's refusal text, which can name the page.
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1587,9 +1630,15 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   session (`browser.newBrowserCDPSession()`). Chrome runs our click handler, grants activeTab and
   opens the **real side panel**. So end-to-end tests drive the real click path: connect, store
   access, captures. The flag only exists on the test command line; it never reaches a build.
-- **The panel page opened as a tab** (`chrome-extension://<id>/panel/index.html?tabId=…`, tab id
-  from the URL in test builds) stays for tests that need to read the panel's page directly.
-  Playwright can find the real panel as a page target, but reaching into it is not relied on.
+- **The panel page opened as a tab** (`chrome-extension://<id>/panel/index.html`) in the same
+  window as the test pages: it follows them as the side panel would (§4.2 step 5), and tests read
+  it directly; no `?tabId=` flag is needed (V165). The welcome tab (F0) is closed first, so no tab
+  opens or takes the front behind a test's back. A click also opens the real side panel; Playwright
+  can find it as a page target, but reaching into it is not relied on.
+- **Test pages** come from a local server (`tests/e2e/server.ts`, pages in `tests/e2e/pages/`)
+  under `.test` names mapped with `--host-resolver-rules`. Outside script addresses are written
+  with `type="text/plain"`: the page names them, Chrome never fetches them. They include a
+  booby-trapped `window.Shopify` whose traps count every call (D14). (V165)
 - **The test build's fixture host access** stays only for flows a click can't set up, such as a
   second image host. The release-build check compares the shipped manifest's permissions with
   SRS B9's list exactly, so no test-only access can ship (§14.4).
@@ -1762,7 +1811,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - A build step writes `THIRD_PARTY_NOTICES.txt` and fails on a licence outside the allowed list
   (§2, D31).
 - `vite.inject.config.ts`: each page script as its own IIFE — one library build per file, no
-  shared chunks.
+  shared chunks — turned into a bare expression so the file's result is the script's value (§4.4).
+  `vite.config.ts` runs it after its own build, so one `vite build` writes everything (V160).
 - `csv-parse/sync` is aliased to `csv-parse/browser/esm/sync` (§8.5).
 - Output: `dist/`, which loads unpacked.
 - **Three build modes, one flag** (D61): development, test and release. Test-only code — the
@@ -1902,7 +1952,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D11 | Copy the validator's 16 files, with hashes | No change to the upload tool; reviewable; works for every teammate | Git submodule (whole repo); local folder link (needs both folders side by side) | Agreed 2026-12-10 |
 | D12 | One panel per window (manifest default path); clicked tab passed by message and `storage.session` | Matches F1's "one panel per window" | A separate panel per tab | Agreed 2026-12-10 (§15–§17 check) |
 | D13 | The panel opens the helper's port with `tabs.connect` | The port closes when the panel goes, so the page restores itself (F12); no other context receives it | The helper calling `runtime.connect` (every extension page and the service worker would receive it, and the port stays open while any of them listens) | Agreed 2026-12-10 (§15–§17 check) |
-| D14 | Probe reads data properties through descriptors, never calls getters or page functions; Proxy traps can't be prevented, so they are bounded: the panel re-checks the result and times out at 2 s | The page controls its own JavaScript world (F2) | Trusting the probe's output | Agreed 2026-12-10 (§15–§17 check; wording corrected in V10) |
+| D14 | Probe reads data properties through descriptors, never calls getters or page functions; Proxy traps can't be prevented, so they are bounded: the panel re-checks the result and times out at 2 s. Shopify's consent API is checked for presence only (V162) | The page controls its own JavaScript world (F2) | Trusting the probe's output | Agreed 2026-12-10 (§15–§17 check; wording corrected in V10) |
 | D15 | Hand-written converters, no schema library | The upload tool has no framework dependencies; converters must be lenient and report warnings (F2) | zod, valibot | Agreed 2026-12-10 (§15–§17 check) |
 | D16 | Plain React state + small stores (`useSyncExternalStore`) | Little shared state; no extra library | Redux, Zustand | Agreed 2026-12-10 (§15–§17 check) |
 | D17 | Plain CSS with custom properties and CSS modules | Light and dark from one set of variables (F14); no UI kit to audit | Tailwind; component libraries | Agreed 2026-12-10 (§15–§17 check) |
@@ -2223,3 +2273,10 @@ R numbers.
 | V156 | M1 slice A: end-to-end tests run code in the page, and unit tests import `app` | §3.1: the node project adds the DOM type libraries. |
 | V157 | M1 slice A: §7.2's table said "auto id" for diagnostics against its own UUID rule, and named no indexes | §7.2: diagnostics keyed by `id` (a UUID); index names listed; `pinned` stored as 0 or 1. |
 | V158 | M1 slice A: `platform` may import only `shared`, so it can't hold settings to the schema in `core` | §12.1: `platform/settings.ts` stores raw values, `app/settings.ts` clamps them and runs the upgrades; `clamp` is named `clampSettings`. |
+| V159 | M1 slice B: §4.4 named no Shopify signals, nor how strong each is | §4.4: what the panel makes of a reading — the signals, their grades and the special cases (SRS R222–R224). |
+| V160 | M1 slice B: `executeScript({files})` takes no arguments, yet §4.4 had F4's keys arrive as arguments; a page script needs its own sibling files | §4.4: the file's result is its last value, F4's keys `[decide in M3]`; §3: `inject` may import its own files; §14.1: `vite.config.ts` runs the page-script build. |
+| V161 | M1 slice B: Chrome refuses a blank tab in generic words; a stored hand-off can arrive after a newer message | §4.2 steps 3–4: the refusal patterns, the after-click rule, only a newer hand-off counts (SRS R225). |
+| V162 | M1 slice B: the consent API on `window.Shopify` holds visitor tokens | §4.4 and D14: presence only (SRS R226). |
+| V163 | M1 slice B: measured activeTab while a page loads; a missed "complete" event would leave "Waiting for page…" up | §4.2 step 5: the once-a-second status check, "Scan anyway", the early click that loses its access (SRS R228). |
+| V164 | M1 slice B: the probe's new limits and the diagnostics codes weren't written down | §4.4: the 1 s budget, the myshopify names, the inline-script caps; §11.7: the `page` codes. |
+| V165 | M1 slice B: §13.2 kept a `?tabId=` flag the tests don't need, and didn't say how test pages are served | §13.2: the panel tab in the same window, the welcome tab closed first, the local `.test` server, outside scripts that are never fetched. |

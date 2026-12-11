@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { buildManifest, type Manifest } from './scripts/manifest.ts';
+import { PAGE_SCRIPTS, pageScriptConfig } from './vite.inject.config.ts';
 
 const fromRoot = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -22,12 +23,31 @@ function manifest(): Plugin {
   };
 }
 
+/**
+ * Builds the page scripts after the main build (vite.inject.config.ts), so one `vite build` writes
+ * everything, and watches their sources in `--watch` mode — nothing in the main build imports them.
+ */
+function pageScripts(): Plugin {
+  return {
+    name: 'storescan-page-scripts',
+    buildStart() {
+      for (const file of readdirSync(fromRoot('src/inject'))) {
+        this.addWatchFile(fromRoot(`src/inject/${file}`));
+      }
+      this.addWatchFile(fromRoot('src/shared/limits.ts'));
+    },
+    async closeBundle() {
+      for (const name of PAGE_SCRIPTS) await build(pageScriptConfig(name));
+    },
+  };
+}
+
 export default defineConfig({
   // HTML entries are placed relative to `root`, so src/panel/index.html becomes panel/index.html,
   // the path the manifest's side_panel.default_path names.
   root: fromRoot('src'),
   publicDir: fromRoot('public'),
-  plugins: [react(), manifest()],
+  plugins: [react(), manifest(), pageScripts()],
   build: {
     outDir: fromRoot('dist'),
     emptyOutDir: true,

@@ -1,6 +1,6 @@
 # Store Scan — Store matrix
 
-**Version:** 1.1 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+**Version:** 1.2 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
 fixtures (DESIGN §13.3) and the live check (§13.7)
 
 Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
@@ -43,7 +43,7 @@ seen, when, and which spikes and flows use it.
 | 8 | Store behind a bot challenge | `humanmade.jp`, `www.cettire.com`, `www.gymshark.com` | Human Made: Cloudflare "Attention Required!" page (403); Cettire: 403 from CloudFront; Gymshark: home page 200 but `/products.json` 403. None showed Shopify signals, so none is confirmed as Shopify | S6 | **Lead** — the script was refused; a browser may not be |
 | 9 | Redirects to a per-country domain | `www.princesspolly.com`; also `www.allbirds.com`, `peppermayo.com`, `kith.com`, `representclo.com`, `www.ohpolly.com` | Princess Polly sent this PC from `.com` to `.com.au` (302). The others list a separate domain per country (`allbirds.co.uk`, `peppermayo.co.uk`, `eu.kith.com`, `uk.representclo.com`, `ohpolly.ae` …) but didn't redirect this PC | Spike 11; F1, B7 redirects | Confirmed (Princess Polly); the others by their country lists |
 | 10 | Zero-decimal currency (JPY) | `francfranc.com`, `store.yuimanakazato.com` | JPY, locale `ja`; 3,785 and 75 products; `products.json` prices like `"1500"` and `"430000"` — no decimal part (Findings 5) | Spike 13 | Confirmed |
-| 11 | Site with a Shopify Buy Button | `shopify.github.io/buy-button-js/` | Loads the Buy Button script; no storefront `Shopify` object | F2 (Buy Button row) | Confirmed; the script address is recorded in M1 |
+| 11 | Site with a Shopify Buy Button | — (`shopify.github.io/buy-button-js/` was wrong) | Checked in a browser on 2026-12-11: that address is Shopify's documentation page. It names the script in example code (`sdks.shopifycdn.com/buy-button/latest/buybutton.js`), which the script's text search matched, but loads no Buy Button script and has no `Shopify` or `ShopifyBuy` object. The documented address is used meanwhile (SRS R223) | F2 (Buy Button row) | **Gap** — a site that really embeds a Buy Button is needed |
 | 12 | Not Shopify: WordPress + WooCommerce | `woocommerce.com` | WordPress and WooCommerce markers; no Shopify signals | S2 | Confirmed |
 | 13 | Right-to-left / Unicode store | `originals.co.il`, `ohpolly.ae/ar` | Original's: Hebrew (`he`), ILS, 3,762 products; Oh Polly AE: Arabic (`ar`), AED. Neither sets `dir` on `<html>` (it may be set lower down; see in a browser) | F7, F8, F10 | Confirmed |
 | 14 | Store with zero products | — | None found (but see Findings 4) | F5 (empty catalog) | **Gap** |
@@ -109,9 +109,12 @@ this matrix: row 7 (SRS R209).
 - **Gaps 5, 6, 14** (250+ variants, password page, zero products): no public store found. Each
   can be made on a development store we own.
 - **Row 8** needs a browser to tell a real challenge from a refusal of scripts.
+- **Gap 11** (Buy Button): found in M1 slice B, 2026-12-11 — the listed page was Shopify's
+  documentation, not a site that embeds the button. Needs a public site that does (SRS R223).
 - **Image checks (R190):** reading `/cdn/shop/…` images without access, and which CDN request
   returns the file as uploaded. Not needed by spikes 8–14; due before M4.
-- **Checked in the matrix, not spikes (SRS B13):** Buy Button script address, theme role names,
+- **Checked in the matrix, not spikes (SRS B13):** Buy Button script address (the documented
+  address is recorded; a site that embeds it is still needed, row 11), theme role names,
   pixel-frame address pattern, thumbnail size option, CDN size suffixes — recorded when M1 and M4
   need them.
 - **Password and challenge page markers** (DESIGN §5.4) — need rows 6 and 8.

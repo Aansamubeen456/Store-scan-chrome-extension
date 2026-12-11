@@ -48,3 +48,13 @@ body {
 .panel__muted {
   color: var(--text-muted);
 }
+
+.panel__heading {
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 1rem;
+}
+
+.panel__list {
+  margin: 0 0 var(--space);
+  padding-left: calc(var(--space) * 1.5);
+}

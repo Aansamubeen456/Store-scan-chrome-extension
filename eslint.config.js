@@ -121,7 +121,8 @@ export default defineConfig([
     LAYERS.filter((name) => name !== 'inject'),
   ),
   {
-    // Page scripts are built as self-contained files: shared/limits is the only import (§3, §4.4).
+    // Page scripts are built as self-contained files: shared/limits is the only outside import, and
+    // a page script may import its siblings in src/inject (§3, §4.4).
     files: ['src/inject/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -129,8 +130,9 @@ export default defineConfig([
         {
           patterns: [
             {
-              regex: '^(?!(\\.\\./)+shared/limits$)',
-              message: 'src/inject may import only shared/limits (docs/DESIGN.md §3).',
+              regex: '^(?!((\\.\\./)+shared/limits|\\./[\\w.-]+)$)',
+              message:
+                'src/inject may import only shared/limits and its own files (docs/DESIGN.md §3).',
             },
           ],
         },

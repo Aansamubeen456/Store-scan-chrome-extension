@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { watchPage, type PageState, type PageWatch } from '../app/page';
 import { followStartup, type StartupState } from '../app/startup';
-import { followConnectHandoff } from '../platform/connect';
-import { newerHandoff, type ConnectHandoff } from '../shared/connect';
 import { STRINGS } from '../shared/strings';
+import { Message } from './views/Message';
+import { PageView } from './views/PageView';
 
 /** The start-up tasks' state, run once per panel (docs/DESIGN.md §4.6). */
 function useStartup(): StartupState {
@@ -11,26 +12,18 @@ function useStartup(): StartupState {
   return state;
 }
 
-/** The latest click hand-off for this panel's window (docs/DESIGN.md §4.2). */
-function useConnectHandoff(): ConnectHandoff | null {
-  const [handoff, setHandoff] = useState<ConnectHandoff | null>(null);
+/** What the panel's page is, followed through tab switches, loads and clicks (SRS F1). */
+function usePage(): { state: PageState; scanAnyway(): void } {
+  const [state, setState] = useState<PageState>({ kind: 'starting' });
+  const watch = useRef<PageWatch | null>(null);
 
-  useEffect(
-    // The stored value and a message can arrive in either order: keep the newer one.
-    () => followConnectHandoff((next) => setHandoff((current) => newerHandoff(current, next))),
-    [],
-  );
+  useEffect(() => {
+    const next = watchPage(setState);
+    watch.current = next;
+    return () => next.stop();
+  }, []);
 
-  return handoff;
-}
-
-function Message({ text, detail }: { text: string; detail?: string }) {
-  return (
-    <>
-      <p>{text}</p>
-      {detail ? <p className="panel__muted">{detail}</p> : null}
-    </>
-  );
+  return { state, scanAnyway: () => watch.current?.scanAnyway() };
 }
 
 function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready' }> }) {
@@ -55,12 +48,8 @@ function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready
 }
 
 function ConnectView() {
-  const handoff = useConnectHandoff();
-  return handoff ? (
-    <Message text={STRINGS.connected} detail={STRINGS.connectedDetail(handoff.tabId)} />
-  ) : (
-    <Message text={STRINGS.notConnected} />
-  );
+  const { state, scanAnyway } = usePage();
+  return <PageView state={state} onScanAnyway={scanAnyway} />;
 }
 
 export function App() {

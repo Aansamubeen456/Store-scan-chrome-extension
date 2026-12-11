@@ -3,11 +3,46 @@
 export const STRINGS = {
   appName: 'Store Scan',
   menuScan: 'Scan with Store Scan',
-  // Page state S1 (SRS B5).
+  // Page states (SRS B5, F1, F2 special cases).
   notConnected: 'Click the Store Scan icon to connect this page.',
-  connected: 'Connected to this tab.',
-  connectedDetail: (tabId: number): string =>
-    `Tab ${tabId}. Reading the page is the next build step.`,
+  restricted: 'This page can’t be scanned.',
+  restrictedPdf: 'Chrome shows this PDF in its own viewer, which extensions can’t read.',
+  waiting: 'Waiting for page…',
+  waitingLong: 'The page is still loading.',
+  scanAnyway: 'Scan anyway',
+  reading: 'Reading the page…',
+  noAnswer: 'The page didn’t answer in time.',
+  unreadable: 'Store Scan couldn’t read this page.',
+  tryAgain: 'Reload the page, then click the Store Scan icon.',
+  notShopify: 'Not a Shopify store',
+  notShopifyDetail:
+    'Store data isn’t available here. Image and screenshot tools come in a later build.',
+  signalsChecked: 'Signals checked — none found:',
+  topFrameOnly: 'Store Scan reads the page’s top frame only, not pages embedded in it.',
+  partialReading: 'The page was too large to read in full; some signals may have been missed.',
+  buyButton: 'Site with a Shopify Buy Button',
+  buyButtonDetail: 'This site embeds products from a Shopify store; it isn’t a store itself.',
+  buyButtonShop: (shop: string): string => `Linked store: ${shop}`,
+  shopifyAdmin: 'This is the Shopify admin. Open the storefront to scan.',
+  themeEditor: 'You’re in the theme editor. Open the storefront to scan.',
+  shopifyFound: {
+    store: 'Shopify store',
+    headless: 'Shopify store without Shopify’s online store pages (headless)',
+    possible: 'Possibly a Shopify store',
+  },
+  shopifyShop: (shop: string): string => `Store address: ${shop}`,
+  signalsFound: 'Signals found:',
+  shopifyNext: 'Checking the store with Shopify is the next build step.',
+  signal: {
+    'store-object': 'Shopify’s storefront object (Shopify.shop)',
+    oxygen: 'Files from Shopify’s Oxygen hosting',
+    'shopify-scripts': 'Shopify’s storefront scripts',
+    'shopify-analytics': 'Shopify’s analytics',
+    'consent-api': 'Shopify’s cookie-consent API',
+    'cdn-files': 'Store files on Shopify’s CDN',
+    'myshopify-address': 'A myshopify.com address in the page’s links or scripts',
+    'buy-button': 'Shopify’s Buy Button script',
+  },
 
   // Start-up (docs/DESIGN.md §4.6, §7.3; SRS F0).
   starting: 'Starting…',

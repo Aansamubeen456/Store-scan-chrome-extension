@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Booby-trapped window.Shopify</title>
+    <script>
+      // A page that tries to make the probe run its code (docs/DESIGN.md §4.4, D14). Every trap
+      // counts in window.__trapCalls; the test expects 0. Each trap's value, if it were read,
+      // would also change what the panel shows.
+      window.__trapCalls = 0;
+      const trap = (value) => () => {
+        window.__trapCalls += 1;
+        return value;
+      };
+      // Inherited, not own: never read.
+      const shopify = Object.create({ shop: 'inherited.myshopify.com' });
+      Object.defineProperty(shopify, 'shop', { get: trap('trap.myshopify.com'), enumerable: true });
+      Object.defineProperty(shopify, 'designMode', { get: trap(true), enumerable: true });
+      shopify.routes = Object.defineProperty({}, 'root', { get: trap('/') });
+      // A Proxy's descriptor trap does run (D14): it throws, which the probe must survive. Its
+      // `get` trap would count.
+      shopify.theme = new Proxy(
+        {},
+        {
+          getOwnPropertyDescriptor() {
+            throw new Error('trap');
+          },
+          get: trap('Trap theme'),
+        },
+      );
+      shopify.currency = { active: { toString: trap('USD') }, rate: 'x'.repeat(600) };
+      // Shopify's consent API holds visitor tokens: its presence is a signal, its contents are
+      // never read.
+      shopify.customerPrivacy = Object.defineProperty({}, 'cachedToken', { get: trap('token') });
+      shopify.locale = 'en';
+      window.Shopify = shopify;
+    </script>
+  </head>
+  <body>
+    <h1>Booby-trapped page</h1>
+  </body>
+</html>

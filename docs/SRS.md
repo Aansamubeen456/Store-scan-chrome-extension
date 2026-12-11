@@ -1,12 +1,12 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.10 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.11 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
 spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applies spikes 8–14
 (R208–R216); v1.9 sets M1's scope (R217–R220); v1.10 records when F0's opt-in question arrives
-(R221).
+(R221); v1.11 applies what M1 slice B found while building the page states (R222–R228).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -132,11 +132,11 @@ browser build replaces the Node one, so the extension runs that same validator b
 
 | State | How detected | What the panel shows |
 |---|---|---|
-| S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, file:// without access). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. **A PDF is not refused** (spike 7, R186): the probe runs in the tab's top document, so the probe reports the document's type and `application/pdf` also means S0. | "This page can't be scanned." Image tools disabled. |
+| S0 Restricted page | Chrome **refuses to inject** the probe (chrome:// pages, the Web Store, other extensions' pages, Chrome's error pages, file:// without access, a blank tab). We can't read these URLs without the `tabs` permission, so the refusal itself is the signal. **A PDF is not refused** (spike 7, R186): the probe runs in the tab's top document, so the probe reports the document's type and `application/pdf` also means S0. **A blank tab is refused in the same words as a page without access** (checked 2026-12-11), so a page is also S0 when the probe is still refused right after a click on it, once it has loaded: the click gave all the access Chrome allows (R225). | "This page can't be scanned." Image tools disabled. |
 | S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
 | S3 Shopify online store | Shopify signals + `/meta.json` OK | All features. |
-| S4 Shopify, headless | Shopify signals (CDN, checkout links, `Powered-By: Shopify, Oxygen, Hydrogen` header — community-reported) but `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
+| S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
 | S5 Shopify, password/closed | Redirect to `/password`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login | "Store is password-protected / login-only. Nothing to scan." No bypass. |
 | S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later. |
 
@@ -179,7 +179,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Edge cases & fallbacks:**
   | Case | Behaviour |
   |---|---|
-  | Page still loading | Show "Waiting for page…" and retry the probe when the tab reports complete (ShopScan pattern). Timeout 20 s → offer "Scan anyway". |
+  | Page still loading | Show "Waiting for page…" and retry the probe when the tab reports complete (ShopScan pattern); the status is also checked again every second, in case Chrome's event was missed (R228). Timeout 20 s → offer "Scan anyway". |
+  | Icon clicked in the first moments of a page load | Chrome drops access granted just as a page commits (measured 2026-12-11: a click about 100 ms after the page appeared lost it; one 1 s later kept it for 21 s while the page still loaded). The panel shows "Waiting for page…", then S1 once loaded: the user clicks again (R228). |
   | User switches to another tab while a job runs | Job continues (it fetches by URL, not by tab) unless the job needs the tab (F10 live scan, F12 screenshots) → pause with message. |
   | User navigates to another store in the same tab | Access lost (other origin) → keep the old store's data, show "Click the icon to scan this store". |
   | Tab goes to another site or closes while a job on the store runs | The access from the click ends: the job pauses — "Store Scan lost access to <store> when the tab left it." Resume after clicking the icon on the store again, or give lasting access to that one store (F11 rules: exact site, removed after the job unless remembered). (R182) |
@@ -202,7 +203,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      `Shopify.country` is the market country the store applied to this visit: the visitor's own
      on some stores (store matrix: 8 reported `PK`, the requester's country; spikes 8–14: 5), the
      store's own on others (spikes 8–14: 7, e.g. `JP`, `AU`, `GB`) → shown as "Market country for
-     this visit", never as the store's location (R205, R215).
+     this visit", never as the store's location (R205, R215). `Shopify.currency.rate` is a
+     string such as `"1.0"` (seen on a live store, 2026-12-11; R227). Shopify's consent API
+     (`Shopify.customerPrivacy`, `Shopify.trackingConsent`) counts only by being present: it
+     holds visitor tokens, so the probe **never reads inside it** (R226).
      **The page controls these objects, so they are untrusted input.** A site can fake
      `window.Shopify` or plant getters that loop, throw or report what we read. The probe
      therefore reads only the listed fields, copies only strings, numbers and booleans that pass
@@ -225,9 +229,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Special cases (not a store, or not the storefront):**
   | Case | How recognised | Behaviour |
   |---|---|---|
-  | Shopify admin | Connected origin is `admin.shopify.com` or a `/admin` page | "This is the Shopify admin. Open the storefront to scan." No request made. |
+  | Shopify admin | Connected origin is `admin.shopify.com`, or a page at `/admin` or under `/admin/` that also shows a Shopify signal — other sites have `/admin` pages too (R224) | "This is the Shopify admin. Open the storefront to scan." No request made. |
   | Theme editor | `Shopify.designMode === true` | "You're in the theme editor. Open the storefront to scan." |
-  | Site with an embedded Shopify Buy Button (e.g. WordPress) | Probe sees the Buy Button SDK script (exact address to confirm in the store matrix) and no storefront `window.Shopify`. The SDK alone is not a store signal, so **no `/meta.json` call** is made. | S2 with label "Site with a Shopify Buy Button"; show the linked `*.myshopify.com` domain if the embed names one. Image tools only; no catalog scan of this site. |
+  | Site with an embedded Shopify Buy Button (e.g. WordPress) | Probe sees the Buy Button SDK script — Shopify documents it under `sdks.shopifycdn.com/buy-button/`; not yet seen on a real site (store matrix row 11, R223) — and no storefront `Shopify.shop`. The linked domain comes from a link or an inline script that names it. The SDK alone is not a store signal, so **no `/meta.json` call** is made. | S2 with label "Site with a Shopify Buy Button"; show the linked `*.myshopify.com` domain if the embed names one. Image tools only; no catalog scan of this site. |
 - **Edge cases & fallbacks:**
   | Case | Behaviour |
   |---|---|
@@ -1434,6 +1438,13 @@ max 1 MB, 7 days.
 | R219 | M1 planning: the theme list had no rule for adding an entry | F3: an entry needs its id seen on a store with its `schema_name` and its Theme Store page read, dated; M1 ships themes only. |
 | R220 | M1 planning: F2's revisit needs saved profiles; F0–F3 need no jobs | B13: M1 adds F0, the v1 database, the history setting and saved profiles; the job engine, and resuming a job paused under an older version, move to M2. |
 | R221 | M1 slice A: F0's opt-in question must name the update host, which is chosen in M3 | F0 and B13: the welcome page ships in M1 without the question; it arrives with F15 in M3, and until then the setting stays off. |
+| R222 | M1 slice B: B5 named Shopify signals loosely ("CDN, checkout links"), and the probe can't see a response header | B5 S4: the signals and their strength, from the store matrix and pages checked in a browser on 2026-12-11; Shopify's marketing files excluded; the `Powered-By` header confirms only once a request is made. |
+| R223 | M1 slice B: matrix row 11 (`shopify.github.io/buy-button-js/`) is Shopify's documentation page — it names the script in example code but loads no Buy Button | F2 Buy Button row and B13: the documented address `sdks.shopifycdn.com/buy-button/` is used; a real site that embeds a Buy Button is still needed (store matrix v1.2, row 11 now a gap). |
+| R224 | M1 slice B: "a `/admin` page" would label any site's admin pages as Shopify's | F2 admin row: `admin.shopify.com`, or `/admin` with a Shopify signal. |
+| R225 | M1 slice B: Chrome refuses a blank tab in the same words as a page without access, even after a click | B5 S0: a page still refused right after a click on it, once loaded, is S0. |
+| R226 | M1 slice B: Shopify's consent API on `window.Shopify` holds visitor tokens | F2 step 1: its presence is a signal; the probe never reads inside it. |
+| R227 | M1 slice B: `Shopify.currency.rate` is a string on a live store | F2 step 1 records it. |
+| R228 | M1 slice B: measured how activeTab behaves while a page loads | F1: a once-a-second status check while waiting; a click in the first moments of a page load loses its access, and the panel says to click again. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1521,7 +1532,8 @@ runs 2, 4 and 5 by hand in branded Chrome).
       → **Yes** (headless): up to 256 MB, even when the address is revoked or the document closed
       right after the download starts (R197).
 
-**Checked in the store matrix, not spikes:** Buy Button script address (F2), theme role names (F3),
+**Checked in the store matrix, not spikes:** Buy Button script address (F2; the documented address
+is recorded, a real site that embeds it is still to be found, R223), theme role names (F3),
 pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size suffixes (F9, F10).
 
 ## B13b. Idea backlog (beyond both extensions), prioritised
