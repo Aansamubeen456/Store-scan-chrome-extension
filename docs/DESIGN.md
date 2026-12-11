@@ -1,14 +1,14 @@
 # Store Scan — Technical Design
 
-**Version:** 1.3 · **Date:** 2026-12-11 · **Implements:** SRS v1.5
+**Version:** 1.4 · **Date:** 2026-12-11 · **Implements:** SRS v1.6
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D65 are agreed (D19 replaced by
 D36; D65 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
-V122–V131, the checks by hand in branded Chrome in V132–V135, and spike 20 in V136
-(`docs/spikes.md`).
+V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
+V137–V140 (`docs/spikes.md`).
 
 ---
 
@@ -1004,18 +1004,29 @@ writes it once and the manifest points to it (F9).
 
 ### 9.3 ZIP writing (D5)
 
-- zip.js `ZipWriter` runs in `zip.worker` with `useWebWorkers: false` (we are already in a
-  worker). Images are added **stored, not compressed** (`level: 0`): they are already compressed,
-  so compressing again costs time for almost no gain. `[confirm in spike 16: no extra workers or
-  WebAssembly are loaded]`
-- zip.js switches to Zip64 by itself from 65,535 entries or 4 GiB (F11).
-- **Parts, on every route** (D49): the worker counts bytes written; before an entry would take the
-  part past **1.9 GB**, it closes that part and starts the next. Parts are what make resume work
-  (F9: "only the part in progress restarts"), so a ZIP in a chosen folder is split too.
+- zip.js `ZipWriter` runs in `zip.worker`, imported from **`@zip.js/zip.js/lib/zip-core.js`**,
+  with `useWebWorkers: false` (we are already in a worker). Images are added **stored, not
+  compressed** (`level: 0`): they are already compressed, so compressing again costs time for
+  almost no gain. **Spike 16** confirmed that this starts no Worker and compiles no WebAssembly
+  under the extension's page rules. The package's main entry and its `dist/` bundles embed a
+  worker and a WebAssembly module, so they are never imported; the release build checks this
+  (§14.4).
+- zip.js switches to Zip64 by itself from 65,535 entries or 4 GiB. With the part limits below, a
+  part never gets there; Zip64 is a safety net (Windows Explorer opens zip.js's Zip64 files —
+  spike 16).
+- **Parts, on every route** (D49): the worker counts bytes and entries written; before an entry
+  would take the part past **1.9 GB or 10,000 entries**, it closes that part and starts the next.
+  Parts are what make resume work (F9: "only the part in progress restarts"), so a ZIP in a chosen
+  folder is split too.
+  - **Why 10,000 entries:** zip.js keeps 2.4–2.7 KB per entry until the part closes, with 8–14 KB
+    more passing through. Spike 16: 5,000 entries peaked at 69 MB of JavaScript heap; 70,000 took
+    the extension's process to about 1 GB. A part of 10,000 should peak near 140 MB on its own,
+    under B8's 300 MB panel goal `[estimate from spike 16; measure in M4]`. With images of about
+    200 KB, 1.9 GB is reached first anyway; the limit matters for small images.
   - Downloads API: a finished part becomes a Blob (Chrome keeps large Blobs on disk), is handed to
     the panel, and is released once Chrome reports the download complete or interrupted (F11).
     One part in memory at a time.
-  - Chosen folder: each part is its own file, written as it goes (§9.4).
+  - Chosen folder: each part is its own file, written as it goes in 4 MB writes (§9.4).
 - A single file larger than a part (over 1.9 GB) is saved on its own, outside the ZIP, with a note
   in the report.
 
@@ -1028,6 +1039,10 @@ writes it once and the manifest points to it (F9).
 - Files and ZIPs are written with `createWritable()` **in the worker**: spike 5 showed a Worker
   writing with it, and file handles can be posted to a Worker (they are serializable). ZIPs are split into parts here too (§9.3), so an interrupted job loses
   at most the part in progress; loose files resume file by file.
+- **Writes are collected into 4 MB** before each `write()` to a ZIP part: zip.js writes every
+  header, piece of data and descriptor separately, and each write is a round trip to the browser
+  process. Spike 16: 70,000 small entries took 263 s unbatched and 52 s batched; 1 GB of images went
+  from 31 to 65 MB/s, as fast as building the part in memory.
 - Chrome writes to a temporary file until `close()`, so each file briefly needs its size free
   twice; the size estimate says so.
 - Paths are built only from our sanitised relative names, and the API can't write outside the
@@ -1677,7 +1692,10 @@ can't reach:
   window pauses the other window's job (§5.2, §12.2);
 - **the screenshot tab switch:** switching tabs mid-capture pauses it, and the page is restored
   (§10.2);
-- **keyboard and screen reader** (§13.9).
+- **keyboard and screen reader** (§13.9);
+- **our ZIPs in other tools:** a Zip64 test part and a part with Unicode names open in 7-Zip and
+  with Windows' "Extract all" (spike 16 reached Explorer's ZIP folder only through its programming
+  interface, and 7-Zip wasn't installed; SRS R201).
 
 Each script starts with a "Covers:" line naming its decisions and acceptance criteria (§13.11).
 
@@ -1780,7 +1798,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - **`npm run package` is the only way to make a release ZIP** (D61):
   1. empties `dist/` and builds in release mode;
   2. fails if the output contains the test-only marker (§14.1), a source-map link or a `.map`
-     file;
+     file, or a `.wasm` file or a Worker script the build doesn't list as ours (zip.js's other
+     entries carry both, §9.3);
   3. fails if the manifest's permissions differ in any way from SRS B9's list — a change needs a
      new decision and a changelog line, because on the Web Store a new permission warning
      disables the extension until the user accepts it;
@@ -1832,7 +1851,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D2 | Plain Vite 8, hand-written manifest | Native worker support; adds nothing at run time | WXT (open worker bugs #2599, #2032); CRXJS (main feature unused; dev mode breaks on the newest Chrome) | Agreed 2026-12-10 |
 | D3 | React 19 + TanStack Virtual | Supported pairing for 25,000 rows | Preact (no TanStack Virtual support; size barely matters from disk) | Agreed 2026-12-10 |
 | D4 | `idb` | 1 KB; works in workers | Dexie (31 KB; query layer not needed) | Agreed 2026-12-10 |
-| D5 | zip.js in our own worker | Zip64 from 65,535 entries; streams to any writable stream | client-zip (wrong entry count above 65,535 in small archives); fflate (Zip64 support three days old) | Agreed 2026-12-10 |
+| D5 | zip.js in our own worker, from its minimal entry `lib/zip-core.js` | Zip64 from 65,535 entries; streams to any writable stream | client-zip (wrong entry count above 65,535 in small archives); fflate (Zip64 support three days old) | Agreed 2026-12-10; confirmed by spike 16, which also showed parts need an entry limit (D49) (SRS R198) |
 | D6 | DOMPurify + sandboxed frame | Works on Chrome 142; handles SVG with hooks | Sanitizer API (Chrome 146+; no standalone SVG) | Agreed 2026-12-10 |
 | D7 | Ed25519, signed with Node | No library on either side | minisign (BLAKE2b needs a library); SSH signatures (custom parser) | Agreed 2026-12-10 |
 | D8 | GitHub Pages | Sends the CORS header; free; owners see no visitor logs | raw.githubusercontent.com (rate limits); Cloudflare (keeps IPs, no stated limit; analytics) | Agreed 2026-12-10 |
@@ -1876,7 +1895,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D46 | Exports hold a shared browser lock on their snapshot; scans writing it and deletes take it exclusively | An export reads in many steps and must never see the data change | Copying the snapshot before exporting | Agreed 2026-12-10 (review of §8) |
 | D47 | One CSV writer with two profiles (Shopify, analysis) for every CSV | Five CSV exports; two had no writing rules | Rules per export | Agreed 2026-12-10 (review of §8) |
 | D48 | With the semicolon setting, decimals are written with a comma (text change only) | The setting exists for Excel in regions that read `64,80` | Semicolons with decimal points | Agreed 2026-12-10 (review of §8); F14 wording change applied in SRS v1.2 (§16, item 7) |
-| D49 | Image saves recorded in two steps (pending in a part → saved when the part is delivered); ZIPs split into parts on every route | F9: only the part in progress restarts; a 2,000-image job resumes without re-downloading | Recording each image as saved when it enters the ZIP; one unsplit ZIP in a chosen folder | Agreed 2026-12-10 (review of §9) |
+| D49 | Image saves recorded in two steps (pending in a part → saved when the part is delivered); ZIPs split into parts on every route, at 1.9 GB or 10,000 entries | F9: only the part in progress restarts; a 2,000-image job resumes without re-downloading; the entry limit bounds zip.js's memory (spike 16) | Recording each image as saved when it enters the ZIP; one unsplit ZIP in a chosen folder; no entry limit (70,000 small entries took about 1 GB) | Agreed 2026-12-10 (review of §9); entry limit agreed 2026-12-11 (SRS R199) |
 | D50 | Image memory budget: 128 MB in flight; 160 MB per decoded image, else saved unconverted; one decode per worker | Workers share the panel's process — one huge image could crash it | No budget | Agreed 2026-12-10 (review of §9) |
 | D51 | The first bytes decide the image type; the declared type may be an image or generic binary type, never HTML, JSON or text | Storage services often send images as `application/octet-stream` | Requiring both to name an image type | Agreed 2026-12-10 (review of §9); F11 wording change applied in SRS v1.2 (§16, item 8) |
 | D52 | The window's active tab id is checked just before and after every capture; a mismatch discards the frame and pauses | `captureVisibleTab` can't be told which tab — a frame of another (maybe signed-in) page could be stitched in | Relying on `tabs.onActivated` alone | Agreed 2026-12-10 (review of §10) |
@@ -2141,3 +2160,7 @@ R numbers.
 | V134 | V126 kept full-width parts in IndexedDB, breaking §10.6 and F12 ("saved straight to a file"), and gave the service worker work D30 forbids | §10.5 rewritten: an offscreen document runs the image worker and makes `blob:` addresses, parts saved to Downloads at once, the result passed through `storage.session`; D65 added, D30 notes the exception; §3, §3.1, §4.1, §10.1 and §14.1 updated. **SRS R195.** |
 | V135 | Spike 2 in branded Chrome: the Dawn demo store lets any page read its JSON | §12.3 note and a §17 check on the matrix stores. **SRS R196.** |
 | V136 | Spike 20: the offscreen route works up to 256 MB; the service worker alone can also save `data:` addresses (up to 89 MB), against the reason given for D65 | §10.5's `[confirm in spike 20]` resolved with the timings; D65 keeps the offscreen document (the user's choice) and lists the service-worker-only route as the tested fallback. **SRS R197.** |
+| V137 | Spike 16: zip.js's minimal entry starts no Worker and no WebAssembly; its other entries embed both | §9.3 names `lib/zip-core.js` and resolves `[confirm in spike 16]`; §14.4 release check rejects a `.wasm` file or an unlisted Worker script; D5 confirmed. **SRS R198.** |
+| V138 | Spike 16: zip.js keeps 2.4–2.7 KB per entry until the part closes | §9.3 and D49: a part also closes at 10,000 entries (estimate near 140 MB, to measure in M4); Zip64 becomes a safety net. **SRS R199.** |
+| V139 | Spike 16: writing to a file is 2–5 times slower because of zip.js's many small writes | §9.4: writes collected into 4 MB (tested); §9.3 chosen-folder line points to it. **SRS R200.** |
+| V140 | Spike 16 couldn't try 7-Zip or Explorer's "Extract all" by hand | §13.10: manual QA opens a Zip64 part and a Unicode-named part in both. **SRS R201.** |

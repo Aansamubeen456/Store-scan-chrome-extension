@@ -19,6 +19,7 @@
     "spikes": "playwright test -c spikes"
   },
   "dependencies": {
+    "@zip.js/zip.js": "2.25.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

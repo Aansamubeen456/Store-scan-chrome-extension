@@ -20,5 +20,6 @@ keys/
 *.pem
 .env*
 
-# M0.5 spike output (docs/spikes.md)
+# M0.5 spike output (docs/spikes.md); zip.js copied into the spike extension by the run
 spikes/results/
+spikes/ext/vendor/

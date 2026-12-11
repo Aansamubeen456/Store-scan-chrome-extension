@@ -28,9 +28,14 @@ A third close ran, still on the old code; its result wasn't shown.
 **Run 6 — 2026-12-11, headless:** spike 20 (DESIGN D65), run twice; the second run added larger
 `data:` addresses and a service-worker-only part. Both runs agreed.
 
+**Run 7 — 2026-12-11, headless:** spike 16 (zip.js 2.25.1, DESIGN D5), in three parts: 16 (three
+archives saved and opened with Windows' own tools), 16b (where the memory goes), 16c (the file
+route with batched writes).
+
 **Applied** (agreed by the user): SRS v1.3, R184–R191, and DESIGN v1.1, V122–V131 (2026-12-10);
 SRS v1.4, R192–R196, and DESIGN v1.2, V132–V135 (2026-12-11); SRS v1.5, R197, and DESIGN v1.3,
-V136 — the offscreen route of D65 kept over the service-worker-only one (2026-12-11).
+V136 — the offscreen route of D65 kept over the service-worker-only one (2026-12-11); SRS v1.6,
+R198–R201, and DESIGN v1.4, V137–V140 — spike 16 (2026-12-11).
 
 ## How the harness works
 
@@ -65,7 +70,8 @@ V136 — the offscreen route of D65 kept over the service-worker-only one (2026-
 | 18 | Capture with the side panel closed | Full width: **yes** in both. Access after the close: **yes** headless (8 of 8); branded Chrome **3 of 3** in run 5, but **1 of 3** in run 2, unexplained (below) | High (headless) / Medium (branded) | M5 with the new diagnostics |
 | 19 | 16,384 px parts at 2× in a Worker canvas | **Yes**, up to 126 MP, headless and in branded Chrome | High | — |
 | 20 | Service worker saves a `blob:` address made by an offscreen document | **Yes**, up to 256 MB, even when the address is revoked or the document closed right after the start. Also: a `data:` address from the service worker alone saved up to 89 MB | High (headless) | Optional: the lab's spike 20 button in branded Chrome |
-| 8–14, 16 | Shopify data spikes; zip.js | Not run: 8–14 need the store matrix; 16 needs zip.js installed | — | — |
+| 16 | zip.js: memory for 5,000 images; Zip64 in Windows Explorer and 7-Zip; no extra workers or WebAssembly | **No workers, no WebAssembly.** 5,000 images (1 GB): fine. **But memory grows by about 2.5 KB per entry** until the part closes, and writing to a file is 2–5 times slower unless writes are batched. Explorer opens all three archives, Zip64 included | High (headless; Windows tools on this PC) | 7-Zip and "Extract all" by hand: M4 manual QA (R201) |
+| 8–14 | Shopify data spikes | Not run: they need the store matrix | — | — |
 
 ### 1 — `permissions.request` from the panel
 
@@ -287,6 +293,57 @@ each file and its `blob:` address; the service worker passed the address to
   offscreen document.
 - **Untested:** the largest part (3,840 × 16,384 at 2×; spike 19 saw a 146 MB PNG) as a `data:`
   address, about 195 MB; and branded Chrome (the lab has a spike 20 button).
+
+### 16 — zip.js 2.25.1 in a Worker (D5)
+
+zip.js was loaded from `@zip.js/zip.js/lib/zip-core.js` into a module worker under the spike's page
+rules (`script-src 'self'`, no `wasm-unsafe-eval`), with `useWebWorkers: false` and `level: 0`. The
+"images" were random bytes (they don't compress, like JPEGs) of 50–350 KB, four per product folder,
+with five Unicode folder names (accents, Arabic, Cyrillic, Japanese, an emoji).
+
+**Workers and WebAssembly.** The worker counted every attempt to start a Worker or compile
+WebAssembly: none, in all 7 archives. Note: the package's main entry and its `dist/` bundles embed a
+worker and a WebAssembly module (its own notes say so); `lib/zip-core.js` is the entry that didn't
+use them.
+
+**Speed and memory** (memory: private memory of the whole test browser, all processes):
+
+| Archive | Route | Time | Test browser: before → peak |
+|---|---|---|---|
+| 5,000 images, 1 GB | in memory (`BlobWriter`, the Downloads route) | 15.8 s (62 MB/s) | 224 → 407 MB |
+| 5,000 images, 1 GB | to a file (`createWritable`, the chosen-folder route) | 31.1 s (31 MB/s) | 336 → 411 MB |
+| 5,000 images, 1 GB | to a file, writes collected into 4 MB | 15.0 s (65 MB/s) | no rise |
+| 70,000 entries of 1–2 KB, 113 MB | in memory | 52–55 s | 336 → 1,271 MB |
+| 70,000 entries | to a file | **263 s** | 276 → 1,080 MB |
+| 70,000 entries | to a file, writes collected into 4 MB | 52 s | 251 → 1,286 MB |
+
+- **A 1 GB part doesn't stay in memory.** The archive's bytes go to Chrome's blob store or the file;
+  the browser process stayed under 200 MB throughout.
+- **What grows is zip.js's record of each entry**, kept until the part closes, in the extension's
+  own process (the browser process stayed under 200 MB). On a page, where Chrome reports the
+  JavaScript heap: 5,000 entries peaked at 69 MB and kept 12 MB after the archive closed; 70,000
+  peaked at 595 MB and kept 183 MB — 2.4–2.7 KB kept, and 8–14 KB passing through, per entry.
+  The extension process gave the memory back to Windows only some seconds after the worker ended.
+- **Writing to a file costs a round trip per write.** zip.js writes each header, each piece of
+  data and each descriptor separately; collecting them into 4 MB writes made the file route as fast
+  as the in-memory one (263 s → 52 s for 70,000 entries).
+
+**The archives** (checked on this PC, Windows 11):
+
+| Check | 5,000 images (both routes) | 70,000 entries |
+|---|---|---|
+| End record | classic, 5,000 entries | **Zip64**: classic count 65,535, Zip64 count 70,000 |
+| Windows Explorer's ZIP folder (`Shell.Application`) | opens in 0.4–0.6 s; 1,250 folders; Unicode names right; a folder extracted with the right sizes | opens in 5.4 s; 17,500 folders; the last folder and the emoji folder extracted |
+| .NET `ZipFile` | 5,000 entries, names right | 70,000 entries |
+| Python `zipfile`, every CRC | all correct | all correct |
+| Windows' `tar.exe` (libarchive) | lists 4,984: skips the 16 names its code page can't show (Arabic, Cyrillic, Japanese, emoji) | 69,984, same 16 skipped |
+| 7-Zip | not installed on this PC: **untested** | untested |
+
+- Entries are stored (method 0), each with a data descriptor (the archive is streamed); the UTF-8
+  name flag is set on the 20 entries with non-ASCII names only.
+- The `tar.exe` skips are its own console limit, not the archive's: Explorer, .NET and Python read
+  the same names correctly.
+- The test archives (about 3.3 GB) are in `spikes/results/zips/` (git-ignored).
 
 ## Checks by hand in branded Chrome (about 15 minutes)
 

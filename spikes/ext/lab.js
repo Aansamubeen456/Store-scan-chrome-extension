@@ -343,7 +343,49 @@ async function captureNow(windowId) {
   return size;
 }
 
+// Spike 16: zip.js in a module worker. The finished archive waits here until the automated run
+// saves it, so Windows' own tools can open it.
+let lastZip = null;
+function zipJob(job) {
+  return new Promise((resolve) => {
+    const worker = new Worker('zip-worker.js', { type: 'module' });
+    const finish = ({ file, ...data }) => {
+      worker.terminate();
+      if (file) lastZip = { file, name: job.name };
+      resolve(data);
+    };
+    worker.onmessage = ({ data }) => finish(data);
+    worker.onerror = (e) => finish({ ok: false, error: `worker error: ${e.message}` });
+    worker.postMessage(job);
+  });
+}
+
+function saveLastZip() {
+  if (!lastZip) return false;
+  const url = URL.createObjectURL(lastZip.file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = lastZip.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 600000);
+  lastZip = null;
+  return true;
+}
+
+function forgetLastZip() {
+  lastZip = null;
+}
+
+async function removeOpfsFile(name) {
+  const root = await navigator.storage.getDirectory();
+  await root.removeEntry(name).catch(() => {});
+}
+
 window.spike = {
+  zipJob,
+  saveLastZip,
+  forgetLastZip,
+  removeOpfsFile,
   fetchProbe,
   imgProbe,
   download,

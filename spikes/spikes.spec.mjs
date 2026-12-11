@@ -3,7 +3,17 @@
 // raw answers to spikes/results/automated.json. A spike "passes" when it produced an answer:
 // a "no" is a result, not a failure.
 import { chromium, expect, test } from '@playwright/test';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const EXT = fileURLToPath(new URL('./ext', import.meta.url));
@@ -24,6 +34,11 @@ const consoleLines = [];
 const results = { ranAt: new Date().toISOString(), userAgent: null, spikes: {} };
 
 test.beforeAll(async () => {
+  // Spike 16 loads zip.js from the extension's own files, as the product's bundle would.
+  const zipjs = fileURLToPath(new URL('../node_modules/@zip.js/zip.js/', import.meta.url));
+  rmSync(`${EXT}/vendor/zipjs`, { recursive: true, force: true });
+  cpSync(`${zipjs}lib`, `${EXT}/vendor/zipjs/lib`, { recursive: true });
+  cpSync(`${zipjs}LICENSE`, `${EXT}/vendor/zipjs/LICENSE`);
   context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
     acceptDownloads: true,
@@ -34,6 +49,9 @@ test.beforeAll(async () => {
       '--host-resolver-rules=MAP fixture.test 127.0.0.1, MAP nohost.test 127.0.0.1',
       // Lets the DevTools protocol click the toolbar icon (Extensions.triggerAction), §13.2.
       '--enable-unsafe-extension-debugging',
+      // Spike 16: exact heap sizes, and a way to collect garbage before reading them.
+      '--enable-precise-memory-info',
+      '--js-flags=--expose-gc',
     ],
   });
   const [running] = context.serviceWorkers();
@@ -384,4 +402,160 @@ test('20: the service worker saves a blob address made by an offscreen document'
     .filter((w) => w.url().startsWith(`chrome-extension://${extensionId}/`))
     .at(-1);
   record('20', await sw.evaluate(() => self.spike20()));
+});
+
+// Memory of the test browser (every Chromium process Playwright started), by process type, sampled
+// while a spike runs: blobs are kept outside the page's heap, so the heap alone would miss them.
+const run = promisify(execFile);
+const BROWSER_MEMORY = `
+$sums = @{}
+Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
+  Where-Object { $_.ExecutablePath -like '*ms-playwright*' } |
+  ForEach-Object {
+    $type = if ($_.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { 'browser' }
+    if ($type -eq 'renderer' -and $_.CommandLine -match '--extension-process') { $type = 'extension' }
+    $sums[$type] = [int64]$sums[$type] + [int64]$_.PrivatePageCount
+  }
+$sums | ConvertTo-Json -Compress`;
+async function browserMB() {
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-Command', BROWSER_MEMORY]);
+  const byType = Object.fromEntries(
+    Object.entries(JSON.parse(stdout)).map(([k, v]) => [k, Math.round(v / 1048576)]),
+  );
+  return { total: Object.values(byType).reduce((a, b) => a + b, 0), ...byType };
+}
+async function whileSampling(work) {
+  const before = await browserMB();
+  const peak = { ...before };
+  let running = true;
+  const sampler = (async () => {
+    while (running) {
+      for (const [k, v] of Object.entries(await browserMB())) peak[k] = Math.max(peak[k] ?? 0, v);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  })();
+  const result = await work();
+  running = false;
+  await sampler;
+  const after = await browserMB();
+  await new Promise((r) => setTimeout(r, 5000));
+  return { result, browserMB: { before, peak, after, fiveSecondsLater: await browserMB() } };
+}
+
+const ZIP_JOBS = [
+  { name: 's16-5000-images-blob.zip', writer: 'blob', entries: 5000, minKB: 50, maxKB: 350 },
+  { name: 's16-5000-images-file.zip', writer: 'opfs', entries: 5000, minKB: 50, maxKB: 350 },
+  { name: 's16-70000-entries-zip64.zip', writer: 'blob', entries: 70000, minKB: 1, maxKB: 2 },
+];
+
+test('16: zip.js in a Worker: memory, page rules, and archives saved for Windows checks', async () => {
+  test.setTimeout(20 * 60 * 1000);
+  const folder = `${RESULTS}/zips`;
+  mkdirSync(folder, { recursive: true });
+  const out = {};
+  for (const job of ZIP_JOBS) {
+    const { result, browserMB: memory } = await whileSampling(() =>
+      lab.evaluate((j) => window.spike.zipJob(j), job),
+    );
+    const entry = { ...result, browserMB: memory };
+    if (result.ok) {
+      const [download] = await Promise.all([
+        lab.waitForEvent('download', { timeout: 600000 }),
+        lab.evaluate(() => window.spike.saveLastZip()),
+      ]);
+      const path = `${folder}/${job.name}`;
+      await download.saveAs(path);
+      entry.savedBytes = statSync(path).size;
+      if (job.writer === 'opfs')
+        await lab.evaluate((n) => window.spike.removeOpfsFile(n), job.name);
+    }
+    out[job.name] = entry;
+  }
+  record('16', out);
+});
+
+// 16b: where the memory of a 70,000-entry archive goes. The same job in the worker with each output
+// route, then on a page, where Chrome reports the JavaScript heap. Nothing here is saved.
+const ZIP_MEMORY_JOBS = [
+  {
+    where: 'worker',
+    name: 's16b-70000-file.zip',
+    writer: 'opfs',
+    entries: 70000,
+    minKB: 1,
+    maxKB: 2,
+  },
+  {
+    where: 'worker',
+    name: 's16b-70000-blob.zip',
+    writer: 'blob',
+    entries: 70000,
+    minKB: 1,
+    maxKB: 2,
+  },
+  {
+    where: 'page',
+    name: 's16b-70000-page.zip',
+    writer: 'blob',
+    entries: 70000,
+    minKB: 1,
+    maxKB: 2,
+  },
+  {
+    where: 'page',
+    name: 's16b-5000-page.zip',
+    writer: 'blob',
+    entries: 5000,
+    minKB: 50,
+    maxKB: 350,
+  },
+];
+
+test('16b: zip.js memory by process and on the JavaScript heap', async () => {
+  test.setTimeout(20 * 60 * 1000);
+  const out = {};
+  for (const job of ZIP_MEMORY_JOBS) {
+    let page;
+    const { result, browserMB: memory } = await whileSampling(async () => {
+      if (job.where === 'worker') return lab.evaluate((j) => window.spike.zipJob(j), job);
+      page = await context.newPage();
+      await page.goto(`chrome-extension://${extensionId}/zip-page.html`);
+      await page.waitForFunction(() => Boolean(window.zipOnPage));
+      return page.evaluate((j) => window.zipOnPage(j), job);
+    });
+    await lab.evaluate(() => window.spike.forgetLastZip());
+    if (job.writer === 'opfs') await lab.evaluate((n) => window.spike.removeOpfsFile(n), job.name);
+    await page?.close();
+    out[job.name] = { where: job.where, ...result, browserMB: memory };
+  }
+  record('16b', out);
+});
+
+// 16c: the file route again, with zip.js's writes collected into 4 MB writes.
+const ZIP_BATCH_JOBS = [
+  { name: 's16c-70000-batched.zip', writer: 'opfs-batched', entries: 70000, minKB: 1, maxKB: 2 },
+  { name: 's16c-5000-batched.zip', writer: 'opfs-batched', entries: 5000, minKB: 50, maxKB: 350 },
+];
+
+test('16c: writing the archive to a file in 4 MB writes', async () => {
+  test.setTimeout(20 * 60 * 1000);
+  const out = {};
+  for (const job of ZIP_BATCH_JOBS) {
+    const { result, browserMB: memory } = await whileSampling(() =>
+      lab.evaluate((j) => window.spike.zipJob(j), job),
+    );
+    const entry = { ...result, browserMB: memory };
+    if (result.ok) {
+      const [download] = await Promise.all([
+        lab.waitForEvent('download', { timeout: 600000 }),
+        lab.evaluate(() => window.spike.saveLastZip()),
+      ]);
+      const path = `${RESULTS}/zips/${job.name}`;
+      await download.saveAs(path);
+      entry.savedBytes = statSync(path).size;
+    }
+    await lab.evaluate((n) => window.spike.removeOpfsFile(n), job.name);
+    out[job.name] = entry;
+  }
+  record('16c', out);
 });

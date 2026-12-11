@@ -1,16 +1,18 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.5 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.6 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
-the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197).
+the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
+spike 16 (R198–R201).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
 **Review history:** F0–F15 reviewed and agreed one at a time (2026-12-10) · consistency pass
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
-answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197).
+answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
+spike 16 (R198–R201).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -108,12 +110,12 @@ permission to copy; product text and photos are the owner's copyright.*
 - `chrome.storage.local` is 10 MB → settings only (never `chrome.storage.sync`, F14); catalogs go
   to IndexedDB with `unlimitedStorage`.
 - In-memory Blob limit ≈ 2 GB on 64-bit desktop (overflows to disk after) → ZIPs stream, and are
-  split into parts below ~2 GB on every route (F11, R181).
+  split into parts below ~2 GB and 10,000 files on every route (F11, R181, R199).
 
 **Stack (decided in DESIGN.md D1–D11, R171):** TypeScript (strict); plain Vite 8 with a
 hand-written manifest; React 19 + TanStack Virtual for the panel; `idb` for IndexedDB; zip.js
-(streaming, writes Zip64, run in our own Worker); DOMPurify; Ed25519 signatures via WebCrypto; the
-app list hosted on GitHub Pages; Vitest + Playwright; ESLint, Prettier — matching
+(streaming, its minimal entry run in our own Worker, R198); DOMPurify; Ed25519 signatures via
+WebCrypto; the app list hosted on GitHub Pages; Vitest + Playwright; ESLint, Prettier — matching
 `shopify-upload-tool` conventions.
 
 **Reuse:** the Shopify CSV column catalog from
@@ -598,7 +600,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   file type, size in bytes, SHA-256**. Enough to check the download or re-upload from it.
 - **Options:** size (largest / max dimension), convert to JPG/PNG/WebP, quality. Naming, conversion
   and ZIP rules are **F11's**, shared with page images (F10): Windows-safe names, transparency
-  background, animated images left unconverted, never enlarged, Zip64, parts below ~2 GB.
+  background, animated images left unconverted, never enlarged, parts below ~2 GB and 10,000 files.
 - **Resume:** ZIP parts already finished stay finished (they're downloaded files); only the part in
   progress restarts when the panel reopens (P7). The manifest is written per part.
 - **Edge cases:** very large job → parts or individual downloads into a subfolder (F11); failed
@@ -707,8 +709,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     the page's domain, sanitized), so jobs on the same site never mix.
   - **"Save to a folder you choose" (preferred, if the M0.5 spike passes):** the user picks a folder
     (`showDirectoryPicker`, needs a click). Files and ZIPs are written straight to disk — **no
-    in-memory ZIP, no download entry per file**; ZIPs are still split into parts below ~2 GB so a
-    resume only redoes the part in progress (R181). We never write outside that folder.
+    in-memory ZIP, no download entry per file**; ZIPs are still split into parts (ZIP rules below)
+    so a resume only redoes the part in progress (R181). We never write outside that folder.
     A remembered folder asks Chrome's permission again when needed.
   - **Otherwise:** Chrome's Downloads folder via the downloads API (rules below).
 - **Naming:** keep original names, or a template. Duplicates within a job get `-2`, `-3`.
@@ -743,9 +745,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     are **saved unconverted, with the reason** in the manifest.
   - Default quality for JPG/WebP: **90 %** (a setting, F14); PNG is lossless.
   - SVG → PNG: at the chosen scale; an SVG with no size uses **1024 px wide**, stated in the dialog.
-- **ZIP rules:** streamed; parts below ~2 GB on every route — through the downloads API because of
-  the Blob memory limit, in a chosen folder so a resume keeps finished parts (R181); the ZIP library
-  **must write Zip64**, so a part may hold more than 65,535 files.
+- **ZIP rules:** streamed; a part closes before ~2 GB **or at 10,000 files**, whichever comes
+  first, on every route — through the downloads API because of the Blob memory limit, in a chosen
+  folder so a resume keeps finished parts (R181). The file limit keeps memory small: the ZIP
+  library keeps about 2.5 KB per file until its part closes (spike 16, R199). So a part never
+  reaches Zip64's limits (65,535 files or 4 GB); the library still writes Zip64 if one ever did,
+  and Windows Explorer opens it (spike 16).
 - **Host permission rule:** before a job, compute the set of image hosts; if we lack access, ask
   once with `permissions.request` (must run inside the button's click handler, before any `await`;
   only prompts if warnings change).
@@ -1167,7 +1172,8 @@ max 1 MB, 7 days.
   in-extension validator); headers and value formats match the locked aansa-dev sample
   export byte for byte; one full re-import into aansa-dev per milestone that touches export.
 - **Privacy check:** automated test that the extension makes no request outside the allowed set.
-- **Manual QA script** per flow, run in a clean Chrome profile.
+- **Manual QA script** per flow, run in a clean Chrome profile — including our ZIPs opened in
+  7-Zip and with Windows' "Extract all" (R201).
 
 ## B12. Revision log (changes later flows forced on earlier ones)
 
@@ -1268,7 +1274,7 @@ max 1 MB, 7 days.
 | R93 | Review of F9: names that break on Windows | Windows-safe sanitizer, 150-char paths, Unicode kept. **Written into F11** (shared with F10). |
 | R94 | Review of F9: conversion loses transparency and animation | Background colour (default white); animated saved unconverted; never enlarge; metadata loss stated. **Written into F11.** |
 | R95 | Review of F9: resume can't continue a half-written ZIP | Finished parts kept; only the part in progress restarts. |
-| R96 | Review of F9: ZIP limits of 65,535 files / 4 GB | Library must write Zip64. **Written into F11; also changed B4** and a new M0.5 spike. |
+| R96 | Review of F9: ZIP limits of 65,535 files / 4 GB | Library must write Zip64. **Written into F11; also changed B4** and a new M0.5 spike. Partly replaced by R199: parts now stop at 10,000 files, so Zip64 is a safety net. |
 | R97 | Review of F9: videos and 3D models silently absent | "Images only" stated in dialog and manifest. |
 | R98 | Review of F9: manifest too thin | Local path, status + reason, type, bytes, SHA-256, variant options. **Also changed B10** (SavedFile). |
 | R99 | Review of F9: what refusing access means was unstated | Message shown before asking. **Also changed F11.** |
@@ -1370,6 +1376,10 @@ max 1 MB, 7 days.
 | R195 | DESIGN V126 kept full-width screenshots in IndexedDB, against F12's "saved straight to a file"; a service worker can't make a file address | F12, B4, B7, F11, B9, B14-7: full-width parts are stitched in an offscreen document and saved to Downloads at once; `offscreen` joins B9 (no install warning); new spike 20. Reason corrected by R197. |
 | R196 | Spike 2 in branded Chrome: the Dawn demo store lets any page read `/meta.json` and `/products.json` | B11: store-matrix check of that header on the store JSON endpoints. |
 | R197 | Spike 20: the service worker saved `blob:` addresses from the offscreen document up to 256 MB. It also saved `data:` addresses up to 89 MB on its own, so R195's reason ("a service worker can't make a file address") was wrong | B13: spike 20 answered. R195's decision kept by the user (2026-12-11): the offscreen route is about 3 times faster per part, reuses the panel's image worker, and has room for the largest parts; the service-worker-only route stays a known fallback (DESIGN D65). |
+| R198 | Spike 16: zip.js loaded from its minimal entry (`lib/zip-core.js`) with `useWebWorkers: false` and `level: 0` started no Worker and compiled no WebAssembly under the extension's page rules; its main entry and prebuilt bundles carry both | B4 stack line; B13: spike 16 answered. DESIGN §9.3 names the entry and the release build checks it (§14.4). |
+| R199 | Spike 16: zip.js keeps 2.4–2.7 KB per file until the part closes (8–14 KB passing through); 70,000 small files took the extension's process to about 1 GB | F11 ZIP rules, F9, B4: a part also closes at **10,000 files** (agreed by the user 2026-12-11). Parts therefore never need Zip64; it stays as a safety net. A job of many small images makes more parts. |
+| R200 | Spike 16: writing a ZIP to a file is 2–5 times slower than building it in memory, because zip.js makes many small writes (70,000 files: 263 s against 52 s) | No SRS text changes; DESIGN §9.4 collects writes into 4 MB (tested: 52 s; 1 GB of images 31 → 65 MB/s). |
+| R201 | Spike 16 could not try 7-Zip (not installed on the test PC) and reached Explorer through its programming interface, not "Extract all" | B11: manual QA opens our ZIPs in 7-Zip and with "Extract all" (DESIGN §13.10). |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1425,6 +1435,10 @@ by hand in branded Chrome 157).
   16. zip.js is chosen (DESIGN.md D5; it writes Zip64 from 65,535 entries): what memory does it use
       streaming 5,000 images; do its Zip64 files open in Windows Explorer and 7-Zip; and does it
       run in our Worker with no extra workers or WebAssembly under our page rules? (F11, B4)
+      → **Answered** (headless, R198–R201): no extra workers or WebAssembly with zip.js's minimal
+      entry; a 1 GB part of 5,000 images doesn't stay in memory, but each file costs about 2.5 KB
+      until its part closes (R199); writes to a file must be batched (R200); Windows Explorer
+      opens its Zip64 files; 7-Zip moves to the manual checks (R201).
   17. Can panel previews of any-site images load without cookies? (F10)
       → **Yes, but never with a plain `<img>`** (R184).
 - **Screenshots**
