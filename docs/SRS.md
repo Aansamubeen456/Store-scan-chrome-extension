@@ -1,13 +1,14 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.12 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.13 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
 spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applies spikes 8–14
 (R208–R216); v1.9 sets M1's scope (R217–R220); v1.10 records when F0's opt-in question arrives
 (R221); v1.11 applies what M1 slice B found while building the page states (R222–R228); v1.12
-applies what M1 slice C found while building the store check (R229–R232).
+applies what M1 slice C found while building the store check (R229–R232); v1.13 applies what M1
+slice D found while building the store profile (R233–R238).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -223,9 +224,17 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      money_format, published_collections_count, published_products_count,
      shopify_pay_enabled_card_brands, offers_shop_pay_installments`. Every key optional. Fetched
      from the origin root, not under a market prefix.
-  3. Merge into a **StoreProfile** with each field's source (probe / meta / HTML).
+  3. Merge into a **StoreProfile** with each field's source: **page** (the probe), **meta**
+     (`/meta.json`) or **home** (the home page fallback below). Facts about the store come from
+     `/meta.json` only: name, domain, store country, base currency and the counts; the
+     myshopify domain comes from `/meta.json`, else the page, else the home page. Facts about this
+     visit come from the page, else the home page: market country, viewing currency, language,
+     market path (`routes.root`) and theme. A value no source gave is left out (R234).
   4. **Revisit:** if this store has a saved profile (history on, F13), show it at once labelled
      "as of <time>", then refresh it. Differences (theme, apps, counts) are handed to change tracking (F13).
+     If the refresh gives no profile — the store is password-protected (S5), stops us (S6), or the
+     check couldn't finish (e.g. offline) — the saved profile stays on screen, still labelled
+     "as of <time>" (R237).
 - **Output:** profile card: name, domain + myshopify domain, country, base currency vs viewing
   currency, locale/market, product and collection counts (labelled "store-reported"; a
   product count of exactly 25,001 means "more than 25,000" and is shown that way, R203), theme
@@ -240,15 +249,15 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Edge cases & fallbacks:**
   | Case | Behaviour |
   |---|---|
-  | `window.Shopify` missing but CDN/checkout signals present | Treat as S4 headless candidate; fetch homepage HTML and regex-parse `Shopify.theme`/`Shopify.currency` as fallback (ShopScan's method). |
+  | `/meta.json` shows an online store (S3), but the page gave no `Shopify.shop` (its `window.Shopify` is missing, faked or unreadable) | Read the store's home page once, under the viewing prefix (DESIGN D66, D67), and take Shopify's object from its inline scripts: only values written as JSON (`Shopify.shop = "…"`, `Shopify.theme = {…}`), never run. Each value it gives is labelled "home page" and fills only what the page lacked. A home page that redirects or can't be read adds nothing. **Not for S4 headless stores:** in the store matrix the home page carried Shopify's object on exactly the stores whose `/meta.json` answered, and on none of the 7 whose `/meta.json` was missing (R233). |
   | Store's requests redirect to another domain (e.g. a separate domain per country) | Our access covers only the current domain, and Chrome hides a redirect's target unless it is followed. Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (R173). |
   | Store-written text (name, description, address) | Always displayed as plain text, never as HTML. |
   | `/meta.json` 404 | Profile from probe only; counts "unknown". |
   | Market prefix in URL (`/en-gb/`) | Record `routes.root`, locale, currency; all later fetches use the same prefix so data is consistent. Ajax money is in the buyer's presentment currency (documented); a market prefix and `?currency=` both change `products.json` prices (spike 10). Catalog loads use the prefix, never `?currency=`: F5 step 0's currency check is confirmed for prefixes only (spike 11, R210). The dataset's currency comes only from F5 step 0 — confirmed, or "currency not confirmed" — and never claims more. Whether a catalog load uses the prefix or the store's default is the user's choice (F5). |
   | Viewing currency ≠ base currency | Show three things separately: the store's base currency (`/meta.json`), the user's viewing currency (probe), and the public data currency (F5 step 0, confirmed or not). Exports use only the last. |
   | Store-reported counts disagree with what we load | Never fail on it; report both in the completeness report (P2). |
-- **Acceptance:** every displayed value shows its source on hover; nothing shown that wasn't
-  returned; a page that fakes or booby-traps `window.Shopify` cannot crash the panel, hang it, or
+- **Acceptance:** every displayed value names its source next to it and on hover (hover alone
+  fails keyboard and touch users, B8; R235); nothing shown that wasn't returned; a page that fakes or booby-traps `window.Shopify` cannot crash the panel, hang it, or
   run code in it.
 
 ### F3 — Theme detection
@@ -928,7 +937,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Two kinds of snapshot:**
   - **Profile snapshot** — theme, apps (High/Medium), store-reported counts, currency, locale, the
     **raw app signals** (capped, F4) and the app-list version used. Small; saved **automatically on
-    each visit** (if history is on). Theme and app changes come from these; before comparing, both
+    each visit** (if history is on). A **visit** is a fresh store check: an icon click, "Try
+    again", or the first check of a store in this panel; moving around a store whose check is
+    kept (F1 step 2c) is not a new visit. A visit that finds the same profile as the store's
+    newest one adds no snapshot: that snapshot's `lastSeenAt` moves instead, and "as of" shows it
+    (R236). Theme and app changes come from these; before comparing, both
     visits are re-matched with the same app list, so an app-list update never shows as a store
     change (F15).
   - **Catalog snapshot** — saved when a catalog load (F5) finishes, never automatically started
@@ -1174,7 +1187,8 @@ Manifest: `minimum_chrome_version: "142"` (R170), `incognito: "not_allowed"`.
 
 Store(domain, myshopifyDomain, name, country, baseCurrency, profileSources, firstSeen, lastScan) ·
 Snapshot(id, store, kind: profile|catalog|collection, collectionHandle?, market, currency,
-currencyConfirmed, locale, source, extensionVersion, startedAt, finishedAt, status, report, pinned,
+currencyConfirmed, locale, source, extensionVersion, startedAt, finishedAt, lastSeenAt (profile
+snapshots, R236), status, report, pinned,
 recordIds[] → shared product records stored once by content hash) · Product(id, handle,
 title, bodyHtml, vendor, type, tags, createdAt, publishedAt, updatedAt (never from `products.json`,
 F5), options[], images[],
@@ -1454,6 +1468,12 @@ max 1 MB, 7 days.
 | R230 | M1 slice C: a store page whose `/meta.json` is missing, refused or changed had no state | B5 S3: still S3, with the reason shown; the profile comes from the page (F2 edge case). |
 | R231 | M1 slice C: `redirect: "manual"` hides a redirect's target, so "a redirect to `/password`" can't be seen | B5 S5: a redirect while the tab itself shows `/password`; any other redirect gets DESIGN §5.5's message, or S4 on a headless page. To confirm on the development store. |
 | R232 | M1 slice C: "offer retry later" and being offline had no defined behaviour for the store check | B5 S6: a "Try again" button that waits out a running 429 wait; F1 step 2c: offline → checked again by itself when Chrome is back online. |
+| R233 | M1 slice D: the home-page fallback was tied to headless stores, which never carry Shopify's object in their home page (store matrix) | F2 edge cases: the home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`; JSON values only, under the viewing prefix (DESIGN D67); never for S4. |
+| R234 | M1 slice D: the profile's sources were named "probe / meta / HTML", with no rule for which one wins | F2 step 3: sources page / meta / home; store facts from `/meta.json`, visit facts from the page, else the home page. |
+| R235 | M1 slice D: "source on hover" can't be reached by keyboard or touch (B8) | F2 acceptance: each value names its source next to it and on hover. |
+| R236 | M1 slice D: "saved on each visit" didn't say what a visit is, and identical revisits would pile up | F13: a visit is a fresh store check; an unchanged profile only moves the newest snapshot's `lastSeenAt` (added to B10's Snapshot), which "as of" shows. |
+| R237 | M1 slice D: a revisit whose check gives no profile (S5, S6, offline) had nothing to show | F2 step 4: the saved profile stays on screen, labelled "as of". |
+| R238 | M1 slice D: history on by default needs a way to turn it off and to delete it before M6 | B13 M1: a History section in the panel — the setting, the number of saved stores, "Delete all history" with a confirm step; one-store delete, the list, export and import stay in M6. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1461,7 +1481,7 @@ max 1 MB, 7 days.
 |---|---|---|
 | M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats) | User approves |
 | M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
-| M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
+| M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), a History section in the panel with the setting, the number of saved stores and "Delete all history" (deleting one store, the stores list, export and import come with M6's History screen, R238), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
 | M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, F6 collections, F7 browser, F8 CSV/JSON export | Exports validate + re-import on aansa-dev |
 | M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |

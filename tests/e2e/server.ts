@@ -2,6 +2,7 @@
 // every `.test` name to it (--host-resolver-rules), so no test page ever reaches the network. Each
 // store host answers `/meta.json` the way one kind of store does (SRS B5 S3–S6), and the server
 // records what each of those requests carried, so tests can check it (no cookies, no referrer).
+// `/` is a store's home page, which only the panel asks for (F2 fallback): no test opens it.
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
@@ -65,8 +66,10 @@ export interface SeenRequest {
 
 export interface PageServer {
   url(host: string, path: string): string;
-  /** Requests for `/meta.json` and the address `moved.test` points to, oldest first. */
+  /** Requests for `/meta.json`, the home page and the address `moved.test` points to, oldest first. */
   seen: SeenRequest[];
+  /** Holds the host's `/meta.json` answers until the returned function is called. */
+  hold(host: string): () => void;
   close(): Promise<void>;
 }
 
@@ -120,19 +123,24 @@ function answerMeta(host: string, port: number, response: ServerResponse): void 
 export async function startPageServer(): Promise<PageServer> {
   const sockets = new Set<Socket>();
   const seen: SeenRequest[] = [];
+  const held = new Map<string, Promise<void>>();
   let port = 0;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
-    if (path === '/meta.json' || path === '/meta-target') {
+    if (path === '/meta.json' || path === '/meta-target' || path === '/') {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
-      if (path === '/meta-target') return send(response, 'application/json', '{}');
-      return answerMeta(host, port, response);
+    }
+    if (path === '/meta-target') return send(response, 'application/json', '{}');
+    if (path === '/meta.json') {
+      void (held.get(host) ?? Promise.resolve()).then(() => answerMeta(host, port, response));
+      return;
     }
     // Never answered: the page that loads it stays "loading" (closed with the server).
     if (path === '/hang') return;
     if (path === '/doc.pdf') return send(response, 'application/pdf', PDF);
     const named: Record<string, string> = {
+      '/': 'home.html',
       '/admin/products': 'admin.html',
       '/password': 'password.html',
     };
@@ -155,6 +163,14 @@ export async function startPageServer(): Promise<PageServer> {
   return {
     url: (host, path) => `http://${host}:${port}${path}`,
     seen,
+    hold: (host) => {
+      let release = (): void => undefined;
+      held.set(host, new Promise<void>((done) => (release = done)));
+      return () => {
+        held.delete(host);
+        release();
+      };
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const socket of sockets) socket.destroy();

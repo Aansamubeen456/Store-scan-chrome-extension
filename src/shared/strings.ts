@@ -42,7 +42,7 @@ export const STRINGS = {
     moved: 'The store sent the request for its details to another address.',
   },
   storeDetailsFromPage: 'Its profile will use what the page shows.',
-  storeNext: 'The store profile is the next build step.',
+  storeNext: 'Theme details and the catalog come in later builds.',
   storeHeadless: {
     confirmed: 'Shopify store without Shopify’s online store pages (headless)',
     possible: 'Possibly a Shopify store without Shopify’s online store pages',
@@ -65,6 +65,49 @@ export const STRINGS = {
     cancelled: 'The check was stopped.',
   },
   storeTryAgain: 'Try again',
+  // The store profile (SRS F2 Output, step 4): each value names its source (F2 acceptance).
+  profile: {
+    heading: 'Store profile',
+    asOf: (when: string): string => `Saved profile, as of ${when}`,
+    label: {
+      name: 'Name',
+      domain: 'Domain',
+      myshopifyDomain: 'Shopify address',
+      country: 'Store country',
+      marketCountry: 'Market country for this visit',
+      baseCurrency: 'Base currency',
+      viewingCurrency: 'Viewing currency',
+      locale: 'Language',
+      marketRoot: 'Market path',
+      productCount: 'Products (store-reported)',
+      collectionCount: 'Collections (store-reported)',
+    },
+    source: { page: 'this page', meta: '/meta.json', home: 'home page' },
+    sourceTitle: {
+      page: 'Source: this page’s Shopify object',
+      meta: 'Source: the store’s /meta.json',
+      home: 'Source: the store’s home page',
+    },
+    countOver: 'more than 25,000',
+    // F2 edge case "/meta.json 404": the counts are shown as unknown, not left out.
+    unknown: 'unknown',
+    unknownTitle: 'The store didn’t report this.',
+    saveFailed: 'This visit couldn’t be saved to your history.',
+  },
+  // History (SRS F13, F14 "Keep a history of stores I open").
+  history: {
+    heading: 'History',
+    keep: 'Keep a history of stores I open',
+    off: 'Nothing is saved while this is off.',
+    count: (n: number): string => (n === 1 ? '1 store saved.' : `${n} stores saved.`),
+    delete: 'Delete all history',
+    confirm: 'Delete every saved store and profile? This can’t be undone.',
+    confirmDelete: 'Delete',
+    cancel: 'Cancel',
+    deleted: 'History deleted.',
+    failed: 'History couldn’t be changed. Try again.',
+    uninstall: 'Uninstalling Store Scan deletes all history.',
+  },
   signal: {
     'store-object': 'Shopify’s storefront object (Shopify.shop)',
     oxygen: 'Files from Shopify’s Oxygen hosting',

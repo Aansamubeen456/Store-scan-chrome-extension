@@ -164,6 +164,7 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
         }
         return answer;
       case 'json':
+      case 'html':
       case 'not-available':
         limiter.succeeded();
         return answer;

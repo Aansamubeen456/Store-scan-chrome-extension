@@ -79,3 +79,6 @@ export const BACKOFF_JITTER = 0.2;
 
 /** F1: store checks kept per origin while the panel is open (a click always checks afresh). */
 export const STORE_CHECKS_KEPT = 20;
+
+/** Data embedded in a page's scripts is read at most this far: 2 MB of text (§6.5). */
+export const EMBEDDED_JSON_MAX_CHARS = 2_000_000;

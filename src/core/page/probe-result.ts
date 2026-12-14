@@ -64,7 +64,8 @@ function readTheme(value: unknown): ProbeTheme | undefined {
   return theme;
 }
 
-function readShopify(value: unknown): ProbeShopify | null {
+/** `Shopify`'s fields, each checked on its own; also used for the home page's copy (F2). */
+export function readShopify(value: unknown): ProbeShopify | null {
   if (!isBag(value)) return null;
   const shopify: ProbeShopify = { consentApi: value.consentApi === true };
   set(shopify, 'shop', text(value.shop));

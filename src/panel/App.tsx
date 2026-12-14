@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { watchPage, type PageState, type PageWatch } from '../app/page';
 import { followStartup, type StartupState } from '../app/startup';
+import type { StoreScanDb } from '../db/open';
 import { STRINGS } from '../shared/strings';
+import { inlineScripts } from './dom/scripts';
+import { HistoryView } from './views/HistoryView';
 import { Message } from './views/Message';
 import { PageView } from './views/PageView';
 
@@ -13,15 +16,15 @@ function useStartup(): StartupState {
 }
 
 /** What the panel's page is, followed through tab switches, loads and clicks (SRS F1). */
-function usePage(): { state: PageState; scanAnyway(): void; recheck(): void } {
+function usePage(db: StoreScanDb): { state: PageState; scanAnyway(): void; recheck(): void } {
   const [state, setState] = useState<PageState>({ kind: 'starting' });
   const watch = useRef<PageWatch | null>(null);
 
   useEffect(() => {
-    const next = watchPage(setState);
+    const next = watchPage(setState, { db, inlineScripts });
     watch.current = next;
     return () => next.stop();
-  }, []);
+  }, [db]);
 
   return {
     state,
@@ -51,8 +54,8 @@ function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready
   }
 }
 
-function ConnectView() {
-  const { state, scanAnyway, recheck } = usePage();
+function ConnectView({ db }: { db: StoreScanDb }) {
+  const { state, scanAnyway, recheck } = usePage(db);
   return <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />;
 }
 
@@ -63,8 +66,13 @@ export function App() {
     <main className="panel">
       <h1 className="panel__title">{STRINGS.appName}</h1>
       <section className="panel__state" aria-live="polite">
-        {startup.kind === 'ready' ? <ConnectView /> : <StartupMessage state={startup} />}
+        {startup.kind === 'ready' ? (
+          <ConnectView db={startup.db} />
+        ) : (
+          <StartupMessage state={startup} />
+        )}
       </section>
+      {startup.kind === 'ready' ? <HistoryView db={startup.db} /> : null}
     </main>
   );
 }

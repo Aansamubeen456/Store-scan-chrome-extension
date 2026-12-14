@@ -1,9 +1,13 @@
-// The panel's page watcher with Chrome and the network replaced (SRS F1, B5; docs/DESIGN.md §4.2):
-// which tab it reads, when, which answers it drops, and when it asks the store.
+// The panel's page watcher with Chrome, the network and the database replaced (SRS F1, F2, B5;
+// docs/DESIGN.md §4.2): which tab it reads, when, which answers it drops, when it asks the store,
+// and which profile it shows and saves.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { watchPage, type PageState, type PageWatch } from '../../src/app/page';
+import { watchPage, type PageDeps, type PageState, type PageWatch } from '../../src/app/page';
 import type { StoreRequestOptions } from '../../src/app/net';
 import type { Outcome } from '../../src/core/net/limiter';
+import type { StoreScanDb } from '../../src/db/open';
+import type { ProfileVisit } from '../../src/db/profiles';
+import type { ProfileSnapshotRow } from '../../src/db/schema';
 import type { ConnectHandoff } from '../../src/shared/connect';
 import type { ProbeOutcome } from '../../src/platform/probe';
 import type { TabEvents, TabStatus } from '../../src/platform/tabs';
@@ -17,6 +21,9 @@ const chrome = vi.hoisted(() => ({
   log: vi.fn(),
   request: vi.fn<(url: string, options: StoreRequestOptions) => Promise<Outcome>>(),
   onOnline: null as (() => void) | null,
+  keepHistory: true,
+  latest: vi.fn<(db: unknown, storeKey: string) => Promise<ProfileSnapshotRow | null>>(),
+  save: vi.fn<(db: unknown, visit: ProfileVisit) => Promise<'added' | 'seen-again'>>(),
 }));
 
 vi.mock('../../src/platform/tabs', () => ({
@@ -45,6 +52,14 @@ vi.mock('../../src/platform/diagnostics', () => ({ logDiagnostic: chrome.log }))
 vi.mock('../../src/app/net', () => ({
   storeRequest: (url: string, options: StoreRequestOptions) => chrome.request(url, options),
 }));
+vi.mock('../../src/app/settings', () => ({
+  readSettings: () => Promise.resolve({ keepHistory: chrome.keepHistory }),
+}));
+vi.mock('../../src/db/profiles', () => ({
+  latestProfile: (db: unknown, storeKey: string) => chrome.latest(db, storeKey),
+  saveProfile: (db: unknown, visit: ProfileVisit) => chrome.save(db, visit),
+}));
+vi.mock('../../src/platform/storage', () => ({ extensionVersion: () => '0.0.1' }));
 vi.mock('../../src/platform/online', () => ({
   isOnline: () => true,
   whenOnline: (onOnline: () => void) => {
@@ -72,6 +87,9 @@ const storePage = (tabId: number): ProbeOutcome => ({
   },
 });
 
+/** The panel's HTML parser, stood in for by "the whole page is one script". */
+const DEPS: PageDeps = { db: {} as StoreScanDb, inlineScripts: (html) => [html] };
+
 let states: PageState[];
 let watch: PageWatch;
 const last = (): PageState | undefined => states.at(-1);
@@ -87,6 +105,11 @@ beforeEach(() => {
   chrome.request.mockReset();
   chrome.request.mockResolvedValue({ kind: 'json', value: META, poweredBy: 'Shopify' });
   chrome.onOnline = null;
+  chrome.keepHistory = true;
+  chrome.latest.mockReset();
+  chrome.latest.mockResolvedValue(null);
+  chrome.save.mockReset();
+  chrome.save.mockResolvedValue('added');
   states = [];
 });
 
@@ -97,14 +120,14 @@ afterEach(() => {
 
 describe('watchPage', () => {
   it('[F1] reads the active tab of its window when it starts', async () => {
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
     expect(chrome.probe).toHaveBeenCalledWith(1, 2_000);
   });
 
   it('[F1] shows S1 when the window has no active tab', async () => {
     chrome.active = null;
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(last()).toEqual({ kind: 'not-connected', tabId: null }));
   });
 
@@ -121,7 +144,7 @@ describe('watchPage', () => {
       { kind: 'no-answer', tabId: 1 },
       { kind: 'unreadable', tabId: 1 },
     ];
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(chrome.events).not.toBeNull());
     for (const [index, outcome] of outcomes.entries()) {
       chrome.probe.mockResolvedValueOnce(outcome);
@@ -136,7 +159,7 @@ describe('watchPage', () => {
   });
 
   it('[F1] follows the active tab when the bound tab is gone', async () => {
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
     chrome.active = 2;
     chrome.probe.mockResolvedValueOnce({ kind: 'refused', message: 'No tab with id: 1.' });
@@ -152,7 +175,7 @@ describe('watchPage', () => {
     chrome.probe.mockImplementationOnce(
       () => new Promise<ProbeOutcome>((resolve) => (answerTab1 = resolve)),
     );
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(last()).toEqual({ kind: 'reading', tabId: 1 }));
     chrome.events?.activated(2);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop2.myshopify.com'));
@@ -171,7 +194,7 @@ describe('watchPage', () => {
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     });
     chrome.status.set(1, 'loading');
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() =>
       expect(last()).toEqual({ kind: 'waiting', tabId: 1, canScanAnyway: false }),
     );
@@ -186,7 +209,7 @@ describe('watchPage', () => {
     const generic =
       'Cannot access contents of the page. Extension manifest must request permission.';
     chrome.probe.mockResolvedValue({ kind: 'refused', message: generic });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     // Followed, never clicked: the user may still click.
     await vi.waitFor(() => expect(last()).toEqual({ kind: 'not-connected', tabId: 1 }));
     // Clicked once it had loaded: the click gave all the access Chrome allows (a blank tab).
@@ -203,7 +226,7 @@ describe('watchPage', () => {
       kind: 'refused',
       message: 'Cannot access contents of the page.',
     });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(last()?.kind).toBe('waiting'));
     chrome.onHandoff?.({ tabId: 1, windowId: 7, at: Date.now() + 1 });
     await vi.advanceTimersByTimeAsync(1);
@@ -217,7 +240,7 @@ describe('watchPage', () => {
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     });
     chrome.status.set(1, 'loading');
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(last()?.kind).toBe('waiting'));
     chrome.status.set(1, 'complete');
     // No status event: the once-a-second check finds it.
@@ -226,7 +249,7 @@ describe('watchPage', () => {
   });
 
   it('[F1] asks a store page’s /meta.json once, with no cookies, and shows S3', async () => {
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
     expect(states.map((state) => state.kind)).toEqual(['reading', 'store', 'store']);
     expect(chrome.request).toHaveBeenCalledTimes(1);
@@ -234,7 +257,7 @@ describe('watchPage', () => {
     expect(url).toBe('https://shop1.example/meta.json');
     expect(options?.expect).toBe('json');
     const final = last();
-    expect(final?.kind === 'store' && final.status).toEqual({
+    expect(final?.kind === 'store' && final.status).toMatchObject({
       kind: 'checked',
       check: {
         state: 'online',
@@ -250,7 +273,7 @@ describe('watchPage', () => {
       kind: 'read',
       value: { v: 1, origin: 'https://blog.example', path: '/', resources: [], shopDomains: [] },
     });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() =>
       expect(last()).toEqual({
         kind: 'read',
@@ -262,7 +285,7 @@ describe('watchPage', () => {
   });
 
   it('[P4] moving around a store reuses its check; a click and "Try again" ask afresh', async () => {
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
     chrome.events?.status(1, 'complete');
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -280,7 +303,7 @@ describe('watchPage', () => {
       options.onWait?.('limited', 1_000);
       return new Promise<Outcome>((resolve) => (answer = resolve));
     });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() =>
       expect(last()?.kind === 'store' && last()).toMatchObject({
         status: { kind: 'checking', wait: { reason: 'limited', until: 1_000 } },
@@ -299,7 +322,7 @@ describe('watchPage', () => {
 
   it('[F1] offline: says so, and checks again by itself once back online', async () => {
     chrome.request.mockResolvedValueOnce({ kind: 'offline' });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() =>
       expect(last()).toMatchObject({
         status: { kind: 'checked', check: { state: 'unchecked', reason: 'offline' } },
@@ -319,7 +342,7 @@ describe('watchPage', () => {
       signal = options.signal;
       return new Promise<Outcome>(() => undefined);
     });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(signal).toBeDefined());
     chrome.events?.activated(2);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop2.myshopify.com'));
@@ -328,7 +351,7 @@ describe('watchPage', () => {
 
   it('[F2] a changed /meta.json format is logged by code and host only', async () => {
     chrome.request.mockResolvedValueOnce({ kind: 'unexpected-answer' });
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() =>
       expect(last()).toMatchObject({
         status: { kind: 'checked', check: { state: 'online', meta: null, problem: 'changed' } },
@@ -340,7 +363,7 @@ describe('watchPage', () => {
   });
 
   it('[D35] a click after the panel opened connects to that tab; older or repeated ones do not', async () => {
-    watch = watchPage((state) => states.push(state));
+    watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
     const now = Date.now();
     // The click that opened the panel: already covered by the active tab.
@@ -357,5 +380,198 @@ describe('watchPage', () => {
     // A second click on the same tab reads it again (it may now have access).
     chrome.onHandoff?.({ tabId: 4, windowId: 7, at: now + 2 });
     await vi.waitFor(() => expect(chrome.probe.mock.calls.length).toBe(calls + 1));
+  });
+
+  describe('store profile (F2)', () => {
+    const profileOf = (state: PageState | undefined) =>
+      state?.kind === 'store' && state.status.kind === 'checked' ? state.status.profile : null;
+
+    /** A page whose `window.Shopify` gave no store name: the consent API only (headless signal). */
+    const unnamedPage: ProbeOutcome = {
+      kind: 'read',
+      value: {
+        v: 1,
+        origin: 'https://shop1.example',
+        path: '/',
+        shopify: { consentApi: true },
+        resources: [],
+        shopDomains: [],
+      },
+    };
+
+    const HOME =
+      '<script>Shopify.shop = "shop1.myshopify.com"; Shopify.locale = "fr";' +
+      'Shopify.currency = {"active":"CAD","rate":"1.0"};' +
+      'Shopify.theme = {"name":"Copy of Dawn","schema_name":"Dawn","theme_store_id":887};</script>';
+
+    it('[F2] builds the profile from the page and /meta.json, naming each source', async () => {
+      chrome.probe.mockResolvedValue({
+        kind: 'read',
+        value: {
+          v: 1,
+          origin: 'https://shop1.example',
+          path: '/',
+          shopify: {
+            shop: 'shop1.myshopify.com',
+            locale: 'en',
+            country: 'PK',
+            currency: { active: 'PKR', rate: '1.0' },
+            consentApi: false,
+          },
+          resources: [],
+          shopDomains: [],
+        },
+      });
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(profileOf(last())).not.toBeNull());
+      expect(profileOf(last())).toEqual({
+        name: { value: 'Fixture Shop', source: 'meta' },
+        myshopifyDomain: { value: 'shop1.myshopify.com', source: 'meta' },
+        marketCountry: { value: 'PK', source: 'page' },
+        baseCurrency: { value: 'EUR', source: 'meta' },
+        viewingCurrency: { value: 'PKR', source: 'page' },
+        locale: { value: 'en', source: 'page' },
+      });
+      // The page had its own Shopify object: the home page isn't asked.
+      expect(chrome.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('[F2] reads the home page when /meta.json answered but the page gave no store name', async () => {
+      chrome.probe.mockResolvedValue(unnamedPage);
+      chrome.request.mockImplementation((url) =>
+        Promise.resolve(
+          url.endsWith('/meta.json')
+            ? { kind: 'json', value: META, poweredBy: 'Shopify' }
+            : { kind: 'html', text: HOME, poweredBy: 'Shopify' },
+        ),
+      );
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(profileOf(last())).not.toBeNull());
+      expect(chrome.request.mock.calls.map(([url, options]) => [url, options.expect])).toEqual([
+        ['https://shop1.example/meta.json', 'json'],
+        ['https://shop1.example/', 'html'],
+      ]);
+      expect(profileOf(last())).toMatchObject({
+        viewingCurrency: { value: 'CAD', source: 'home' },
+        locale: { value: 'fr', source: 'home' },
+        theme: { value: { name: 'Copy of Dawn', schemaName: 'Dawn', themeStoreId: 887 } },
+      });
+    });
+
+    it('[D66] the home page is asked under the market prefix of the page being viewed', async () => {
+      chrome.probe.mockResolvedValue({
+        ...unnamedPage,
+        value: { ...(unnamedPage as { value: object }).value, path: '/en-pk/products/hat' },
+      } as ProbeOutcome);
+      chrome.request.mockImplementation((url) =>
+        Promise.resolve(
+          url.endsWith('/meta.json')
+            ? { kind: 'json', value: META, poweredBy: 'Shopify' }
+            : { kind: 'html', text: HOME, poweredBy: 'Shopify' },
+        ),
+      );
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(profileOf(last())).not.toBeNull());
+      expect(chrome.request.mock.calls.map(([url]) => url)).toEqual([
+        'https://shop1.example/meta.json',
+        'https://shop1.example/en-pk/',
+      ]);
+    });
+
+    it('[F2] a headless store’s home page isn’t asked: none in the store matrix had the object', async () => {
+      chrome.probe.mockResolvedValue(unnamedPage);
+      chrome.request.mockResolvedValue({
+        kind: 'not-available',
+        status: 404,
+        poweredBy: 'Shopify, Oxygen, Hydrogen',
+      });
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() =>
+        expect(last()).toMatchObject({ status: { kind: 'checked', check: { state: 'headless' } } }),
+      );
+      expect(chrome.request).toHaveBeenCalledTimes(1);
+      expect(profileOf(last())).toBeNull();
+      expect(chrome.save).not.toHaveBeenCalled();
+    });
+
+    it('[F2] [F13] a revisit shows the saved profile at once, then saves the fresh one', async () => {
+      const savedProfile = { name: { value: 'Old Name', source: 'meta' as const } };
+      chrome.latest.mockResolvedValue({ profile: savedProfile, lastSeenAt: 1_000 } as never);
+      let answer: (outcome: Outcome) => void = () => undefined;
+      chrome.request.mockImplementationOnce(() => new Promise<Outcome>((r) => (answer = r)));
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() =>
+        expect(last()).toMatchObject({
+          status: { kind: 'checking' },
+          saved: { profile: savedProfile, lastSeenAt: 1_000 },
+        }),
+      );
+      expect(chrome.latest).toHaveBeenCalledWith(DEPS.db, 'shop1.example');
+      answer({ kind: 'json', value: META, poweredBy: 'Shopify' });
+      await vi.waitFor(() => expect(chrome.save).toHaveBeenCalledTimes(1));
+      const [db, visit] = chrome.save.mock.calls[0] ?? [];
+      expect(db).toBe(DEPS.db);
+      expect(visit).toMatchObject({
+        storeKey: 'shop1.example',
+        origin: 'https://shop1.example',
+        profile: { name: { value: 'Fixture Shop', source: 'meta' } },
+        extensionVersion: '0.0.1',
+      });
+      expect(visit?.finishedAt).toBeGreaterThanOrEqual(visit?.startedAt ?? Infinity);
+    });
+
+    it('[F13] a kept check saves nothing; a click saves the visit', async () => {
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(chrome.save).toHaveBeenCalledTimes(1));
+      chrome.events?.status(1, 'complete');
+      await vi.waitFor(() => expect(chrome.probe).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(profileOf(last())).not.toBeNull());
+      expect(chrome.save).toHaveBeenCalledTimes(1);
+      chrome.onHandoff?.({ tabId: 1, windowId: 7, at: Date.now() + 1 });
+      await vi.waitFor(() => expect(chrome.save).toHaveBeenCalledTimes(2));
+    });
+
+    it('[F13] with history off, nothing is read from or written to history', async () => {
+      chrome.keepHistory = false;
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(profileOf(last())).not.toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(chrome.latest).not.toHaveBeenCalled();
+      expect(chrome.save).not.toHaveBeenCalled();
+    });
+
+    it('[F2] S6 keeps the saved profile on screen; nothing new is saved', async () => {
+      chrome.latest.mockResolvedValue({
+        profile: { name: { value: 'Old Name', source: 'meta' } },
+        lastSeenAt: 1_000,
+      } as never);
+      chrome.request.mockResolvedValue({ kind: 'blocked' });
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() =>
+        expect(last()).toMatchObject({
+          status: { kind: 'checked', check: { state: 'limited' }, profile: null },
+          saved: { lastSeenAt: 1_000 },
+        }),
+      );
+      expect(chrome.save).not.toHaveBeenCalled();
+    });
+
+    it('[F13] a failed save is shown and logged by error name and host only', async () => {
+      chrome.save.mockRejectedValue(
+        Object.assign(new Error('disk full'), { name: 'QuotaExceededError' }),
+      );
+      watch = watchPage((state) => states.push(state), DEPS);
+      await vi.waitFor(() => expect(last()).toMatchObject({ status: { saveFailed: true } }));
+      expect(chrome.log.mock.calls).toEqual([
+        [
+          {
+            area: 'store',
+            code: 'profile.save-failed',
+            storeDomain: 'shop1.example',
+            detail: 'QuotaExceededError',
+          },
+        ],
+      ]);
+    });
   });
 });

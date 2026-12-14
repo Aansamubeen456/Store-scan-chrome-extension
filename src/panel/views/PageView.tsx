@@ -1,10 +1,12 @@
 // One view per page state (SRS B5, F1, F2 special cases). Page-supplied and store-supplied text is
 // shown as plain text only — React escapes it — never as HTML (F2).
-import type { PageState, StoreStatus } from '../../app/page';
+import type { PageState, SavedProfile, StoreStatus } from '../../app/page';
 import { SHOPIFY_SIGNALS, type PageReading } from '../../core/page/classify';
+import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
 import { STRINGS } from '../../shared/strings';
 import { Message } from './Message';
+import { ProfileCard } from './ProfileCard';
 
 type StoreState = Extract<PageState, { kind: 'store' }>;
 
@@ -71,12 +73,20 @@ function TryAgain({ onRecheck }: { onRecheck(): void }) {
   );
 }
 
+/** This visit's profile, or else the saved one labelled "as of" (F2 step 4). */
+function Profile({ profile, saved }: { profile: StoreProfile | null; saved: SavedProfile | null }) {
+  if (profile !== null) return <ProfileCard profile={profile} />;
+  return saved === null ? null : <ProfileCard profile={saved.profile} asOf={saved.lastSeenAt} />;
+}
+
 function CheckView({
   check,
+  profile,
   state,
   onRecheck,
 }: {
   check: StoreCheck;
+  profile: StoreProfile | null;
   state: StoreState;
   onRecheck(): void;
 }) {
@@ -85,13 +95,14 @@ function CheckView({
       return (
         <>
           <h2 className="panel__heading">{STRINGS.storeOnline}</h2>
-          <Evidence reading={state.reading} />
           {check.problem ? (
             <Message
               text={STRINGS.storeDetailsMissing[check.problem]}
               detail={STRINGS.storeDetailsFromPage}
             />
           ) : null}
+          <Profile profile={profile} saved={state.saved} />
+          <Evidence reading={state.reading} />
           <p className="panel__muted">{STRINGS.storeNext}</p>
         </>
       );
@@ -102,6 +113,7 @@ function CheckView({
             {STRINGS.storeHeadless[check.confirmed ? 'confirmed' : 'possible']}
           </h2>
           <p className="panel__muted">{STRINGS.storeHeadlessDetail}</p>
+          <Profile profile={profile} saved={state.saved} />
           <Evidence reading={state.reading} />
         </>
       );
@@ -136,13 +148,25 @@ function StoreView({ state, onRecheck }: { state: StoreState; onRecheck(): void 
   const status: StoreStatus = state.status;
   if (status.kind === 'checking') {
     return (
-      <Message
-        text={STRINGS.checking}
-        detail={status.wait === null ? undefined : STRINGS.checkingWait[status.wait.reason]}
-      />
+      <>
+        <Message
+          text={STRINGS.checking}
+          detail={status.wait === null ? undefined : STRINGS.checkingWait[status.wait.reason]}
+        />
+        <Profile profile={null} saved={state.saved} />
+      </>
     );
   }
-  return <CheckView check={status.check} state={state} onRecheck={onRecheck} />;
+  const { check, profile } = status;
+  const answered = check.state === 'online' || check.state === 'headless';
+  return (
+    <>
+      <CheckView check={check} profile={profile} state={state} onRecheck={onRecheck} />
+      {/* S5, S6 and checks that couldn't finish: the saved profile still says what we knew. */}
+      {answered ? null : <Profile profile={null} saved={state.saved} />}
+      {status.saveFailed ? <p className="panel__muted">{STRINGS.profile.saveFailed}</p> : null}
+    </>
+  );
 }
 
 export function PageView({

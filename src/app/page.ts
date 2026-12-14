@@ -1,17 +1,24 @@
 // Which page the panel shows, and what it is (SRS F1, B5; docs/DESIGN.md §4.2). The panel follows
 // its own window: the active tab, each tab switch and each finished load, and each click on the
 // icon (D35). Probe first, network second: only a page with a Shopify signal gets one `/meta.json`
-// request, which decides S3–S6 (F1 step 2c).
+// request, which decides S3–S6 (F1 step 2c), and its profile (F2): a saved one first, labelled
+// "as of", then the fresh one, saved while history is on (F2 step 4, F13).
 import { classifyPage, type PageReading } from '../core/page/classify';
 import { classifyRefusal } from '../core/page/injection';
-import { parseProbeResult, type ProbeResult } from '../core/page/probe-result';
+import { parseProbeResult, type ProbeResult, type ProbeShopify } from '../core/page/probe-result';
 import { isMetaAnswer, metaUrl } from '../core/shopify/meta';
+import { viewingRoot } from '../core/shopify/prefix';
+import { buildProfile, type StoreProfile } from '../core/shopify/profile';
 import { checkStore, type StoreCheck } from '../core/shopify/store-check';
+import type { StoreScanDb } from '../db/open';
+import { latestProfile, saveProfile } from '../db/profiles';
 import { followConnectHandoff } from '../platform/connect';
 import { newerHandoff, type ConnectHandoff } from '../shared/connect';
+import { errorName } from '../shared/diagnostics';
 import { logDiagnostic } from '../platform/diagnostics';
 import { whenOnline } from '../platform/online';
 import { runProbe, type ProbeOutcome } from '../platform/probe';
+import { extensionVersion } from '../platform/storage';
 import { activeTabId, currentWindowId, followTabs, tabStatus } from '../platform/tabs';
 import {
   PAGE_LOAD_WAIT_MS,
@@ -19,7 +26,9 @@ import {
   PROBE_TIMEOUT_MS,
   STORE_CHECKS_KEPT,
 } from '../shared/limits';
+import { readHomeShopify } from './home';
 import { storeRequest } from './net';
+import { readSettings } from './settings';
 
 type ShopifyReading = Extract<PageReading, { kind: 'shopify' }>;
 
@@ -27,7 +36,18 @@ type ShopifyReading = Extract<PageReading, { kind: 'shopify' }>;
 export type StoreStatus =
   /** `wait`: the store asked us to wait, or a failed request is about to be retried (§5.4). */
   | { kind: 'checking'; wait: { reason: 'limited' | 'retry'; until: number } | null }
-  | { kind: 'checked'; check: StoreCheck };
+  /**
+   * `profile`: S3 and S4 only, null when no source gave a value. `saveFailed`: history is on but
+   * this visit couldn't be saved.
+   */
+  | { kind: 'checked'; check: StoreCheck; profile: StoreProfile | null; saveFailed: boolean };
+
+/** The store's newest saved profile, shown at once on a revisit while history is on (F2 step 4). */
+export interface SavedProfile {
+  profile: StoreProfile;
+  /** The latest visit that found it. */
+  lastSeenAt: number;
+}
 
 export type PageState =
   | { kind: 'starting' }
@@ -51,6 +71,7 @@ export type PageState =
       reading: ShopifyReading;
       probe: ProbeResult;
       status: StoreStatus;
+      saved: SavedProfile | null;
     };
 
 /**
@@ -59,6 +80,12 @@ export type PageState =
  * Following reuses a store's earlier check; the other three check it afresh.
  */
 type ReadMode = 'follow' | 'clicked' | 'anyway' | 'recheck';
+
+export interface PageDeps {
+  db: StoreScanDb;
+  /** The panel's HTML parser (docs/DESIGN.md §6.5): the inline scripts' text. */
+  inlineScripts(html: string): string[];
+}
 
 export interface PageWatch {
   /** "Scan anyway" while a page is still loading (F1). */
@@ -74,12 +101,28 @@ export interface PageWatch {
  */
 const keepCheck = (check: StoreCheck): boolean => check.state !== 'unchecked';
 
+/** A check kept for its origin, with the home page's copy of `Shopify` if it was read. */
+interface KeptCheck {
+  check: StoreCheck;
+  home: ProbeShopify | null;
+}
+
+function profileOf(kept: KeptCheck, probe: ProbeResult): StoreProfile | null {
+  const { check, home } = kept;
+  if (check.state !== 'online' && check.state !== 'headless') return null;
+  return buildProfile({
+    page: probe.shopify,
+    meta: check.state === 'online' ? check.meta : null,
+    home,
+  });
+}
+
 /** The diagnostics log names a store by host only (§11.7). */
 function hostOf(origin: string): string {
   return new URL(origin).hostname;
 }
 
-export function watchPage(onState: (state: PageState) => void): PageWatch {
+export function watchPage(onState: (state: PageState) => void, deps: PageDeps): PageWatch {
   const startedAt = Date.now();
   let stopped = false;
   let windowId: number | null = null;
@@ -92,7 +135,7 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
   /** The store check in flight, stopped when another reading starts. */
   let checking: AbortController | null = null;
   let stopOnline = (): void => undefined;
-  const checks = new Map<string, StoreCheck>();
+  const checks = new Map<string, KeptCheck>();
 
   const show = (state: PageState): void => {
     if (!stopped) onState(state);
@@ -106,7 +149,7 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
     stopOnline();
   };
 
-  const remember = (origin: string, check: StoreCheck): void => {
+  const remember = (origin: string, check: KeptCheck): void => {
     checks.delete(origin);
     checks.set(origin, check);
     for (const oldest of checks.keys()) {
@@ -115,7 +158,10 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
     }
   };
 
-  /** One `/meta.json` request decides S3–S6 (F1 step 2c, F2 step 2; §4.2 step 4). */
+  /**
+   * One `/meta.json` request decides S3–S6 (F1 step 2c, F2 step 2; §4.2 step 4). An online store
+   * whose page gave no `Shopify.shop` also has its home page read (F2 fallback).
+   */
   async function check(
     tabId: number,
     reading: ShopifyReading,
@@ -123,43 +169,103 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
     fresh: boolean,
     current: number,
   ): Promise<void> {
-    const store = (status: StoreStatus): PageState => ({
-      kind: 'store',
-      tabId,
-      reading,
-      probe,
-      status,
-    });
-    const kept = fresh ? undefined : checks.get(probe.origin);
-    if (kept !== undefined) {
-      show(store({ kind: 'checked', check: kept }));
-      return;
-    }
-    show(store({ kind: 'checking', wait: null }));
-    const controller = new AbortController();
-    checking = controller;
-    const outcome = await storeRequest(metaUrl(probe.origin), {
-      expect: 'json',
-      signal: controller.signal,
-      accept: isMetaAnswer,
-      onWait: (reason, until) => {
-        if (current === generation) show(store({ kind: 'checking', wait: { reason, until } }));
-      },
-    });
+    const { origin } = probe;
+    const storeKey = new URL(origin).host;
+    let status: StoreStatus = { kind: 'checking', wait: null };
+    let saved: SavedProfile | null = null;
+    const render = (): void => {
+      if (current === generation) show({ kind: 'store', tabId, reading, probe, status, saved });
+    };
+
+    const kept = fresh ? undefined : checks.get(origin);
+    if (kept === undefined) render();
+    const { keepHistory } = await readSettings();
     if (current !== generation) return;
-    checking = null;
-    const result = checkStore(reading, probe.path, outcome);
-    if (result.state === 'online' && result.problem === 'changed') {
-      logDiagnostic({ area: 'store', code: 'meta.changed', storeDomain: hostOf(probe.origin) });
+    if (keepHistory) {
+      latestProfile(deps.db, storeKey).then(
+        (row) => {
+          saved = row === null ? null : { profile: row.profile, lastSeenAt: row.lastSeenAt };
+          if (saved !== null) render();
+        },
+        (error: unknown) => {
+          logDiagnostic({
+            area: 'store',
+            code: 'profile.read-failed',
+            storeDomain: hostOf(origin),
+            detail: errorName(error),
+          });
+        },
+      );
     }
-    if (keepCheck(result)) remember(probe.origin, result);
-    if (result.state === 'unchecked' && result.reason === 'offline') {
-      // Checked again by itself once Chrome is back online, if this page is still shown (§5.4).
-      stopOnline = whenOnline(() => {
-        if (current === generation) void read(tabId, 'recheck');
+
+    const startedAt = Date.now();
+    let result: KeptCheck;
+    if (kept !== undefined) {
+      result = kept;
+    } else {
+      const controller = new AbortController();
+      checking = controller;
+      const onWait = (reason: 'limited' | 'retry', until: number): void => {
+        status = { kind: 'checking', wait: { reason, until } };
+        render();
+      };
+      const outcome = await storeRequest(metaUrl(origin), {
+        expect: 'json',
+        signal: controller.signal,
+        accept: isMetaAnswer,
+        onWait,
       });
+      if (current !== generation) return;
+      const checked = checkStore(reading, probe.path, outcome);
+      if (checked.state === 'online' && checked.problem === 'changed') {
+        logDiagnostic({ area: 'store', code: 'meta.changed', storeDomain: hostOf(origin) });
+      }
+      let home: ProbeShopify | null = null;
+      if (checked.state === 'online' && reading.strength !== 'store') {
+        status = { kind: 'checking', wait: null };
+        const root = viewingRoot(probe.path, probe.shopify?.routesRoot);
+        home = await readHomeShopify(origin, root, {
+          signal: controller.signal,
+          onWait,
+          inlineScripts: deps.inlineScripts,
+        });
+        if (current !== generation) return;
+      }
+      checking = null;
+      result = { check: checked, home };
+      if (keepCheck(checked)) remember(origin, result);
+      if (checked.state === 'unchecked' && checked.reason === 'offline') {
+        // Checked again by itself once Chrome is back online, if this page is still shown (§5.4).
+        stopOnline = whenOnline(() => {
+          if (current === generation) void read(tabId, 'recheck');
+        });
+      }
     }
-    show(store({ kind: 'checked', check: result }));
+
+    const profile = profileOf(result, probe);
+    status = { kind: 'checked', check: result.check, profile, saveFailed: false };
+    render();
+    // A visit is a fresh check; moving around a store with a kept check saves nothing (F13).
+    if (kept !== undefined || profile === null || !keepHistory) return;
+    try {
+      await saveProfile(deps.db, {
+        storeKey,
+        origin,
+        profile,
+        startedAt,
+        finishedAt: Date.now(),
+        extensionVersion: extensionVersion(),
+      });
+    } catch (error) {
+      logDiagnostic({
+        area: 'store',
+        code: 'profile.save-failed',
+        storeDomain: hostOf(origin),
+        detail: errorName(error),
+      });
+      status = { ...status, saveFailed: true };
+      render();
+    }
   }
 
   /** `clicked`: the tab had finished loading when its icon was clicked, so it has access if any. */
@@ -190,7 +296,14 @@ export function watchPage(onState: (state: PageState) => void): PageWatch {
     const reading = classifyPage(probe);
     if (reading.kind === 'pdf') return { kind: 'restricted', tabId, pdf: true };
     if (reading.kind === 'shopify') {
-      return { kind: 'store', tabId, reading, probe, status: { kind: 'checking', wait: null } };
+      return {
+        kind: 'store',
+        tabId,
+        reading,
+        probe,
+        status: { kind: 'checking', wait: null },
+        saved: null,
+      };
     }
     return { kind: 'read', tabId, reading };
   };

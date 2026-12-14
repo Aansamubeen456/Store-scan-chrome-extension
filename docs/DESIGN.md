@@ -1,14 +1,14 @@
 # Store Scan — Technical Design
 
-**Version:** 1.10 · **Date:** 2026-12-11 · **Implements:** SRS v1.12
+**Version:** 1.11 · **Date:** 2026-12-11 · **Implements:** SRS v1.13
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D66 are agreed (D19 replaced by
-D36; D65 and D66 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D67 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, and M1 slice C in V166–V174.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, and M1 slice D in V175–V183.
 
 ---
 
@@ -516,6 +516,7 @@ these same limits (§9.8).
   | 200 + JSON of the expected shape | ok |
   | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
   | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
+  | 200 + HTML, when HTML was asked for (`expect: "html"`, §6.1 `pageHtml`) | ok — the page's text, with `powered-by`. A password page or a challenge still wins (V180). |
   | 401 | S5 (a redirect to `/password` can't be seen: §5.5) |
   | 403 with challenge markers | S6 |
   | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried |
@@ -629,7 +630,14 @@ these same limits (§9.8).
 | `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared |
 | `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
 | `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
-| `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66) |
+| `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66). F2's home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`, never for S4 (SRS R233, V175) |
+
+- **The viewing prefix** (D67, V176), `core/shopify/prefix.ts` `viewingRoot`: the page's
+  `Shopify.routes.root` when it has a prefix's shape (`/`, or one segment such as `/en-ca/`);
+  otherwise the page address's first segment when it looks like a market or language — two or
+  three letters, optionally a dash and 2–8 letters or digits (`/de/`, `/en-ca/`, `/en-int/`);
+  otherwise `/`. Both are store-written or page-given, so both are shape-checked before they go
+  into an address (§6.4).
 
 ### 6.2 One product from several sources (D39)
 
@@ -742,7 +750,10 @@ What we do:
   "couldn't read the sitemap" — never 0 products.
 - **Data embedded in page scripts** (F2's `Shopify.theme` fallback, F7b's `var meta = {…}`): a
   small scanner in `core` finds the object's matching closing brace — respecting quotes and
-  escapes, reading at most 2 MB — and passes the text to `JSON.parse`. It is never run (`eval` is
+  escapes, reading at most 2,000,000 characters of the already decoded text (V182) — and passes
+  the text to `JSON.parse`. F2's fallback reads Shopify's assignments (`Shopify.shop = "…"`,
+  `Shopify.theme = {…}`, `Shopify.routes.root = "…"`) the same way; a value that isn't JSON (a
+  variable, a call) is skipped, and each value passes the probe's own checks (SRS F2 step 1). It is never run (`eval` is
   forbidden by our CSP anyway, §11.1). Text that isn't valid JSON → that feature is unavailable
   for this store, with the reason (F7b's own fallback still applies).
 - **The panel's UI thread does the parsing,** so pages are parsed one at a time, only the listed
@@ -836,6 +847,13 @@ What we do:
   `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
   overlapping write transactions one after the other, so a clean-up in another window can never
   delete a record between the check and the link.
+- **Profile snapshots** (F13, SRS R236): a visit whose profile equals the store's newest one
+  (same values from the same sources) adds no snapshot; it moves that snapshot's **`lastSeenAt`**,
+  which the panel's "as of" shows (V177). The store row is updated in the same transaction. In M1
+  a profile snapshot holds `market` = `routes.root`, `currency` = the viewing currency with
+  `currencyConfirmed: false` (only a catalog load confirms a currency, SRS F5 step 0), `locale`,
+  the sources used, `status: "complete"`, `pinned: 0` and the profile itself; `rawSignals` come
+  with F4 (M3) and `fingerprintVersion` with the theme list (M1 slice E) (V178).
 - **Deleting a snapshot or a store** (F13):
   1. the delete takes `snapshot:<snapshotId>` exclusively (§5.2) — it waits for an export
      reading that snapshot ("Deleting after the export finishes") — then marks the snapshot
@@ -846,6 +864,11 @@ What we do:
 
   A delete cut off halfway (panel closed, crash) is finished by the next start-up's clean-up
   (§4.6). Deleting a store removes all of its rows this way (F13 acceptance).
+
+  **M1's "Delete all history"** (SRS R238) clears `stores`, `snapshots`, `productRecords`,
+  `snapshotProducts`, `collections` and `memberships` in one transaction: M1 has no jobs and only
+  profile snapshots, so nothing can be reading them. With catalog snapshots (M2) it must use the
+  locked, chunked delete above (V179).
 
 ### 7.3 Opening and upgrading (F0, D42)
 
@@ -1515,6 +1538,9 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
   never the page's address or Chrome's refusal text, which can name the page.
 - **Store checks** (`area: 'store'`, V173): `meta.changed` — `/meta.json` answered JSON with none
   of the 16 known keys (§6.7). It carries `storeDomain` as the host only, never an address.
+- **Saved profiles** (`area: 'store'`, V181): `profile.read-failed` and `profile.save-failed` —
+  history couldn't read or save a store's profile (F13). `detail` is the error's name only, and
+  `storeDomain` the host only.
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1689,6 +1715,13 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   *`, a Hydrogen 404 with `powered-by`, a 200 password page, a 302 to `/password`, a 403
   challenge, a 430, a 429 with `Retry-After: 600`, and a 301 to another host. The server records
   each `/meta.json` request's `Cookie` and `Referer`, so tests check that neither was sent.
+- **Profile tests** (V183): the server also answers `/` with a store home page that sets
+  Shopify's object as a store writes it (JSON values), records those requests too, and can hold a
+  host's `/meta.json` answers (`hold(host)`) so a test sees the saved profile while the check
+  runs. That page is listed in `.prettierignore`: Prettier would rewrite its JSON into
+  JavaScript, which a store never sends. Clicks in the panel tab take about 2 s each while the
+  store tab is in front (Chrome throttles animation frames in background tabs, which Playwright's
+  stability check waits on): a test cost, not a product delay.
 - **The test build's fixture host access** stays only for flows a click can't set up, such as a
   second image host. The release-build check compares the shipped manifest's permissions with
   SRS B9's list exactly, so no test-only access can ship (§14.4).
@@ -2055,6 +2088,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D64 | `npm audit` at every release; a high or critical advisory in a runtime library blocks it | Exact pins never update by themselves | Automatic dependency updates | Agreed 2026-12-10 (review of §14) |
 | D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks); stitching in the service worker's own `OffscreenCanvas` and saving `data:` addresses (works — spike 20 saved up to 89 MB — but about 3 times slower per part, a third larger in memory as text, its own stitching code, and the largest 4K part, about 195 MB as text, untested; kept as the fallback) | Agreed 2026-12-11 (SRS R195); confirmed by spike 20 and kept by the user over the service-worker-only route (SRS R197) |
 | D66 | HTML pages are requested under the prefix of the page the user is viewing, not the job's; redirects are still never followed | Stores redirect other markets' pages to the visitor's own (6 of 12 product pages from the panel), and a followed redirect can lead to another site | `redirect: "follow"`, discarding answers that end on another site (that site still receives a request) | Agreed 2026-12-11 (spikes 8–14) |
+| D67 | The viewing prefix is the page's `Shopify.routes.root` when it has a prefix's shape; otherwise the page address's first segment when it looks like a market or language; otherwise `/` (§6.1) | A page whose `Shopify` object can't be read gives no `routes.root`, yet its address already carries the visitor's market; 3 online stores in the store matrix redirect `/` to a market path for a visitor in Pakistan, and redirects are never followed | Always `/` (redirected on those stores, so nothing read); the page's own address (account or checkout links can carry tokens) | Agreed 2026-12-11 (M1 slice D) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2338,3 +2372,12 @@ R numbers.
 | V172 | M1 slice C: following settings changes and "access ended" aren't needed before jobs | §5.4: the ceiling is read when a host's limiter is made; §12.3: "access ended" is built with jobs in M2. |
 | V173 | M1 slice C: a new diagnostics code | §11.7: area `store`, code `meta.changed`, host only. |
 | V174 | M1 slice C, measured: a test click also opens Chrome's real side panel, which checks the store a second time | §13.2: the fixture turns it off; the test server's store hosts and request log; §17's `triggerExtensionAction` row closed (the DevTools command it wraps opens the side panel). |
+| V175 | M1 slice D: F2's home-page fallback was tied to headless stores (SRS R233) | §6.1 `pageHtml`: the home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`. |
+| V176 | M1 slice D: D66 didn't say how the viewing prefix is found when `routes.root` can't be read | §6.1: `viewingRoot` and its shape checks; D67 added. |
+| V177 | M1 slice D: identical revisits would pile up profile snapshots (SRS R236) | §7.2: an unchanged profile moves the newest snapshot's `lastSeenAt`. |
+| V178 | M1 slice D: what M1 writes to a profile snapshot wasn't stated | §7.2: the fields M1 writes; `rawSignals` (M3) and `fingerprintVersion` (slice E) later. |
+| V179 | M1 slice D: "Delete all history" ships before the locked delete (SRS R238) | §7.2: M1 clears six tables in one transaction; M2 must use the chunked delete. |
+| V180 | M1 slice D: §5.4 had no answer for an HTML page that was asked for | §5.4: a 200 HTML page is the answer when HTML was asked for; password and challenge pages still win. |
+| V181 | M1 slice D: two new diagnostics codes | §11.7: `profile.read-failed`, `profile.save-failed` — error name and host only. |
+| V182 | M1 slice D: "2 MB" for already decoded text was ambiguous | §6.5: 2,000,000 characters; F2's fallback reads Shopify's JSON assignments the same way. |
+| V183 | M1 slice D, measured: Prettier rewrote the home-page fixture's JSON into JavaScript; panel-tab clicks are slow behind the store tab | §13.2: the home page, `hold(host)`, the `.prettierignore` entry and the 2 s click cost. |

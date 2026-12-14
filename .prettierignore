@@ -7,3 +7,5 @@ fixtures/
 keys/
 docs/
 package-lock.json
+# A store home page byte for byte as Shopify writes it: JSON, not JavaScript (SRS F2 fallback).
+tests/e2e/pages/home.html

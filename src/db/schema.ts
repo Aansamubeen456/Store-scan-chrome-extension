@@ -1,6 +1,7 @@
 // IndexedDB schema version 1 (docs/DESIGN.md §7.2). Only the panel's start-up creates or upgrades
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
+import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
 import type { DiagnosticEntry } from '../shared/diagnostics';
 
 export const DB_NAME = 'storescan';
@@ -9,15 +10,54 @@ export const DB_VERSION = 1;
 /** Rows whose shape is defined by a later milestone are typed loosely until then. */
 type LaterRow = Record<string, unknown>;
 
+/** A store in History (SRS B10 Store, F13). Only written while history is on. */
+export interface StoreRow {
+  /** The storefront's host as the browser shows it (§7.2). */
+  storeKey: string;
+  origin: string;
+  name?: string;
+  myshopifyDomain?: string;
+  country?: string;
+  baseCurrency?: string;
+  firstSeen: number;
+  lastUsedAt: number;
+}
+
+/** A profile snapshot (SRS B10 Snapshot, F13): saved by a visit while history is on. */
+export interface ProfileSnapshotRow {
+  id: string;
+  storeKey: string;
+  kind: 'profile';
+  /** `Shopify.routes.root` for the visit, if known. */
+  market: string | null;
+  /** The currency the visit saw prices in; only a catalog load confirms a currency (F5 step 0). */
+  currency: string | null;
+  currencyConfirmed: false;
+  locale: string | null;
+  source: ProfileSource[];
+  extensionVersion: string;
+  startedAt: number;
+  finishedAt: number;
+  /** The latest visit that found the same profile: an unchanged visit adds no snapshot. */
+  lastSeenAt: number;
+  status: 'complete';
+  pinned: 0;
+  profile: StoreProfile;
+}
+
+/** Catalog and collection snapshots arrive with M2. */
+export type SnapshotRow =
+  ProfileSnapshotRow | (LaterRow & { id: string; kind: 'catalog' | 'collection' });
+
 export interface StoreScanDB extends DBSchema {
   stores: {
     key: string;
-    value: LaterRow & { storeKey: string };
+    value: StoreRow;
     indexes: { lastUsedAt: number; myshopifyDomain: string };
   };
   snapshots: {
     key: string;
-    value: LaterRow & { id: string };
+    value: SnapshotRow;
     // `pinned` is stored as 0 or 1: IndexedDB can't index booleans.
     indexes: { storeKindFinished: [string, string, number]; pinned: number; deleteAfter: number };
   };

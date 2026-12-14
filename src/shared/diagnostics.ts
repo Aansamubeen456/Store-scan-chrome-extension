@@ -17,6 +17,9 @@ export const DIAGNOSTIC_CODES = [
   'probe.malformed',
   // A store's `/meta.json` answered in a format we don't know (docs/DESIGN.md §6.7).
   'meta.changed',
+  // History couldn't read or save a store's profile (F13); `detail` is the error's name.
+  'profile.read-failed',
+  'profile.save-failed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

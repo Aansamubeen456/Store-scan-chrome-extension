@@ -58,3 +58,53 @@ body {
   margin: 0 0 var(--space);
   padding-left: calc(var(--space) * 1.5);
 }
+
+/* The store profile (F2): label above value, the source after it in muted text. */
+.profile {
+  margin: 0 0 var(--space);
+}
+
+.profile__heading {
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 0.95rem;
+}
+
+.profile__list {
+  margin: 0;
+}
+
+.profile__row {
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.profile__row dt {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.profile__row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile__source {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.history {
+  margin-top: calc(var(--space) * 2);
+  border-top: 1px solid var(--text-muted);
+  padding-top: var(--space);
+}
+
+.history summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.history p,
+.history__keep {
+  display: block;
+  margin: calc(var(--space) / 2) 0;
+}

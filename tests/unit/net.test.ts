@@ -186,6 +186,23 @@ describe('readAnswer', () => {
     });
   });
 
+  it('[F2] a page asked for as HTML is the answer; a password page or JSON is not', () => {
+    const html = { contentType: 'text/html; charset=utf-8', poweredBy: 'Shopify' };
+    const asHtml = (raw: RawAnswer): Answer => readAnswer(raw, now, 'html');
+    expect(asHtml(answer(200, '<p>Home</p>', html))).toEqual({
+      kind: 'html',
+      text: '<p>Home</p>',
+      poweredBy: 'Shopify',
+    });
+    expect(
+      asHtml(answer(200, '<input name="form_type" value="storefront_password">', html)),
+    ).toEqual({ kind: 'password' });
+    expect(asHtml(answer(200, '{"a":1}', { contentType: 'application/json' }))).toEqual({
+      kind: 'unexpected-answer',
+    });
+    expect(asHtml(answer(404, '<p>Not found</p>', html))).toMatchObject({ kind: 'not-available' });
+  });
+
   it('recognises the password form only by its own input', () => {
     expect(isPasswordPage("<input value='storefront_password' name='form_type'>")).toBe(true);
     expect(isPasswordPage('<input name=form_type value=storefront_password>')).toBe(true);

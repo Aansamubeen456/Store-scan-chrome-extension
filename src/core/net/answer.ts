@@ -8,14 +8,16 @@
 // Both are still to be seen on a real page: a development store we own (store matrix row 6) and
 // the first real challenge page met (§5.4).
 import { RETRY_AFTER_DEFAULT_MS } from '../../shared/limits';
-import type { RawAnswer } from './request';
+import type { Expect, RawAnswer } from './request';
 
 export type Answer =
   /** 200 with a JSON body, parsed; its shape is the reader's to check (§6.7). */
   | { kind: 'json'; value: unknown; poweredBy: string | null }
+  /** 200 HTML when a page was asked for (§6.1 `pageHtml`), and it isn't a password page. */
+  | { kind: 'html'; text: string; poweredBy: string | null }
   /** 200 that isn't JSON or HTML, or JSON that doesn't parse. */
   | { kind: 'unexpected-answer' }
-  /** 200 HTML that is neither a password page nor a challenge. */
+  /** 200 HTML, when JSON was asked for, that is neither a password page nor a challenge. */
   | { kind: 'unexpected-page' }
   /** S5: 401, or the store's password page. */
   | { kind: 'password' }
@@ -61,7 +63,8 @@ export function retryAfterMs(value: string | null, now: number): number {
 const isJson = (type: string): boolean => /^application\/([\w.+-]+\+)?json\b/.test(type);
 const isHtml = (type: string): boolean => /^(text\/html|application\/xhtml\+xml)\b/.test(type);
 
-export function readAnswer(raw: RawAnswer, now: number): Answer {
+/** `expect`: what the request asked for. An HTML page is the answer only when a page was asked for. */
+export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json'): Answer {
   if (raw.kind !== 'answer') return { kind: raw.kind };
   const { status, headers, body } = raw;
   if (headers.cfMitigated?.trim().toLowerCase() === 'challenge') return { kind: 'challenge' };
@@ -74,9 +77,12 @@ export function readAnswer(raw: RawAnswer, now: number): Answer {
   if (status >= 400) return { kind: 'not-available', status, poweredBy: headers.poweredBy };
   if (status !== 200) return { kind: 'unexpected-answer' };
   if (isHtml(headers.contentType)) {
-    return isPasswordPage(body) ? { kind: 'password' } : { kind: 'unexpected-page' };
+    if (isPasswordPage(body)) return { kind: 'password' };
+    return expect === 'html'
+      ? { kind: 'html', text: body, poweredBy: headers.poweredBy }
+      : { kind: 'unexpected-page' };
   }
-  if (!isJson(headers.contentType)) return { kind: 'unexpected-answer' };
+  if (expect === 'html' || !isJson(headers.contentType)) return { kind: 'unexpected-answer' };
   try {
     return { kind: 'json', value: JSON.parse(body) as unknown, poweredBy: headers.poweredBy };
   } catch {

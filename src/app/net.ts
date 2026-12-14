@@ -69,7 +69,11 @@ export async function storeRequest(url: string, options: StoreRequestOptions): P
           host,
           limiter.target,
           async () =>
-            readAnswer(await request(url, { expect: options.expect, signal }), Date.now()),
+            readAnswer(
+              await request(url, { expect: options.expect, signal }),
+              Date.now(),
+              options.expect,
+            ),
           signal,
         );
       } catch {

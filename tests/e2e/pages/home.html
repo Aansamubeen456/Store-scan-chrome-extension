@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture store home</title>
+    <script>
+      // As a store's content_for_header writes Shopify's object (spikes/results/matrix-check-*.json):
+      // JSON values the panel reads as text (SRS F2 fallback, docs/DESIGN.md §6.5). Kept out of
+      // Prettier, which would rewrite them as JavaScript that a store never sends.
+      var Shopify = Shopify || {};
+      Shopify.shop = "fixture-store.myshopify.com";
+      Shopify.locale = "en";
+      Shopify.currency = {"active":"PKR","rate":"1.0"};
+      Shopify.country = "PK";
+      Shopify.theme = {"name":"Copy of Dawn","id":1,"schema_name":"Dawn","schema_version":"15.0.0","theme_store_id":887,"role":"main"};
+      Shopify.theme.handle = "null";
+      Shopify.routes = Shopify.routes || {};
+      Shopify.routes.root = "/";
+    </script>
+  </head>
+  <body>
+    <h1>Fixture store home</h1>
+  </body>
+</html>
