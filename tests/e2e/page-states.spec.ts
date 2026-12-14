@@ -20,7 +20,7 @@ test('[F1] [D35] a page shows "click the icon" until the icon is clicked, then w
   await expect(panel.getByText(STRINGS.signal['cdn-files'])).toBeVisible();
 });
 
-test('[D14] a booby-trapped window.Shopify runs none of its getters', async ({
+test('[D14] [F2-acceptance] a booby-trapped window.Shopify runs none of its getters', async ({
   context,
   extensionId,
   panel,

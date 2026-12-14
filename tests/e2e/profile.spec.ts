@@ -48,7 +48,7 @@ async function visit(page: Page, extensionId: string, url: string): Promise<void
 const openHistory = (panel: Page) =>
   panel.locator('summary', { hasText: exactly(STRINGS.history.heading) }).click();
 
-test('[F2] the profile card names the source of every value; counts are store-reported', async ({
+test('[F2] [F2-acceptance] the profile card names the source of every value; counts are store-reported', async ({
   extensionId,
   panel,
   server,
@@ -79,7 +79,7 @@ test('[F2] the profile card names the source of every value; counts are store-re
   expect(homeRequests(server, STORES.online).slice(before)).toHaveLength(0);
 });
 
-test('[F2] /meta.json 404: the profile comes from the page alone; the counts are unknown', async ({
+test('[F2] [F2-acceptance] /meta.json 404: the profile comes from the page alone; the counts are unknown', async ({
   extensionId,
   panel,
   server,

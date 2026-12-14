@@ -47,8 +47,17 @@ describe('check:trace (DESIGN §13.11)', () => {
       "it('[D1][F0-acceptance] loads', () => {});",
       '// [D4] mentioned in a comment',
       'test(`[D2] title`, () => {});',
+      // Tags may follow a flow or section label at the start of a title, not the title's words.
+      "it('[F1] [§6.4] [D69] [F1-acceptance] a password page', () => {});",
+      "it('a title that names [D7] later', () => {});",
     ].join('\n');
-    expect([...tagsIn(test, 'test')].sort()).toEqual(['D1', 'D2', 'F0-acceptance']);
+    expect([...tagsIn(test, 'test')].sort()).toEqual([
+      'D1',
+      'D2',
+      'D69',
+      'F0-acceptance',
+      'F1-acceptance',
+    ]);
     expect([...tagsIn('Steps: [D4]\nCovers: [D4] [F2-acceptance]', 'qa')].sort()).toEqual([
       'D4',
       'F2-acceptance',

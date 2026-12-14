@@ -67,14 +67,15 @@ export function exemptions(text: string): Map<string, string> {
 const TAG = /\[(D\d+|F\d+-acceptance)\]/g;
 
 /**
- * Tags found in test files: only at the start of a string literal (a test's title), so a tag in a
- * comment doesn't count. In QA scripts: on a `Covers:` line.
+ * Tags found in test files: only in the bracketed labels that open a string literal (a test's
+ * title), such as `'[F1] [D69] …'`, so a tag in a comment or later in a title doesn't count. In QA
+ * scripts: on a `Covers:` line.
  */
 export function tagsIn(text: string, kind: 'test' | 'qa'): Set<string> {
   const found = new Set<string>();
   const sources =
     kind === 'test'
-      ? [...text.matchAll(/['"`]((?:\[(?:D\d+|F\d+-acceptance)\])+)/g)].map((m) => m[1] as string)
+      ? [...text.matchAll(/['"`]((?:\[[^\]\n'"`]{1,40}\] ?)+)/g)].map((m) => m[1] as string)
       : text.split('\n').filter((line) => /^\s*Covers:/.test(line));
   for (const source of sources) for (const m of source.matchAll(TAG)) found.add(m[1] as string);
   return found;

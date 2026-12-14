@@ -1,9 +1,12 @@
 # M1 acceptance check on live stores — 2026-12-14
 
+Covers: [F1-acceptance] [D59]
+
 **Result: S0–S5 pass on live matrix sites, S5 on matrix row 6 (our development store) after the
 fixes below** (SRS B13: "S0–S5 shown correctly on matrix stores, S5 on a development store we
 own"). S6 is covered by the hand-made test pages in `tests/e2e` (store-states, D20/R217). M1's
-acceptance still waits on the manual side-panel check in branded Chrome (Not covered here).
+acceptance still waits on the manual side-panel check in branded Chrome (Not covered here;
+`docs/qa/m1-side-panel.md`).
 
 ## How it ran
 

@@ -1,0 +1,126 @@
+// Accessibility (SRS B8; docs/DESIGN.md §13.9, D60): axe-core checks every view M1's panel can
+// show against the WCAG 2.1 A and AA rules — each page state S0–S6, the store profile and theme
+// (F2, F3), the "Scan anyway" wait (F1), the history section with its confirm step open (F13) —
+// and the welcome page (F0). Any violation fails the test. What axe can't check (keyboard-only
+// use, visible focus, what a screen reader announces) is for `docs/qa/keyboard.md`.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page } from '@playwright/test';
+import { STRINGS } from '../../src/shared/strings';
+import { pageUrl } from './extension';
+import { clickIcon, heading, openTab, OTHER, test, unique } from './page-fixture';
+import { STORES } from './server';
+
+const WCAG_21_A_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+
+/** axe's findings on the page as it is now, short enough to read in a failed test's output. */
+async function violations(page: Page) {
+  const { violations: found } = await new AxeBuilder({ page }).withTags(WCAG_21_A_AA).analyze();
+  return found.map(({ id, impact, help, nodes }) => ({
+    id,
+    impact,
+    help,
+    targets: nodes.map((node) => node.target.join(' ')),
+  }));
+}
+
+/** Pages that a click shows as one page state: the state's heading, and text only it shows. */
+const STATES = [
+  { name: 'S2, not a Shopify store', host: OTHER, path: '/plain.html', shows: STRINGS.notShopify },
+  {
+    name: 'S4, a headless store',
+    host: STORES.hydrogen,
+    path: '/headless.html',
+    shows: STRINGS.storeHeadless.confirmed,
+  },
+  {
+    name: 'S5, the store’s password page',
+    host: STORES.closed,
+    path: '/password',
+    shows: STRINGS.storePassword,
+  },
+  {
+    name: 'S6, a store that limits requests',
+    host: STORES.limited,
+    path: '/store.html',
+    shows: STRINGS.storeLimited,
+  },
+] as const;
+
+for (const { name, host, path, shows } of STATES) {
+  test(`[D60] ${name}: no WCAG 2.1 A or AA violations`, async ({
+    context,
+    extensionId,
+    panel,
+    server,
+  }) => {
+    const url = unique(server.url(host, path));
+    await openTab(context, url);
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, shows)).toBeVisible();
+    expect(await violations(panel)).toEqual([]);
+  });
+}
+
+test('[D60] S1 before a click and S0 on Chrome’s own pages: no WCAG 2.1 A or AA violations', async ({
+  context,
+  panel,
+  server,
+}) => {
+  await openTab(context, unique(server.url(OTHER, '/plain.html')));
+  await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  await openTab(context, 'chrome://version');
+  await expect(panel.getByText(STRINGS.restricted)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('[D60] S3 with its profile and theme, then history with its confirm step open: no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await expect(heading(panel, STRINGS.profile.heading)).toBeVisible();
+  await expect(heading(panel, STRINGS.theme.heading)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  await panel.locator('summary', { hasText: STRINGS.history.heading }).click();
+  await panel.getByRole('button', { name: STRINGS.history.delete }).click();
+  await expect(panel.getByText(STRINGS.history.confirm)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('[D60] the wait for a page still loading, with "Scan anyway": no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  test.setTimeout(60_000);
+  const url = unique(server.url(STORES.online, '/slow.html'));
+  // A click in the first moments after a page commits loses its access (SRS R228).
+  const page = await openTab(context, url, 'domcontentloaded');
+  await page.waitForTimeout(1_000);
+  await clickIcon(context, extensionId, url);
+  await expect(panel.getByRole('button', { name: STRINGS.scanAnyway })).toBeVisible({
+    timeout: 25_000,
+  });
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('[D60] the welcome page: no WCAG 2.1 A or AA violations', async ({ context, extensionId }) => {
+  const welcome = await context.newPage();
+  await welcome.goto(pageUrl(extensionId, 'welcome/index.html'));
+  await expect(heading(welcome, STRINGS.welcomeTitle)).toBeVisible();
+  expect(await violations(welcome)).toEqual([]);
+
+  // The check can fail: a button with no name, planted in our own page, is found. A Chrome or
+  // axe change that stopped axe running in extension pages would fail here, not pass silently.
+  await welcome.evaluate(() => document.body.append(document.createElement('button')));
+  expect((await violations(welcome)).map((found) => found.id)).toEqual(['button-name']);
+});

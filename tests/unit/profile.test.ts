@@ -155,13 +155,13 @@ describe('buildProfile', () => {
 });
 
 describe('viewingRoot', () => {
-  it('[D66] the page’s own market root, if it has the shape of one', () => {
+  it('[D67] the page’s own market root, if it has the shape of one', () => {
     expect(viewingRoot('/', '/en-ca/')).toBe('/en-ca/');
     expect(viewingRoot('/products/x', '/')).toBe('/');
     expect(viewingRoot('/en-int/products/x', '/en-int/')).toBe('/en-int/');
   });
 
-  it('[D66] otherwise the address’s first segment, when it looks like a market or language', () => {
+  it('[D67] otherwise the address’s first segment, when it looks like a market or language', () => {
     expect(viewingRoot('/en-pk/collections/all', undefined)).toBe('/en-pk/');
     expect(viewingRoot('/de', undefined)).toBe('/de/');
     expect(viewingRoot('/products/hat', undefined)).toBe('/');

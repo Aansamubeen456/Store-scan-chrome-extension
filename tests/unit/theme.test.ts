@@ -81,7 +81,7 @@ describe('theme labels', () => {
     ]);
   });
 
-  it('[F3] a renamed copy installed outside the Theme Store: neutral wording, no official name', () => {
+  it('[F3] [F3-acceptance] a renamed copy installed outside the Theme Store: neutral wording, no official name', () => {
     expect(labelsOf(RENAMED_DAWN)).toEqual([
       { kind: 'reports', schemaName: 'Dawn', schemaVersion: '15.4.1' },
       { kind: 'outside' },
@@ -122,7 +122,7 @@ describe('theme labels', () => {
     expect(labelsOf({ themeStoreId: null })).toEqual([{ kind: 'custom' }]);
   });
 
-  it('[F3] an id our list lacks shows the id with no name; an id we never read claims nothing', () => {
+  it('[F3] [F3-acceptance] an id our list lacks shows the id with no name; an id we never read claims nothing', () => {
     expect(labelsOf({ ...DAWN_STORE, themeStoreId: 849 })).toEqual([
       { kind: 'reports', schemaName: 'Dawn', schemaVersion: '15.0.0' },
       { kind: 'unlisted', themeStoreId: 849 },

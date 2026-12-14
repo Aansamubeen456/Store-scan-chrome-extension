@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.13 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
+**Version:** 1.14 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -8,8 +8,9 @@ then a consistency check of §15–§17 (V113–V117). All decisions D1–D69 ar
 D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, and M1's live acceptance check in
-V193–V198 (`docs/qa/m1-acceptance.md`).
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
+V193–V198 (`docs/qa/m1-acceptance.md`), and the trace-check fixes before M1's side-panel check in
+V199–V201.
 
 ---
 
@@ -53,7 +54,7 @@ Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are p
 | Browser tests | Vitest's Playwright provider package (name as in Vitest 5's docs) | pinned when browser tests start | MIT | D23 |
 | Chrome API types | `@types/chrome` (types only, nothing ships) | 0.3.10 | MIT | — |
 | React and Node types | `@types/react`, `@types/react-dom`, `@types/node` (types only, nothing ships) | 19.3.3, 19.3.0, 22.20.5 (Node types same as the upload tool) | MIT | — |
-| Accessibility checks | `@axe-core/playwright` (tests only, nothing ships, §13.9) | pinned at M1 | MPL-2.0 | D60 |
+| Accessibility checks | `@axe-core/playwright` (tests only, nothing ships, §13.9) | 4.14.1, with axe-core 4.14.1 (checked on npm 2026-12-14) | MPL-2.0 | D60 |
 | Build machine | Node.js | ≥ 22 (same as the upload tool) | — | — |
 
 The development tools above are the complete list. Every one is pinned exactly (D26); adding one
@@ -1911,7 +1912,8 @@ shown correctly on matrix stores, S5 on a development store we own" — and run 
 
 - **Automated:** `@axe-core/playwright` checks every panel view in the end-to-end tests — each page
   state S0–S6, each flow's main view, and each dialog while open — against the WCAG 2.1 A and AA
-  rules. Any violation fails the test.
+  rules. Any violation fails the test. The welcome page is checked too, and one test plants a
+  button with no name to show the check still fails when it should (`tests/e2e/accessibility.spec.ts`).
 - **What axe can't check** goes to a manual QA script, `docs/qa/keyboard.md`: every flow done with
   the keyboard only; focus always visible; progress announced by a screen reader (`aria-live`).
 - axe-core is a development tool only and never ships (§2).
@@ -1938,8 +1940,9 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 
 ### 13.11 Every rule has a test (D58)
 
-- Test titles carry tags for what they cover, e.g. `[D52]` or `[F9-acceptance]`; manual QA
-  scripts carry the same tags in their "Covers:" line.
+- Test titles carry tags for what they cover, e.g. `[D52]` or `[F9-acceptance]`, anywhere among
+  the bracketed labels that open the title (`[F1] [D69] …`); a tag later in the title doesn't
+  count. Manual QA scripts carry the same tags in their "Covers:" line.
 - `npm run check:trace` reads §15's **agreed** decisions and every **Acceptance** item in the SRS,
   looks for their tags in `tests/` and `docs/qa/`, and **fails** when one has none. It is part of
   `npm test`, so the release checklist (§14.4) can't pass without it.
@@ -2467,3 +2470,6 @@ R numbers.
 | V196 | M1 live acceptance check: §13.7 described only the release check, not the one run for M1 | §13.7: `npm run live:m1` and its rules; §13.1 and §14.2 name it. |
 | V197 | M1 live acceptance check: its first runs saved profile values and theme labels, more than §13.7's "pass or fail" | §13.7: a site's record keeps states, request addresses and pass or fail only; the harness was trimmed. |
 | V198 | M1 live acceptance check: D69 needs a milestone for the trace check | `docs/trace-milestones.json`: D69 → M1. |
+| V199 | M1 trace check: `check:trace` read a tag only straight after a title's opening quote, so titles such as `[F1] [D69] …` counted nothing | §13.11: a tag may sit anywhere among the bracketed labels that open a title; `scripts/trace.ts` reads them all. |
+| V200 | M1 trace check: D44 acts only on data kept while history is off, and no M1 code keeps any; loaded catalogs come in M2 | `docs/trace-milestones.json`: D44 → M2. |
+| V201 | M1 trace check: D60 had no test, and `@axe-core/playwright` wasn't installed | §2: pinned at 4.14.1, with axe-core 4.14.1. §13.9: the welcome page is checked too, and a planted fault shows the check can fail. |

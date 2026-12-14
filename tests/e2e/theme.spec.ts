@@ -62,7 +62,7 @@ const storeList = (panel: Page, list: unknown) =>
     list,
   );
 
-test('[F3] [F15] a Theme Store theme: what it reports, its official name and link, an update', async ({
+test('[F3] [F15] [D68] a Theme Store theme: what it reports, its official name and link, an update', async ({
   extensionId,
   panel,
   server,
@@ -135,7 +135,7 @@ test('[F3] [F15] a Theme Store theme: what it reports, its official name and lin
     ]);
 });
 
-test('[F3] a renamed copy installed outside the Theme Store, not the live theme: neutral labels', async ({
+test('[F3] [F3-acceptance] a renamed copy installed outside the Theme Store, not the live theme: neutral labels', async ({
   extensionId,
   panel,
   server,
