@@ -51,6 +51,8 @@ export const STORES = {
   hydrogen: 'hydrogen.test',
   password: 'password.test',
   locked: 'locked.test',
+  /** Closed, yet `/meta.json` still answers with the store's details (store matrix row 6). */
+  closed: 'closed.test',
   challenge: 'challenge.test',
   blocked: 'blocked.test',
   limited: 'limited.test',
@@ -87,6 +89,7 @@ function send(
 function answerMeta(host: string, port: number, response: ServerResponse): void {
   switch (host) {
     case STORES.online:
+    case STORES.closed:
       return send(response, 'application/json; charset=utf-8', JSON.stringify(FIXTURE_META), 200, {
         'powered-by': 'Shopify',
         'access-control-allow-origin': '*',
@@ -144,7 +147,13 @@ export async function startPageServer(): Promise<PageServer> {
       '/admin/products': 'admin.html',
       '/password': 'password.html',
     };
-    const name = named[path] ?? path.slice(1);
+    // Password pages other than a theme's: Shopify's generic one, and one without Shopify's marks.
+    const ownPassword: Record<string, string> = {
+      [STORES.closed]: 'password-generic.html',
+      [STORES.locked]: 'password-unmarked.html',
+    };
+    const name =
+      (path === '/password' ? ownPassword[host] : undefined) ?? named[path] ?? path.slice(1);
     if (!/^[a-z-]+\.html$/.test(name)) return send(response, 'text/plain', 'Not found', 404);
     let body: Buffer;
     try {

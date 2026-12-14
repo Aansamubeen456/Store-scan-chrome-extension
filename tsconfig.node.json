@@ -10,6 +10,7 @@
     "scripts",
     "tests/unit",
     "tests/e2e",
+    "tests/live",
     "vite.config.ts",
     "vite.inject.config.ts",
     "vitest.config.ts",

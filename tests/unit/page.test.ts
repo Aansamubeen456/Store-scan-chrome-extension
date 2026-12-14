@@ -25,6 +25,8 @@ const reading = (over: Partial<ProbeResult> = {}): ProbeResult => ({
   shopify: null,
   resources: [],
   shopDomains: [],
+  passwordForm: null,
+  shopifyMeta: false,
   truncated: false,
   ...over,
 });
@@ -79,6 +81,20 @@ describe('parseProbeResult', () => {
     const result = parseProbeResult(raw({ resources: many, shopDomains: shops }));
     expect(result?.resources).toHaveLength(2_000);
     expect(result?.shopDomains).toHaveLength(10);
+  });
+});
+
+describe('parseProbeResult: the password form', () => {
+  it('[D14] keeps the password form and meta tag facts as booleans only', () => {
+    expect(
+      parseProbeResult(raw({ passwordForm: { formType: true }, shopifyMeta: true })),
+    ).toMatchObject({ passwordForm: { formType: true }, shopifyMeta: true });
+    expect(
+      parseProbeResult(raw({ passwordForm: { formType: 'yes' }, shopifyMeta: 'yes' })),
+    ).toMatchObject({ passwordForm: { formType: false }, shopifyMeta: false });
+    expect(parseProbeResult(raw({ passwordForm: [true] }))).toMatchObject({ passwordForm: null });
+    // A reading without these fields (an older probe) has no password form.
+    expect(parseProbeResult(raw())).toMatchObject({ passwordForm: null, shopifyMeta: false });
   });
 });
 
@@ -202,6 +218,54 @@ describe('classifyPage', () => {
         }),
       ),
     ).toEqual({ kind: 'pdf' });
+  });
+
+  it('[F1] [D69] Shopify’s generic password page: no window.Shopify, still a store (S5)', () => {
+    // Our development store's page (store matrix row 6): a form posting to /password and the
+    // shopify-s / shopify-y meta tags, nothing else of Shopify's.
+    const generic = { path: '/password', passwordForm: { formType: false }, shopifyMeta: true };
+    expect(classifyPage(reading(generic))).toEqual({
+      kind: 'shopify',
+      strength: 'store',
+      signals: ['password-page'],
+      shop: null,
+      truncated: false,
+    });
+    expect(classifyPage(reading({ ...generic, path: '/en-gb/password/' }))).toMatchObject({
+      signals: ['password-page'],
+    });
+  });
+
+  it('[F1] [D69] a theme’s password page has both the store object and the password page', () => {
+    expect(
+      classifyPage(
+        reading({
+          path: '/password',
+          passwordForm: { formType: true },
+          shopify: { consentApi: false, shop: 'fixture.myshopify.com' },
+        }),
+      ),
+    ).toMatchObject({ strength: 'store', signals: ['store-object', 'password-page'] });
+  });
+
+  it('[F1] a password form alone, or Shopify’s marks off /password, is not a password page', () => {
+    // Any site may have a password form at /password.
+    expect(
+      classifyPage(reading({ path: '/password', passwordForm: { formType: false } })).kind,
+    ).toBe('not-shopify');
+    // The marks, but no password form posting to /password.
+    expect(classifyPage(reading({ path: '/password', shopifyMeta: true })).kind).toBe(
+      'not-shopify',
+    );
+    // The form and a mark, on another page.
+    expect(
+      classifyPage(
+        reading({ path: '/account/login', passwordForm: { formType: true }, shopifyMeta: true }),
+      ).kind,
+    ).toBe('not-shopify');
+    expect(
+      classifyPage(reading({ path: '/my-password', passwordForm: { formType: true } })).kind,
+    ).toBe('not-shopify');
   });
 
   it('[F1] a page without signals is not Shopify, and says when the reading was cut short', () => {

@@ -17,7 +17,8 @@
     "test": "vitest run && node scripts/check-trace.ts",
     "check:trace": "node scripts/check-trace.ts",
     "e2e": "vite build && playwright test",
-    "spikes": "playwright test -c spikes"
+    "spikes": "playwright test -c spikes",
+    "live:m1": "vite build && playwright test -c tests/live/playwright.config.ts"
   },
   "dependencies": {
     "@zip.js/zip.js": "2.25.1",

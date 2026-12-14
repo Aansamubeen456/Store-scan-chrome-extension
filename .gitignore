@@ -20,6 +20,9 @@ keys/
 *.pem
 .env*
 
+# Live check results: other businesses' storefronts, read by hand (docs/DESIGN.md §13.7)
+tests/live/results/
+
 # M0.5 spike output (docs/spikes.md); zip.js copied into the spike extension by the run
 spikes/results/
 spikes/ext/vendor/

@@ -27,6 +27,9 @@ export const PROBE_SHOP_DOMAINS_MAX = 10;
 export const PROBE_INLINE_SCRIPTS_MAX = 50;
 export const PROBE_INLINE_CHARS_MAX = 50_000;
 
+/** §4.4, SRS B5 S5: forms the probe looks through for a store's password form. */
+export const PROBE_FORMS_MAX = 50;
+
 /** §11.7, F14: the diagnostics log is pruned to this size and age on every write. */
 export const DIAGNOSTICS_MAX_BYTES = 1_000_000;
 export const DIAGNOSTICS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

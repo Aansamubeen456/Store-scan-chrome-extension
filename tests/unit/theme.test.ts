@@ -89,6 +89,31 @@ describe('theme labels', () => {
     ]);
   });
 
+  it('[F3] a theme our list doesn’t hold is never called a renamed copy', () => {
+    // Kith's own theme (live check, 2026-12-14): its schema_name is its own, not a base theme's.
+    const own: ProbeTheme = {
+      name: '12/11 - Homepage Refresh',
+      role: 'main',
+      schemaName: 'SEED',
+      schemaVersion: '1.0.0',
+      themeStoreId: null,
+    };
+    expect(labelsOf(own)).toEqual([
+      { kind: 'reports', schemaName: 'SEED', schemaVersion: '1.0.0' },
+      { kind: 'outside' },
+    ]);
+    // With no list at all, Dawn's renamed copy is not named one either.
+    expect(labelsOf(RENAMED_DAWN, CHECKED + DAY, EMPTY_LIST)).toEqual([
+      { kind: 'reports', schemaName: 'Dawn', schemaVersion: '15.4.1' },
+      { kind: 'outside' },
+    ]);
+    // The list's schema_name must match exactly, as stores report it.
+    expect(labelsOf({ ...RENAMED_DAWN, schemaName: 'dawn' })).not.toContainEqual({
+      kind: 'renamed',
+      name: 'REEBOK-REVAMP-MASTER',
+    });
+  });
+
   it('[F3] no Theme Store id and no schema_name: a custom theme, named as the merchant named it', () => {
     expect(labelsOf({ name: 'Shop theme', role: 'main', themeStoreId: null })).toEqual([
       { kind: 'named', name: 'Shop theme' },

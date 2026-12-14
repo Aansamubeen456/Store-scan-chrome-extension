@@ -42,7 +42,7 @@ export const STRINGS = {
     moved: 'The store sent the request for its details to another address.',
   },
   storeDetailsFromPage: 'Its profile will use what the page shows.',
-  storeNext: 'Theme details and the catalog come in later builds.',
+  storeNext: 'The catalog comes in a later build.',
   storeHeadless: {
     confirmed: 'Shopify store without Shopify’s online store pages (headless)',
     possible: 'Possibly a Shopify store without Shopify’s online store pages',
@@ -131,6 +131,7 @@ export const STRINGS = {
   },
   signal: {
     'store-object': 'Shopify’s storefront object (Shopify.shop)',
+    'password-page': 'Shopify’s store password page',
     oxygen: 'Files from Shopify’s Oxygen hosting',
     'shopify-scripts': 'Shopify’s storefront scripts',
     'shopify-analytics': 'Shopify’s analytics',

@@ -84,22 +84,42 @@ test('[F1] S4: a headless store, named by its page or by Shopify’s own header'
   await expect(heading(panel, STRINGS.storeHeadless.possible)).toBeVisible();
 });
 
-test('[F1] S5: a password page answer, or a redirect while the tab shows /password', async ({
+test('[F1] [D69] S5: the store’s password page asks nothing; a password answer, or a redirect from /password', async ({
   context,
   extensionId,
   panel,
   server,
 }) => {
+  // Shopify's generic password page, on a store whose /meta.json still answers with its details
+  // (our development store, store matrix row 6): S5 from the page, and nothing is asked.
+  const generic = unique(server.url(STORES.closed, '/password'));
+  await openTab(context, generic);
+  await clickIcon(context, extensionId, generic);
+  await expect(heading(panel, STRINGS.storePassword)).toBeVisible();
+  expect(metaRequests(server, STORES.closed)).toHaveLength(0);
+
+  // A theme's password page (Shopify's `storefront_password` form) on an open store's host.
+  const before = metaRequests(server, STORES.online).length;
+  const theme = unique(server.url(STORES.online, '/password'));
+  await openTab(context, theme);
+  await clickIcon(context, extensionId, theme);
+  await expect(heading(panel, STRINGS.storePassword)).toBeVisible();
+  expect(metaRequests(server, STORES.online)).toHaveLength(before);
+
+  // Elsewhere on a closed store, /meta.json answers with the password page.
   const answered = unique(server.url(STORES.password, '/store.html'));
   await openTab(context, answered);
   await clickIcon(context, extensionId, answered);
   await expect(heading(panel, STRINGS.storePassword)).toBeVisible();
+  expect(metaRequests(server, STORES.password)).toHaveLength(1);
 
-  // The tab shows the store's own password page; Chrome hides where the redirect points.
-  const locked = server.url(STORES.locked, '/password');
+  // A password page without Shopify's marks: the redirect while the tab shows /password tells;
+  // Chrome hides where it points.
+  const locked = unique(server.url(STORES.locked, '/password'));
   await openTab(context, locked);
   await clickIcon(context, extensionId, locked);
   await expect(heading(panel, STRINGS.storePassword)).toBeVisible();
+  expect(metaRequests(server, STORES.locked)).toHaveLength(1);
 });
 
 const LIMITED = [

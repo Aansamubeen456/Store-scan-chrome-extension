@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { PageReading } from '../../src/core/page/classify';
 import type { Outcome } from '../../src/core/net/limiter';
 import { isMetaAnswer, META_KEYS, metaUrl, readMeta } from '../../src/core/shopify/meta';
-import { checkStore } from '../../src/core/shopify/store-check';
+import { checkPage, checkStore } from '../../src/core/shopify/store-check';
 
 const META = {
   id: 61234567890,
@@ -154,6 +154,17 @@ describe('checkStore', () => {
     expect(check('store', { kind: 'redirected' }, '/en-gb/password')).toEqual({
       state: 'password',
     });
+  });
+
+  it('[F1] [D69] S5 from the page alone: the store’s password page needs no request', () => {
+    const page = { ...reading('store'), signals: ['password-page' as const] };
+    expect(checkPage(page)).toEqual({ state: 'password' });
+    expect(checkPage({ ...page, signals: ['store-object', 'password-page'] })).toEqual({
+      state: 'password',
+    });
+    // Any other store page is decided by its /meta.json answer.
+    expect(checkPage({ ...page, signals: ['store-object'] })).toBeNull();
+    expect(checkPage(reading('store'))).toBeNull();
   });
 
   it('[F1] S6: a challenge, a 430, or 429s that don’t clear', () => {

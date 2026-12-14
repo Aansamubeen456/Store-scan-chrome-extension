@@ -288,6 +288,45 @@ describe('watchPage', () => {
     expect(chrome.request).not.toHaveBeenCalled();
   });
 
+  it('[F1] [D69] the store’s password page is S5 with no request, and nothing is kept', async () => {
+    // Shopify's generic password page (store matrix row 6): its /meta.json would still answer
+    // with the store's details, so it must not be asked.
+    const passwordPage: ProbeOutcome = {
+      kind: 'read',
+      value: {
+        v: 1,
+        origin: 'https://shop1.example',
+        path: '/password',
+        resources: [],
+        shopDomains: [],
+        passwordForm: { formType: false },
+        shopifyMeta: true,
+      },
+    };
+    chrome.probe.mockResolvedValue(passwordPage);
+    watch = watchPage((state) => states.push(state), DEPS);
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({
+        kind: 'store',
+        status: { kind: 'checked', check: { state: 'password' }, profile: null },
+      }),
+    );
+    expect(states.map((state) => state.kind)).toEqual(['reading', 'store']);
+    expect(chrome.request).not.toHaveBeenCalled();
+    expect(chrome.save).not.toHaveBeenCalled();
+
+    // A click on the password page asks nothing either.
+    chrome.onHandoff?.({ tabId: 1, windowId: 7, at: Date.now() + 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chrome.request).not.toHaveBeenCalled();
+
+    // Unlocked: the next page of the store is checked, not taken from the password page.
+    chrome.probe.mockImplementation((tabId) => Promise.resolve(storePage(tabId)));
+    chrome.events?.status(1, 'complete');
+    await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));
+    expect(chrome.request).toHaveBeenCalledTimes(1);
+  });
+
   it('[P4] moving around a store reuses its check; a click and "Try again" ask afresh', async () => {
     watch = watchPage((state) => states.push(state), DEPS);
     await vi.waitFor(() => expect(shopOf(last())).toBe('shop1.myshopify.com'));

@@ -155,3 +155,7 @@ export function worksWith(list: FingerprintList, extensionVersion: string): bool
 
 export const findTheme = (list: FingerprintList, themeStoreId: number): ThemeEntry | undefined =>
   list.themes.find((theme) => theme.themeStoreId === themeStoreId);
+
+/** Whether a theme in our list reports this `schema_name` (F3 "Renamed copy"). */
+export const listsSchemaName = (list: FingerprintList, schemaName: string): boolean =>
+  list.themes.some((theme) => theme.schemaName === schemaName);

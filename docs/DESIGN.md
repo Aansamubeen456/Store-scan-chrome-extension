@@ -1,14 +1,15 @@
 # Store Scan — Technical Design
 
-**Version:** 1.12 · **Date:** 2026-12-14 · **Implements:** SRS v1.14
+**Version:** 1.13 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D68 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 on 2026-12-14). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D69 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, and M1 slice E in V184–V192.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, and M1's live acceptance check in
+V193–V198 (`docs/qa/m1-acceptance.md`).
 
 ---
 
@@ -192,8 +193,10 @@ accepts their extensionless imports `[confirm at M2]`.
    Chrome refuses a blank tab in the same words as a page without access (SRS R225); a missing
    tab or frame → follow the window's active tab; any other refusal → **S1** (B5, V161). The probe
    reports `document.contentType` `application/pdf` → S0, because Chrome doesn't refuse PDF tabs
-   (spike 7, V124); no Shopify signal → S2, no request; Shopify signal → one `/meta.json` request
-   → S3–S6 (`core/shopify/store-check.ts`):
+   (spike 7, V124); no Shopify signal → S2, no request; **the store's password page → S5, no
+   request** (§4.4, D69): nothing is kept for its origin, so the next page is read afresh and,
+   once the store is unlocked, checked; any other Shopify signal → one `/meta.json` request →
+   S3–S6 (`core/shopify/store-check.ts`):
    - JSON with the store's details → **S3**. On a page with `Shopify.shop`, a missing, refused
      (403 without challenge markers), changed (§6.7) or unexpected answer is **still S3**: the
      panel names the problem and the profile comes from the page (V167, SRS R230). On a page with
@@ -292,6 +295,13 @@ can't load modules, and a small file injects fast.
     2 s. Limits in `shared/limits.ts` (V164).
   - Shopify's consent API (`customerPrivacy`, `trackingConsent`) is checked for **presence only**:
     it holds visitor tokens, so nothing inside it is read (D14, V162, SRS R226).
+  - **The store's password form** (SRS B5 S5, V193): the probe looks through at most 50 forms
+    (`PROBE_FORMS_MAX`; more → "cut short") for one whose `method` attribute is `post`, whose
+    `action` resolves to this site's `/password` (also `/<prefix>/password`) and which holds an
+    `input[type="password"]`; it reports only whether one exists and whether it holds Shopify's
+    hidden `form_type` input `storefront_password`. It also reports whether a `shopify-s` or
+    `shopify-y` meta tag is on the page. Attributes are read with `getAttribute`, never as the
+    form's properties, which a field named `action` or `method` replaces.
   - **Built as a file whose result is its last value:** `vite.inject.config.ts` turns the IIFE's
     `var name = (…)()` into the bare expression, so Chrome hands back the reading and the page
     gets no global (V160).
@@ -305,6 +315,12 @@ can't load modules, and a small file injects fast.
       admin";
     - `Shopify.designMode === true` → "theme editor";
     - **store:** `Shopify.shop` is a `*.myshopify.com` name (every online store in the matrix);
+    - **password page** (also "store"; V193, D69): the path is `/password` or
+      `/<prefix>/password`, the password form above is there, and it carries a Shopify mark —
+      the `storefront_password` form type (a theme's page) or the `shopify-s` / `shopify-y` meta
+      tag (Shopify's generic page, which has no `window.Shopify` and no store scripts: our
+      development store, store matrix row 6). The panel shows S5 with no request. Each part alone
+      proves nothing: any site can have a `/password` page with a password form;
     - **Buy Button:** a script from `sdks.shopifycdn.com/buy-button/` and no store signal → S2
       label, with the first `*.myshopify.com` name found; no request;
     - **headless:** Oxygen files (`cdn.shopify.com/oxygen-v2/`), Shopify's storefront scripts
@@ -562,7 +578,9 @@ these same limits (§9.8).
 - **What an opaque redirect on `/meta.json` means** (`core/shopify/store-check.ts`; V168, SRS
   R231). The target is hidden, so "a redirect to `/password`" can't be seen. Instead:
   - the tab itself shows `/password` (or `/<market>/password`) → **S5**: a closed store sends
-    its pages there `[confirm on the development store, matrix row 6]`;
+    its pages there. Not seen yet: our closed development store didn't redirect `/meta.json` but
+    answered it with 200 JSON (store matrix row 6). A password page with Shopify's marks is S5
+    before any request (§4.4, D69), so this rule is the fallback for one without them (V195);
   - otherwise, on a page with `Shopify.shop` → the message above;
   - on a page with weaker signals → **S4** (the matrix's Mejuri case: a redirect into its market
     path, then 404).
@@ -1697,7 +1715,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 | End-to-end | Playwright, bundled Chromium, persistent context, headless with `channel: "chromium"` | The unpacked extension against a local fixture store, including the interruption tests (§13.6) |
 | Privacy | Chrome's net-log during end-to-end runs | §13.5 |
 | Export | Copied validator + the upload tool's CLI | §13.4 |
-| Live check | `npm run smoke:live`, by hand before each release | Shopify's live answers still fit our readers (§13.7) |
+| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
 | Performance | A generated 25,000-product store | B8's goals, measured at each milestone (§13.8) |
 | Accessibility | `@axe-core/playwright` in end-to-end runs, plus a keyboard-only QA script | B8's accessibility rules (§13.9) |
 | Manual | QA scripts (`docs/qa/`), clean Chrome profile | What automation can't reach (§13.10) |
@@ -1851,6 +1869,26 @@ Recorded fixtures can't show that Shopify changed something yesterday (§6.7).
 - **Output:** pass or fail per reader per store. Nothing it reads is saved (other businesses'
   content). A failure blocks the release until the readers and fixtures are updated.
 
+**M1's acceptance check** (`npm run live:m1`, `tests/live/`; V196). Built for SRS B13 M1 — "S0–S5
+shown correctly on matrix stores, S5 on a development store we own" — and run on 2026-12-14
+(`docs/qa/m1-acceptance.md`):
+- **By hand only, never in CI:** it builds the extension and loads it into Playwright's Chromium
+  in a **visible window**. Each site gets a real toolbar click (as in §13.2), and the panel tab
+  stands in for the side panel.
+- **Polite:** one site at a time, 3 s apart. The extension's own requests are counted; the page's
+  own loading is the visit a shopper makes.
+- **Checks per site:** S1 before the click (S0 or S1 on the Web Store, whose refusal Chrome names);
+  the expected state after it; no request on S0, S2 and the matrix's S5 store (its password page
+  decides, D69); on S3–S4 exactly one `/meta.json` request and at most one home-page request; on
+  S3 the store-reported counts, a source on every profile value, and the theme line and viewing
+  currency matching the page's own `Shopify` object; on S4 the headless theme label; no console
+  error in the panel.
+- **What it keeps:** a line per site in `tests/live/results/` (git-ignored): the states shown, the
+  extension's request addresses and statuses, and pass or fail — never a profile value, theme
+  name or page content (V197). The record of a run, with no store values, goes in `docs/qa/`.
+- **What it can't cover:** Chrome's real side panel (a manual check, §13.10), and S6, which no
+  store shows on demand (hand-made pages in the end-to-end tests).
+
 ### 13.8 Performance (B8)
 
 - **A generated store:** `npm run fixtures:synthetic` writes 25,000 products from a fixed seed —
@@ -1980,7 +2018,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   `chrome.*`, with fast refresh — for UI work only.
 - `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
   `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
-- By hand only: `npm run smoke:live` before a release (§13.7); `npm run fixtures:synthetic` and
+- By hand only: `npm run smoke:live` before a release and `npm run live:m1` for M1's
+  acceptance (§13.7); `npm run fixtures:synthetic` and
   `npm run perf` at each milestone (§13.8).
 
 ### 14.3 Extension ID and team installs (D22)
@@ -2120,6 +2159,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D66 | HTML pages are requested under the prefix of the page the user is viewing, not the job's; redirects are still never followed | Stores redirect other markets' pages to the visitor's own (6 of 12 product pages from the panel), and a followed redirect can lead to another site | `redirect: "follow"`, discarding answers that end on another site (that site still receives a request) | Agreed 2026-12-11 (spikes 8–14) |
 | D67 | The viewing prefix is the page's `Shopify.routes.root` when it has a prefix's shape; otherwise the page address's first segment when it looks like a market or language; otherwise `/` (§6.1) | A page whose `Shopify` object can't be read gives no `routes.root`, yet its address already carries the visitor's market; 3 online stores in the store matrix redirect `/` to a market path for a visitor in Pakistan, and redirects are never followed | Always `/` (redirected on those stores, so nothing read); the page's own address (account or checkout links can carry tokens) | Agreed 2026-12-11 (M1 slice D) |
 | D68 | F3's theme labels are worked out when shown, from the raw `Shopify.theme` a snapshot keeps and the list in use; a snapshot records only `fingerprintVersion` | A list update must never look like a store change (SRS F15), and a label's wording may change between versions | Storing the labels with each snapshot: a list update or new wording would show as a theme change | Agreed 2026-12-14 (M1 slice E) |
+| D69 | The store's password page decides S5 from the probe alone, before any request, and the result isn't kept for its origin | A closed store may still answer `/meta.json` with its details (our development store: 200 JSON while closed, 2026-12-14), so that answer can't tell S5 and must not be read from a closed store; the next page must be checked afresh once the store is unlocked | Asking `/meta.json` and reading S5 from its answer (it said S3); keeping the page's S5 for the origin (an unlocked store would still show S5) | Agreed 2026-12-14 (M1 acceptance, SRS R246) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2421,3 +2461,9 @@ R numbers.
 | V190 | M1 slice E: the import rules didn't cover `data/` | §3: imported only by `app` and the tests, always read through `core`'s checks. |
 | V191 | M1 slice E, measured: a faked panel clock stopped the icon click from connecting the panel; a database read raced start-up | §13.2: the theme tests store a newer list instead, and wait for the connect prompt. |
 | V192 | M1 slice D left D67 without a milestone in `docs/trace-milestones.json`, so the trace check failed | `docs/trace-milestones.json`: D67 → M1 (and D68 → M1). |
+| V193 | M1 live acceptance check: Shopify's generic password page has no `window.Shopify`, so the panel showed S2 on our closed development store (SRS R244) | §4.4: the probe reads the page's password form and Shopify's meta tags; a new "password page" signal, also "store". |
+| V194 | M1 live acceptance check: that store answered `/meta.json` with 200 JSON while closed (SRS R246) | §4.2 step 4: the password page is S5 with no request and isn't kept; D69 added. |
+| V195 | M1 live acceptance check: the redirect rule for S5 wasn't confirmed — the development store didn't redirect | §5.5: the rule stays as the fallback for a password page without Shopify's marks. |
+| V196 | M1 live acceptance check: §13.7 described only the release check, not the one run for M1 | §13.7: `npm run live:m1` and its rules; §13.1 and §14.2 name it. |
+| V197 | M1 live acceptance check: its first runs saved profile values and theme labels, more than §13.7's "pass or fail" | §13.7: a site's record keeps states, request addresses and pass or fail only; the harness was trimmed. |
+| V198 | M1 live acceptance check: D69 needs a milestone for the trace check | `docs/trace-milestones.json`: D69 → M1. |

@@ -9,7 +9,28 @@ const LIMITS: ProbeLimits = {
   maxShopDomains: 10,
   maxInlineScripts: 50,
   maxInlineChars: 50_000,
+  maxForms: 50,
 };
+
+/** A form's attributes and which of the inputs the probe asks for it holds. */
+interface FakeForm {
+  method?: string;
+  action?: string;
+  password?: boolean;
+  formType?: boolean;
+}
+
+const fakeForm = (form: FakeForm) => ({
+  getAttribute: (name: string) =>
+    name === 'method' ? (form.method ?? null) : name === 'action' ? (form.action ?? null) : null,
+  querySelector: (selector: string) => {
+    if (selector === 'input[type="password"]') return form.password ? {} : null;
+    if (selector === 'input[name="form_type"][value="storefront_password"]') {
+      return form.formType ? {} : null;
+    }
+    throw new Error(`unexpected selector ${selector}`);
+  },
+});
 
 interface FakePage {
   href?: string;
@@ -19,6 +40,9 @@ interface FakePage {
   links?: string[];
   images?: string[];
   anchors?: string[];
+  forms?: FakeForm[];
+  /** Shopify's `shopify-s` / `shopify-y` meta tag. */
+  shopifyMeta?: boolean;
 }
 
 function stubPage(page: FakePage = {}): void {
@@ -30,10 +54,13 @@ function stubPage(page: FakePage = {}): void {
     readyState: 'complete',
     scripts: page.scripts ?? [],
     images: (page.images ?? []).map((src) => ({ src, currentSrc: '' })),
-    querySelectorAll: (selector: string) =>
-      selector === 'link[href]'
-        ? (page.links ?? []).map((link) => ({ href: link }))
-        : (page.anchors ?? []).map((link) => ({ getAttribute: () => link })),
+    querySelectorAll: (selector: string) => {
+      if (selector === 'link[href]') return (page.links ?? []).map((link) => ({ href: link }));
+      if (selector === 'form') return (page.forms ?? []).map(fakeForm);
+      return (page.anchors ?? []).map((link) => ({ getAttribute: () => link }));
+    },
+    querySelector: (selector: string) =>
+      selector === 'meta[name="shopify-s"], meta[name="shopify-y"]' && page.shopifyMeta ? {} : null,
   });
   vi.stubGlobal('performance', {
     getEntriesByType: () => (page.resources ?? []).map((name) => ({ name })),
@@ -208,6 +235,58 @@ describe('runProbe', () => {
       'linked-shop.myshopify.com',
       'buy-shop.myshopify.com',
     ]);
+  });
+
+  it('[F1] finds a password form posting to this site’s /password, and Shopify’s marks', () => {
+    // Shopify's generic password page (store matrix row 6).
+    stubPage({
+      href: 'https://shop.example/password',
+      forms: [{ method: 'post', action: '/password', password: true }],
+      shopifyMeta: true,
+    });
+    expect(runProbe(LIMITS)).toMatchObject({
+      passwordForm: { formType: false },
+      shopifyMeta: true,
+    });
+    // A theme's password page: Shopify's storefront_password form, under a market prefix.
+    stubPage({
+      href: 'https://shop.example/en-gb/password',
+      forms: [
+        { method: 'get', action: '/search' },
+        { method: 'POST', action: '/en-gb/password', password: true, formType: true },
+      ],
+    });
+    expect(runProbe(LIMITS)).toMatchObject({
+      passwordForm: { formType: true },
+      shopifyMeta: false,
+    });
+  });
+
+  it('[F1] skips forms that aren’t the store’s password form', () => {
+    stubPage({
+      href: 'https://shop.example/password',
+      forms: [
+        { method: 'get', action: '/password', password: true },
+        { method: 'post', action: 'https://other.example/password', password: true },
+        { method: 'post', action: '/account/login', password: true },
+        { method: 'post', action: '/password' },
+        { method: 'post', action: 'http://[bad', password: true },
+      ],
+    });
+    expect(runProbe(LIMITS)).toMatchObject({ passwordForm: null, truncated: false });
+  });
+
+  it('stops at the form limit and says so', () => {
+    stubPage({
+      forms: [
+        { method: 'post', action: '/a' },
+        { method: 'post', action: '/password', password: true },
+      ],
+    });
+    expect(runProbe({ ...LIMITS, maxForms: 1 })).toMatchObject({
+      passwordForm: null,
+      truncated: true,
+    });
   });
 
   it('keeps what it read when the page breaks iteration', () => {

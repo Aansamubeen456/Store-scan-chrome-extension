@@ -3,7 +3,12 @@
 // "reports itself as" (F3 acceptance). Labels are worked out when shown, from the profile's raw
 // theme and the list in use, so a list update never looks like a store change (F15).
 import { THEME_ENTRY_FRESH_MS } from '../../shared/limits';
-import { findTheme, type FingerprintList, type ThemeEntry } from '../fingerprints/list';
+import {
+  findTheme,
+  listsSchemaName,
+  type FingerprintList,
+  type ThemeEntry,
+} from '../fingerprints/list';
 import { compareVersions } from '../fingerprints/version';
 import type { ProbeTheme } from '../page/probe-result';
 
@@ -20,6 +25,10 @@ export type ThemeLabel =
   | { kind: 'outside' }
   /** `theme_store_id` is null and there is no `schema_name`. */
   | { kind: 'custom' }
+  /**
+   * The merchant's name differs from a `schema_name` our list holds. Any other `schema_name` may
+   * be a theme built for the store itself, so a different name there doesn't show a copy (R245).
+   */
   | { kind: 'renamed'; name: string }
   | { kind: 'update'; from: string; to: string; entry: ThemeEntry }
   /** `role` is named only when it is one of `ROLES_SHOWN`. */
@@ -69,7 +78,12 @@ export function themeLabels(
     labels.push(schemaName === undefined ? { kind: 'custom' } : { kind: 'outside' });
   }
 
-  if (name !== undefined && schemaName !== undefined && name !== schemaName) {
+  if (
+    name !== undefined &&
+    schemaName !== undefined &&
+    name !== schemaName &&
+    listsSchemaName(list, schemaName)
+  ) {
     labels.push({ kind: 'renamed', name });
   }
 

@@ -16,6 +16,7 @@ export interface ProbeLimits {
   maxShopDomains: number;
   maxInlineScripts: number;
   maxInlineChars: number;
+  maxForms: number;
 }
 
 export interface RawTheme {
@@ -53,6 +54,14 @@ export interface RawProbe {
   resources: string[];
   /** `*.myshopify.com` names found in links and inline scripts. */
   shopDomains: string[];
+  /**
+   * The page's password form, if it has one: a POST form to this site's `/password` (also under a
+   * market prefix) holding a password field (SRS B5 S5). `formType`: it carries Shopify's
+   * `form_type` input with the value `storefront_password`, which theme password pages have.
+   */
+  passwordForm: { formType: boolean } | null;
+  /** Shopify's `shopify-s` or `shopify-y` meta tag is on the page (its generic password page). */
+  shopifyMeta: boolean;
   /** The budget or a cap cut the reading short. */
   truncated: boolean;
 }
@@ -253,6 +262,40 @@ export function runProbe(limits: ProbeLimits): RawProbe {
     // Left as far as it got.
   }
 
+  // Shopify's password pages (S5): the theme's, and Shopify's own generic one, which has no
+  // `window.Shopify` and no store scripts (store matrix row 6). Attributes only, never a form's
+  // properties, which a field named `action` or `method` would replace.
+  let passwordForm: RawProbe['passwordForm'] = null;
+  try {
+    let count = 0;
+    for (const form of document.querySelectorAll('form')) {
+      count += 1;
+      if (count > limits.maxForms) {
+        truncated = true;
+        break;
+      }
+      if (outOfTime()) break;
+      if ((form.getAttribute('method') ?? '').trim().toLowerCase() !== 'post') continue;
+      let action: URL;
+      try {
+        action = new URL(form.getAttribute('action') ?? '', base);
+      } catch {
+        continue;
+      }
+      if (action.origin !== origin || !/(^|\/)password\/?$/.test(action.pathname)) continue;
+      if (form.querySelector('input[type="password"]') === null) continue;
+      passwordForm = {
+        formType:
+          form.querySelector('input[name="form_type"][value="storefront_password"]') !== null,
+      };
+      break;
+    }
+  } catch {
+    // Left as far as it got.
+  }
+  const meta = safe(() => document.querySelector('meta[name="shopify-s"], meta[name="shopify-y"]'));
+  const shopifyMeta = meta !== undefined && meta !== null;
+
   return {
     v: 1,
     origin,
@@ -262,6 +305,8 @@ export function runProbe(limits: ProbeLimits): RawProbe {
     shopify,
     resources,
     shopDomains,
+    passwordForm,
+    shopifyMeta,
     truncated,
   };
 }

@@ -1,6 +1,6 @@
 # Store Scan — Store matrix
 
-**Version:** 1.2 · **Date:** 2026-12-11 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+**Version:** 1.3 · **Date:** 2026-12-14 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
 fixtures (DESIGN §13.3) and the live check (§13.7)
 
 Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
@@ -38,7 +38,7 @@ seen, when, and which spikes and flows use it.
 | 3 | Multi-market store (market subfolders) | `www.goodamerican.com`, `nour-hammour.com`, `kotn.com`, `www.madewithmanners.com` | Good American lists 201 alternate addresses (`/en-ae`, `/en-be` …) and sent this PC to `/en-pk`; Nour Hammour has `/en-fr`, `/en-eu`, `/en-int` (EUR) and sent this PC to `/en-int`; Kotn `/en-gb`; Made With Manners `/en-gb` (base AED) | Spikes 10, 11 | Confirmed |
 | 4 | Multi-language store (language prefix) | `kotn.com`, `denimtears.com`, `store.yuimanakazato.com`, `ohpolly.ae` | Kotn `/fr`; Denim Tears `/ja`, `/ko`, `/fr`; Yuima Nakazato `/en` (base Japanese); Oh Polly AE `/ar` (locale `ar`) | Spike 14 | Confirmed (whether the prefix translates the JSON is spike 14's question) |
 | 5 | Product with 250+ variants | — | None among the sites checked (the most on a first product: 30) | F5 truncation | **Gap** |
-| 6 | Password-protected store | — | None found; to be a development store we own (SRS R217) | F1 (S5) | **Gap** |
+| 6 | Password-protected store | Our development store (aansa-dev) | Checked 2026-12-14, with the owner's approval, storefront only: `/password` is **Shopify's generic password page** — no `window.Shopify`, no store scripts, a POST form to `/password` with a password field, and the `shopify-s` / `shopify-y` meta tags. **`/meta.json` answered 200 JSON with the store's details** while closed (Findings 8) | F1 (S5); M1 acceptance (`docs/qa/m1-acceptance.md`) | Confirmed |
 | 7 | Headless (Hydrogen) store | `hydrogen.shop`, `www.showpo.com`, `www.skims.com`, `factorbikes.com`, `www.fashionnova.com`, `mejuri.com` | All send `powered-by: Shopify, Oxygen, Hydrogen`; `/meta.json`, `/products.json` and `/collections.json` answer 404. `hydrogen.shop` is Shopify's own demo; Showpo, SKIMS and Mejuri use market subfolders | Spike 9: tokenless GraphQL at the store's address failed on both stores tried (`docs/spikes.md`); F5-FB; S4 | Confirmed |
 | 8 | Store behind a bot challenge | `humanmade.jp`, `www.cettire.com`, `www.gymshark.com` | Human Made: Cloudflare "Attention Required!" page (403); Cettire: 403 from CloudFront; Gymshark: home page 200 but `/products.json` 403. None showed Shopify signals, so none is confirmed as Shopify | S6 | **Lead** — the script was refused; a browser may not be |
 | 9 | Redirects to a per-country domain | `www.princesspolly.com`; also `www.allbirds.com`, `peppermayo.com`, `kith.com`, `representclo.com`, `www.ohpolly.com` | Princess Polly sent this PC from `.com` to `.com.au` (302). The others list a separate domain per country (`allbirds.co.uk`, `peppermayo.co.uk`, `eu.kith.com`, `uk.representclo.com`, `ohpolly.ae` …) but didn't redirect this PC | Spike 11; F1, B7 redirects | Confirmed (Princess Polly); the others by their country lists |
@@ -107,13 +107,23 @@ this matrix: row 7 (SRS R209).
    available: v1.9.0 → v7.0.1"; whether that store's numbering follows the Theme Store's is not
    checked.
 
+8. **A closed store's `/meta.json` still answers** (row 6, 2026-12-14): 200 JSON with the
+   store's details, not the 401 SRS B5 assumed, and no redirect. The generic password page
+   carries none of the signals the probe looked for, so the panel said "Not a Shopify store".
+   SRS R244 and R246 make the password page itself decide S5, before any request; whether a
+   closed store's catalog JSON also answers was not checked, on purpose.
+
 **Applied:** SRS v1.7 (R202–R207) and DESIGN v1.5 (V141–V143), agreed by the user on
-2026-12-11.
+2026-12-11. Finding 8: SRS v1.15 (R244–R247) and DESIGN v1.13 (V193–V198), 2026-12-14.
+
+**Live check, 2026-12-14:** M1's acceptance check (`npm run live:m1`, DESIGN §13.7) opened 16
+sites in a browser — rows 1, 1b, 2, 2b, 3, 6, 7, 9, 10, 12, 13, the Chrome Web Store and
+`kapten-son.com`. Results and failures: `docs/qa/m1-acceptance.md`.
 
 ## Not covered by this run
 
-- **Gaps 5, 6, 14** (250+ variants, password page, zero products): no public store found. Each
-  can be made on a development store we own.
+- **Gaps 5, 14** (250+ variants, zero products): no public store found. Each can be made on a
+  development store we own. Gap 6 is filled by our development store (row 6).
 - **Row 8** needs a browser to tell a real challenge from a refusal of scripts.
 - **Gap 11** (Buy Button): found in M1 slice B, 2026-12-11 — the listed page was Shopify's
   documentation, not a site that embeds the button. Needs a public site that does (SRS R223).

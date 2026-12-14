@@ -3,6 +3,7 @@
 // result is the probe's reading, which Chrome hands back to the panel.
 import {
   PAGE_RESOURCES_MAX,
+  PROBE_FORMS_MAX,
   PROBE_INLINE_CHARS_MAX,
   PROBE_INLINE_SCRIPTS_MAX,
   PROBE_SHOP_DOMAINS_MAX,
@@ -18,4 +19,5 @@ export default runProbe({
   maxShopDomains: PROBE_SHOP_DOMAINS_MAX,
   maxInlineScripts: PROBE_INLINE_SCRIPTS_MAX,
   maxInlineChars: PROBE_INLINE_CHARS_MAX,
+  maxForms: PROBE_FORMS_MAX,
 });

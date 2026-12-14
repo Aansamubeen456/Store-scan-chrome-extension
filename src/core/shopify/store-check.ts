@@ -1,8 +1,9 @@
 // Which Shopify state a store is in, from the probe's reading and one `/meta.json` answer (SRS B5
 // S3–S6, F1 step 2c, F2 step 2; docs/DESIGN.md §4.2 step 4, §5.4, §5.5). What the store matrix
 // showed (docs/MATRIX.md): every online store answered 200 JSON with 16 keys; every Hydrogen store
-// answered 404 with `powered-by: Shopify, Oxygen, Hydrogen`, one of them after a redirect.
-import type { PageReading } from '../page/classify';
+// answered 404 with `powered-by: Shopify, Oxygen, Hydrogen`, one of them after a redirect; our
+// password-protected development store answered 200 JSON too, so its page decides S5 (row 6).
+import { PASSWORD_PATH, type PageReading } from '../page/classify';
 import type { Outcome } from '../net/limiter';
 import { readMeta, type MetaRecord } from './meta';
 
@@ -30,6 +31,14 @@ export type StoreCheck =
 
 const namesShopify = (poweredBy: string | null): boolean =>
   poweredBy !== null && /\bshopify\b/i.test(poweredBy);
+
+/**
+ * S5 from the page alone, before any request: the tab shows the store's password page. A closed
+ * store may still answer `/meta.json` with its details, so that answer can't be asked (D69).
+ */
+export function checkPage(reading: ShopifyReading): StoreCheck | null {
+  return reading.signals.includes('password-page') ? { state: 'password' } : null;
+}
 
 /**
  * `path`: the page's own path. A store whose page shows its password page (`/password`, or under
@@ -74,7 +83,7 @@ export function checkStore(reading: ShopifyReading, path: string, outcome: Outco
       // limitedRequest waits or pauses on a 429; this is only reached if it is bypassed.
       return { state: 'limited', reason: 'rate-limited', until: null };
     case 'redirected':
-      if (/(^|\/)password\/?$/.test(path)) return { state: 'password' };
+      if (PASSWORD_PATH.test(path)) return { state: 'password' };
       return reading.strength === 'store' ? { state: 'redirected' } : missing('moved');
     case 'offline':
       return { state: 'unchecked', reason: 'offline' };

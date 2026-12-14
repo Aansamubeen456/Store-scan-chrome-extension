@@ -9,11 +9,16 @@
 //   oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), Shopify's analytics and its consent API;
 // - a headless store on its own hosting may show only product images on Shopify's CDN, or its
 //   `*.myshopify.com` address in a link or script — which any site can also have: the weakest;
-// - Shopify's marketing files (`cdn.shopify.com/shopify-marketing_assets/`) are not a store signal.
+// - Shopify's marketing files (`cdn.shopify.com/shopify-marketing_assets/`) are not a store signal;
+// - a closed store shows its password page at `/password`: the theme's, with Shopify's
+//   `storefront_password` form, or Shopify's own generic page, which has no `window.Shopify` and
+//   no store scripts but carries the `shopify-s` / `shopify-y` meta tags (our development store,
+//   store matrix row 6, 2026-12-14). That page alone decides S5, with no request (SRS B5).
 import type { ProbeResult } from './probe-result';
 
 export type ShopifySignal =
   | 'store-object'
+  | 'password-page'
   | 'oxygen'
   | 'shopify-scripts'
   | 'shopify-analytics'
@@ -25,6 +30,7 @@ export type ShopifySignal =
 /** Every signal in the order the panel lists them, for S2's "signals checked" (B5). */
 export const SHOPIFY_SIGNALS: readonly ShopifySignal[] = [
   'store-object',
+  'password-page',
   'oxygen',
   'shopify-scripts',
   'shopify-analytics',
@@ -53,10 +59,25 @@ export type PageReading =
 
 const SHOP = /^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/;
 
+/** `/password`, also under a market prefix (`/en-gb/password`). */
+export const PASSWORD_PATH = /(^|\/)password\/?$/;
+
+/**
+ * The store's password page: at `/password`, with a password form posting there, and one of
+ * Shopify's own marks — the theme form's `storefront_password` type or the generic page's meta tags.
+ */
+function isPasswordPage(reading: ProbeResult): boolean {
+  const form = reading.passwordForm;
+  return (
+    PASSWORD_PATH.test(reading.path) && form !== null && (form.formType || reading.shopifyMeta)
+  );
+}
+
 function signalsOf(reading: ProbeResult): Set<ShopifySignal> {
   const found = new Set<ShopifySignal>();
   const shop = reading.shopify?.shop;
   if (shop !== undefined && SHOP.test(shop)) found.add('store-object');
+  if (isPasswordPage(reading)) found.add('password-page');
   if (reading.shopify?.consentApi) found.add('consent-api');
   if (reading.shopDomains.length > 0) found.add('myshopify-address');
   const ownCdn = `${reading.origin}/cdn/shop/`;
@@ -105,7 +126,8 @@ export function classifyPage(reading: ProbeResult): PageReading {
   const listed = SHOPIFY_SIGNALS.filter((signal) => signals.has(signal));
   const shop = signals.has('store-object') ? (reading.shopify?.shop ?? null) : null;
   const truncated = reading.truncated;
-  if (signals.has('store-object')) {
+  // Only an online store serves Shopify's password page: S5 follows from the page (store-check).
+  if (signals.has('store-object') || signals.has('password-page')) {
     return { kind: 'shopify', strength: 'store', signals: listed, shop, truncated };
   }
   // The Buy Button script alone is not a store signal: no /meta.json request (F2, R23).

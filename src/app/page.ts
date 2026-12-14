@@ -9,7 +9,7 @@ import { parseProbeResult, type ProbeResult, type ProbeShopify } from '../core/p
 import { isMetaAnswer, metaUrl } from '../core/shopify/meta';
 import { viewingRoot } from '../core/shopify/prefix';
 import { buildProfile, type StoreProfile } from '../core/shopify/profile';
-import { checkStore, type StoreCheck } from '../core/shopify/store-check';
+import { checkPage, checkStore, type StoreCheck } from '../core/shopify/store-check';
 import type { StoreScanDb } from '../db/open';
 import { latestProfile, saveProfile } from '../db/profiles';
 import { followConnectHandoff } from '../platform/connect';
@@ -162,7 +162,8 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
 
   /**
    * One `/meta.json` request decides S3–S6 (F1 step 2c, F2 step 2; §4.2 step 4). An online store
-   * whose page gave no `Shopify.shop` also has its home page read (F2 fallback).
+   * whose page gave no `Shopify.shop` also has its home page read (F2 fallback). The store's
+   * password page is S5 by itself: nothing is asked, and nothing kept for the next page (D69).
    */
   async function check(
     tabId: number,
@@ -179,8 +180,9 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
       if (current === generation) show({ kind: 'store', tabId, reading, probe, status, saved });
     };
 
-    const kept = fresh ? undefined : checks.get(origin);
-    if (kept === undefined) render();
+    const fromPage = checkPage(reading);
+    const kept = fresh || fromPage !== null ? undefined : checks.get(origin);
+    if (kept === undefined && fromPage === null) render();
     const { keepHistory } = await readSettings();
     if (current !== generation) return;
     if (keepHistory) {
@@ -202,7 +204,9 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
 
     const startedAt = Date.now();
     let result: KeptCheck;
-    if (kept !== undefined) {
+    if (fromPage !== null) {
+      result = { check: fromPage, home: null };
+    } else if (kept !== undefined) {
       result = kept;
     } else {
       const controller = new AbortController();

@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.14 · **Date:** 2026-12-14 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.15 · **Date:** 2026-12-14 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -9,7 +9,8 @@ spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applie
 (R221); v1.11 applies what M1 slice B found while building the page states (R222–R228); v1.12
 applies what M1 slice C found while building the store check (R229–R232); v1.13 applies what M1
 slice D found while building the store profile (R233–R238); v1.14 applies what M1 slice E
-found while building theme detection (R239–R243).
+found while building theme detection (R239–R243); v1.15 applies M1's live acceptance check
+(R244–R247, `docs/qa/m1-acceptance.md`).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -140,7 +141,7 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
 | S3 Shopify online store | `Shopify.shop` on the page + `/meta.json` answers with the store's details. **Also S3** when, on such a page, `/meta.json` is missing, refused (a 403 without challenge markers), changed (JSON without any known key) or an unexpected page: the panel says which, and the profile comes from the page (F2 edge case "`/meta.json` 404"; R230). | All features. |
 | S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
-| S5 Shopify, password/closed | `/meta.json` redirects while the tab itself shows `/password` (also under a market prefix): Chrome hides where a redirect points, so the tab's own path tells (R231) `[confirm on the development store, matrix row 6]`; JSON endpoints return 401 **or a 200 OK password page**; B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
+| S5 Shopify, password/closed | **The tab shows the store's password page**, decided by the probe alone, **with no request** (R244, R246): the page is at `/password` (also under a market prefix), holds a POST form to `/password` with a password field, and carries one of Shopify's marks — the theme form's hidden `form_type` input `storefront_password`, or the `shopify-s` / `shopify-y` meta tags of Shopify's own generic password page, which has no `window.Shopify` and no store scripts (our development store, matrix row 6, 2026-12-14). A closed store's `/meta.json` may still answer 200 JSON with its details (seen on that store), so it is never asked there, and no catalog load (F5) starts on S5. Otherwise, from the `/meta.json` answer: 401 **or a 200 OK password page**; or a redirect while the tab itself shows `/password` — Chrome hides where a redirect points, so the tab's own path tells (R231; not seen yet: the development store didn't redirect). B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
 | S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
 
 ---
@@ -173,8 +174,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   1. Service worker `action.onClicked` → `sidePanel.open({tabId})`; panel binds to tab id + origin.
   2. Classify page state S0–S6 (B5), **probe first, network second**:
      a. Inject the MAIN-world probe (F2 step 1). If Chrome refuses → S0 or S1 from the error (B5).
-     b. Probe finds no Shopify signal → S2, with **no request to the site**.
-     c. Probe finds any Shopify signal → one `/meta.json` call decides S3 / S4 / S5 / S6. The
+     b. Probe finds no Shopify signal → S2, with **no request to the site**. Probe finds the
+        store's password page (B5) → S5, also with **no request**; nothing is kept for the next
+        page, which is read afresh (R246).
+     c. Probe finds any other Shopify signal → one `/meta.json` call decides S3 / S4 / S5 / S6. The
         answer is kept for that site while the panel is open (up to 20 sites), so moving around
         a store doesn't ask it again (P4); a click on the icon, "Scan anyway" or "Try again" asks
         afresh, and a check that couldn't be made (offline, failed) is never kept (R229).
@@ -281,7 +284,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | No `schema_name`, only the merchant's name | "Theme named '<merchant's name>'" (R239) |
   | Theme Store id found in our list | "Theme Store theme: <official name> by <developer>" + link "Theme Store page" (a new tab, no referrer). The label names our list as its source, with the day we checked the entry (R241). |
   | Theme Store id not in our list | "Theme Store id <id>, not in our theme list yet": no name, no link (R239) |
-  | Merchant's name ≠ `schema_name` | "Renamed copy: '<merchant's name>'" |
+  | Merchant's name ≠ `schema_name`, and that `schema_name` is one an entry in our list was seen with (exact match) | "Renamed copy: '<merchant's name>'". Not for a `schema_name` our list doesn't hold: that may be a theme built for the store itself, so a different merchant's name there doesn't show a copy (R245) |
   | No Theme Store id (`theme_store_id` is null; a missing field claims nothing, R239) | "Installed outside the Theme Store". Neutral on purpose: we never suggest a theme is unlicensed. |
   | No Theme Store id and no `schema_name` | "Custom theme (publishes no theme information)", in place of "Installed outside the Theme Store" (R239) |
   | `role` is anything other than `main` | "Not the live theme (role: <role>)" for `unpublished`, `development` and `demo`; "Not the live theme" for any other role — `archived`, `locked` (Shopify's word for an unlicensed theme) or one we don't know — so a label never hints at licensing. Covers preview links and Shopify CLI development themes. Role names from Shopify's `ThemeRole` list (R218). |
@@ -1218,9 +1221,9 @@ max 1 MB, 7 days.
   headless (Hydrogen) store, store behind a bot challenge, store that **redirects to a per-country
   domain**, store in a **zero-decimal currency (e.g. JPY)**, **site with a Shopify Buy Button**,
   non-Shopify WordPress/WooCommerce site, RTL/Unicode store, store with zero products.
-  Collected in `docs/MATRIX.md` (2026-12-11, R202). The 250+ variants, password-protected and
-  zero-product stores are still to come (from a development store we own); the bot-challenge
-  store is only a lead.
+  Collected in `docs/MATRIX.md` (2026-12-11, R202). The password-protected store is our
+  development store (row 6, 2026-12-14, R247); the 250+ variants and zero-product stores are still
+  to come (from a development store we own); the bot-challenge store is only a lead.
   **Image checks on matrix stores (R190):** whether images on the store's own domain
   (`/cdn/shop/…`) can be read without access; and which request to Shopify's image CDN returns
   the file exactly as uploaded (format and bytes), since the CDN converts by what the request
@@ -1485,6 +1488,10 @@ max 1 MB, 7 days.
 | R241 | M1 slice E: a label from our list had no source to name (F2 acceptance, R235) | F3 labels: our list is named as the source, with its check day; the link "Theme Store page" opens a new tab with no referrer. |
 | R242 | M1 slice E: a real headless store has no `window.Shopify`, so no profile card carries the S4 label | F3 labels: the view shows "Headless — no Online Store theme" itself; cards on that view show no theme lines. |
 | R243 | M1 slice E: the first theme list's contents weren't recorded | F3 Our theme list: Dawn 887, Modular 849, Horizon 2481, read on 2026-12-14 (`docs/MATRIX.md`). |
+| R244 | M1 live acceptance check (2026-12-14): our password-protected development store showed Shopify's generic password page — no `window.Shopify`, no store scripts — so the panel said "Not a Shopify store" | B5 S5: the store's password page is recognised by the probe: the path, a POST form to `/password` with a password field, and Shopify's `storefront_password` form type or its `shopify-s` / `shopify-y` meta tags. |
+| R245 | M1 live acceptance check: "Renamed copy" showed on all 5 of the 9 online stores whose `schema_name` our list doesn't hold, among them themes named for the store itself (Francfranc's, Princess Polly's) | F3 labels: "Renamed copy" only when our list holds that `schema_name`. A copy of a theme sold outside the Theme Store (Turbo on Original's) is no longer named one either. |
+| R246 | M1 live acceptance check: the closed development store answered `/meta.json` with 200 JSON and its details, not the 401 B5 assumed, so a theme's password page would have shown S3 | B5 S5 and F1 step 2b: the password page decides S5 before any request; nothing is kept for the next page; no catalog load starts on S5. DESIGN D69. |
+| R247 | M1 live acceptance check: matrix row 6 was a gap | B11: the password-protected store is our development store (`docs/MATRIX.md` row 6). |
 
 ## B13. Milestones (after SRS sign-off)
 

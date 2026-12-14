@@ -33,6 +33,10 @@ export interface ProbeResult {
   shopify: ProbeShopify | null;
   resources: string[];
   shopDomains: string[];
+  /** A POST form to this site's `/password` with a password field; see `inject/probe.ts`. */
+  passwordForm: { formType: boolean } | null;
+  /** Shopify's `shopify-s` or `shopify-y` meta tag is on the page. */
+  shopifyMeta: boolean;
   truncated: boolean;
 }
 
@@ -118,6 +122,10 @@ export function parseProbeResult(value: unknown): ProbeResult | null {
     shopify: readShopify(value.shopify),
     resources,
     shopDomains,
+    passwordForm: isBag(value.passwordForm)
+      ? { formType: value.passwordForm.formType === true }
+      : null,
+    shopifyMeta: value.shopifyMeta === true,
     truncated: value.truncated === true,
   };
 }
