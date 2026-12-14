@@ -28,6 +28,7 @@ export interface ProfileVisit {
   startedAt: number;
   finishedAt: number;
   extensionVersion: string;
+  fingerprintVersion: number;
 }
 
 function sourcesOf(profile: StoreProfile): ProfileSource[] {
@@ -77,6 +78,7 @@ export async function saveProfile(
     status: 'complete',
     pinned: 0,
     profile,
+    fingerprintVersion: visit.fingerprintVersion,
   };
 
   const tx = db.transaction(['stores', 'snapshots'], 'readwrite');

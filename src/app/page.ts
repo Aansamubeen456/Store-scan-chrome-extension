@@ -85,6 +85,8 @@ export interface PageDeps {
   db: StoreScanDb;
   /** The panel's HTML parser (docs/DESIGN.md §6.5): the inline scripts' text. */
   inlineScripts(html: string): string[];
+  /** The theme list in use, recorded with each saved profile (F15). */
+  fingerprintVersion: number;
 }
 
 export interface PageWatch {
@@ -255,6 +257,7 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
         startedAt,
         finishedAt: Date.now(),
         extensionVersion: extensionVersion(),
+        fingerprintVersion: deps.fingerprintVersion,
       });
     } catch (error) {
       logDiagnostic({

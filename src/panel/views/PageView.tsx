@@ -6,7 +6,7 @@ import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
 import { STRINGS } from '../../shared/strings';
 import { Message } from './Message';
-import { ProfileCard } from './ProfileCard';
+import { ProfileCard, ThemeSection } from './ProfileCard';
 
 type StoreState = Extract<PageState, { kind: 'store' }>;
 
@@ -74,9 +74,19 @@ function TryAgain({ onRecheck }: { onRecheck(): void }) {
 }
 
 /** This visit's profile, or else the saved one labelled "as of" (F2 step 4). */
-function Profile({ profile, saved }: { profile: StoreProfile | null; saved: SavedProfile | null }) {
-  if (profile !== null) return <ProfileCard profile={profile} />;
-  return saved === null ? null : <ProfileCard profile={saved.profile} asOf={saved.lastSeenAt} />;
+function Profile({
+  profile,
+  saved,
+  headless = false,
+}: {
+  profile: StoreProfile | null;
+  saved: SavedProfile | null;
+  /** This check found a headless store (S4): the view says so in place of a theme (F3). */
+  headless?: boolean;
+}) {
+  if (profile !== null) return <ProfileCard profile={profile} headless={headless} />;
+  if (saved === null) return null;
+  return <ProfileCard profile={saved.profile} asOf={saved.lastSeenAt} headless={headless} />;
 }
 
 function CheckView({
@@ -113,7 +123,8 @@ function CheckView({
             {STRINGS.storeHeadless[check.confirmed ? 'confirmed' : 'possible']}
           </h2>
           <p className="panel__muted">{STRINGS.storeHeadlessDetail}</p>
-          <Profile profile={profile} saved={state.saved} />
+          <Profile profile={profile} saved={state.saved} headless />
+          <ThemeSection theme={undefined} headless />
           <Evidence reading={state.reading} />
         </>
       );

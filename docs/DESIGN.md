@@ -1,14 +1,14 @@
 # Store Scan — Technical Design
 
-**Version:** 1.11 · **Date:** 2026-12-11 · **Implements:** SRS v1.13
+**Version:** 1.12 · **Date:** 2026-12-14 · **Implements:** SRS v1.14
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D67 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D68 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 on 2026-12-14). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
-V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, and M1 slice D in V175–V183.
+V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, and M1 slice E in V184–V192.
 
 ---
 
@@ -118,6 +118,9 @@ Shopify Store Scan/
 | `sw` | `shared`, `platform` | `core`, `app`, `db`, `panel` |
 | `panel`, `welcome` | everything except `inject` source | — |
 | `offscreen` | `shared`, `platform`; starts the image worker by address | `core`, `app`, `db`, `panel` |
+
+`data/` (the bundled app and theme list) is imported only by `app` and the tests, and always read
+through the checks in `core/fingerprints` (§11.5, V190).
 
 ### 3.1 TypeScript projects (D29)
 
@@ -377,7 +380,11 @@ blob-URL workers.
   1. Open IndexedDB. A database from an older extension version is upgraded here (§7.3) — this is
      where F0's "data upgrade" runs — followed by any data steps. **Workers are started only after
      this step** (D42). Settings upgrade steps run here too, under the `settings` lock (§12.1).
-  2. If the bundled app list is newer than the stored one, store it (F0 "seed"; F15 version rules).
+  2. Seed the app and theme list (F0 "seed"; F15 version rules; V186): keep the stored copy only
+     if it passes the checks of §11.5, is at least as new as the bundled one and works with this
+     extension version (the manifest's dotted `version`); otherwise store the bundled copy. A
+     failed write leaves the bundled copy in use for this panel; a bundled copy that fails its own
+     checks is never used, so no theme gets an official name. Both go to diagnostics (§11.7).
   3. Mark any `running` job whose `job:<id>` lock nobody holds as **paused** (§5.2) and offer
      Resume.
   4. Clean-up, at most once an hour (§7.4), including deletes left unfinished (§7.2).
@@ -813,7 +820,7 @@ What we do:
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
-| `fingerprints` | `"active"` | — | The current app list — the bundled copy seeded at start-up (§4.6), or a newer signed update — and the last check's result (F15) |
+| `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; `lastCheck` comes with updates in M3 (F15, V187) |
 | `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
 | `handles` | `name` | — | The chosen folder handle (F11) |
 
@@ -853,7 +860,9 @@ What we do:
   a profile snapshot holds `market` = `routes.root`, `currency` = the viewing currency with
   `currencyConfirmed: false` (only a catalog load confirms a currency, SRS F5 step 0), `locale`,
   the sources used, `status: "complete"`, `pinned: 0` and the profile itself; `rawSignals` come
-  with F4 (M3) and `fingerprintVersion` with the theme list (M1 slice E) (V178).
+  with F4 (M3) (V178). Since slice E each new snapshot also records `fingerprintVersion`, the list
+  in use; an unchanged revisit leaves it as it was. Theme labels are never stored: they are worked
+  out when shown, from the snapshot's raw `Shopify.theme` and the list in use (D68, V188).
 - **Deleting a snapshot or a store** (F13):
   1. the delete takes `snapshot:<snapshotId>` exclusively (§5.2) — it waits for an export
      reading that snapshot ("Deleting after the export finishes") — then marks the snapshot
@@ -1482,6 +1491,13 @@ All of this code lives in `panel/dom/` (D28).
   `{"keyId": "k1", "payload": "<base64 of the list's exact JSON bytes>", "signature": "<base64 Ed25519 signature of those bytes>"}`.
   Signing the exact bytes avoids any "same JSON, different spacing" problem, and the envelope keeps
   it to one request.
+- **The list itself** (V184; `core/fingerprints/list.ts`): `{version, publishedAt,
+  compatibleExtensionVersions: {min, max?}, apps, themes}`. `version` is a whole number that grows
+  with every published list; `publishedAt` is a day; the range holds dotted numbers, compared with
+  the manifest's `version`. `apps` stays empty until F4 (M3). Each theme has `themeStoreId`,
+  `schemaName` (the `schema_name` seen next to that id on a store: the evidence SRS F3 asks for),
+  the official `name` and `developer`, `url` (its Theme Store page), `latestVersion` and
+  `checkedAt` (the day we read that page). The bundled copy is `data/fingerprints.json`.
 - **Files on GitHub Pages:**
   - `version.json` — small and unsigned, `{version, publishedAt}`: only a hint whether to download
     the full file. If it lies, the worst outcome is one wasted download or a missed update; it can't
@@ -1495,7 +1511,12 @@ All of this code lives in `panel/dom/` (D28).
   2. Size cap.
   3. `crypto.subtle.verify("Ed25519", publicKey[keyId], signature, payload)`.
   4. Parse; version newer than the copy we have, and compatible with this extension version.
-  5. Schema, entry and length caps; links only to `apps.shopify.com` / `themes.shopify.com`.
+  5. Schema, entry and length caps (V185): at most 2,000 themes, text at most 200 characters,
+     unique Theme Store ids, versions as dotted numbers, days as real `YYYY-MM-DD` dates; anything
+     else rejects the whole file (`shape`, `too-many`, `too-long`, `duplicate`). A link is kept
+     only when it is `https://` on exactly `themes.shopify.com` (apps: `apps.shopify.com`) with no
+     user name; any other link is dropped and its entry kept. The same reader checks the bundled
+     copy at every start-up (§4.6).
   6. Store as active.
 
   Any failure: the last good copy stays, and the reason goes to diagnostics and Settings (F15).
@@ -1541,6 +1562,9 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 - **Saved profiles** (`area: 'store'`, V181): `profile.read-failed` and `profile.save-failed` —
   history couldn't read or save a store's profile (F13). `detail` is the error's name only, and
   `storeDomain` the host only.
+- **The app and theme list** (`area: 'startup'`, V189): `fingerprints.bundled-invalid` — the
+  bundled copy failed its own checks; `fingerprints.seed-failed` — start-up couldn't store it
+  (`detail`: the error's name).
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1722,6 +1746,12 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   JavaScript, which a store never sends. Clicks in the panel tab take about 2 s each while the
   store tab is in front (Chrome throttles animation frames in background tabs, which Playwright's
   stability check waits on): a test cost, not a product delay.
+- **Theme tests** (V191): a second fixture page serves a renamed development theme with no Theme
+  Store id. To show "Update available" whatever day the tests run, a test stores a newer list
+  checked that day and reloads the panel. It never fakes the clock: with the panel's clock set six
+  days ahead, the icon click never connected the panel (measured 2026-12-14). A test that reads
+  IndexedDB first waits for the connect prompt: the panel's title shows before start-up has seeded
+  the list.
 - **The test build's fixture host access** stays only for flows a click can't set up, such as a
   second image host. The release-build check compares the shipped manifest's permissions with
   SRS B9's list exactly, so no test-only access can ship (§14.4).
@@ -2089,6 +2119,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D65 | "Capture at full width" runs in the service worker; an offscreen document runs the image worker and makes each part's `blob:` address; parts are saved to Downloads at once; the result reaches the panel through `storage.session` | Closing the panel is the only way to capture at full width, a service worker can't start Workers or make `blob:` addresses, and no screenshot may be stored (F12, §10.6) | Parts in IndexedDB until the next click (V126: broke §10.6 and D30); parts held in service-worker memory until the next click (lost if the user never clicks); stitching in the service worker's own `OffscreenCanvas` and saving `data:` addresses (works — spike 20 saved up to 89 MB — but about 3 times slower per part, a third larger in memory as text, its own stitching code, and the largest 4K part, about 195 MB as text, untested; kept as the fallback) | Agreed 2026-12-11 (SRS R195); confirmed by spike 20 and kept by the user over the service-worker-only route (SRS R197) |
 | D66 | HTML pages are requested under the prefix of the page the user is viewing, not the job's; redirects are still never followed | Stores redirect other markets' pages to the visitor's own (6 of 12 product pages from the panel), and a followed redirect can lead to another site | `redirect: "follow"`, discarding answers that end on another site (that site still receives a request) | Agreed 2026-12-11 (spikes 8–14) |
 | D67 | The viewing prefix is the page's `Shopify.routes.root` when it has a prefix's shape; otherwise the page address's first segment when it looks like a market or language; otherwise `/` (§6.1) | A page whose `Shopify` object can't be read gives no `routes.root`, yet its address already carries the visitor's market; 3 online stores in the store matrix redirect `/` to a market path for a visitor in Pakistan, and redirects are never followed | Always `/` (redirected on those stores, so nothing read); the page's own address (account or checkout links can carry tokens) | Agreed 2026-12-11 (M1 slice D) |
+| D68 | F3's theme labels are worked out when shown, from the raw `Shopify.theme` a snapshot keeps and the list in use; a snapshot records only `fingerprintVersion` | A list update must never look like a store change (SRS F15), and a label's wording may change between versions | Storing the labels with each snapshot: a list update or new wording would show as a theme change | Agreed 2026-12-14 (M1 slice E) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2381,3 +2412,12 @@ R numbers.
 | V181 | M1 slice D: two new diagnostics codes | §11.7: `profile.read-failed`, `profile.save-failed` — error name and host only. |
 | V182 | M1 slice D: "2 MB" for already decoded text was ambiguous | §6.5: 2,000,000 characters; F2's fallback reads Shopify's JSON assignments the same way. |
 | V183 | M1 slice D, measured: Prettier rewrote the home-page fixture's JSON into JavaScript; panel-tab clicks are slow behind the store tab | §13.2: the home page, `hold(host)`, the `.prettierignore` entry and the 2 s click cost. |
+| V184 | M1 slice E: the list's own format wasn't defined | §11.5: the list's fields; the bundled copy is `data/fingerprints.json`. |
+| V185 | M1 slice E: the content checks named no numbers | §11.5 step 5: the caps, the four reasons a file is rejected, the link rule; the bundled copy is checked too. |
+| V186 | M1 slice E: start-up step 2 named only the app list and no failure paths | §4.6 step 2: when the stored copy is kept; a failed write; a bundled copy that fails its own checks. |
+| V187 | M1 slice E: the `fingerprints` row had no shape | §7.2: `{list, source, storedAt}`; `lastCheck` comes in M3. |
+| V188 | M1 slice E: whether snapshots store theme labels wasn't decided (SRS F15: a list update must not look like a store change) | §7.2: labels worked out when shown; `fingerprintVersion` on new snapshots; D68 added. |
+| V189 | M1 slice E: two new diagnostics codes | §11.7: `fingerprints.bundled-invalid`, `fingerprints.seed-failed`. |
+| V190 | M1 slice E: the import rules didn't cover `data/` | §3: imported only by `app` and the tests, always read through `core`'s checks. |
+| V191 | M1 slice E, measured: a faked panel clock stopped the icon click from connecting the panel; a database read raced start-up | §13.2: the theme tests store a newer list instead, and wait for the connect prompt. |
+| V192 | M1 slice D left D67 without a milestone in `docs/trace-milestones.json`, so the trace check failed | `docs/trace-milestones.json`: D67 → M1 (and D68 → M1). |

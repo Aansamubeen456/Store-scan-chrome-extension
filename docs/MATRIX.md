@@ -100,6 +100,12 @@ this matrix: row 7 (SRS R209).
    requests.
 7. **Theme Store ids seen:** Dawn 887, Modular 849 (Shoe Palace), Horizon 2481 (Made With
    Manners). The other 22 online stores' themes have none (custom or renamed builds).
+   **The first theme list** (SRS F3, R243; `data/fingerprints.json`) holds these three, read on
+   their Theme Store pages on 2026-12-14: Dawn by Shopify, latest 16.2.0; Modular by Presidio
+   (its designer page's address still says `page-mill-design`), latest 7.0.1; Horizon by
+   Shopify, latest 4.5.0. Shoe Palace's Modular reports 1.9.0, so its card shows "Update
+   available: v1.9.0 → v7.0.1"; whether that store's numbering follows the Theme Store's is not
+   checked.
 
 **Applied:** SRS v1.7 (R202–R207) and DESIGN v1.5 (V141–V143), agreed by the user on
 2026-12-11.

@@ -12,6 +12,11 @@ export function extensionVersion(): string {
   return manifest.version_name ?? manifest.version;
 }
 
+/** The manifest's dotted `version`, compared with a list's version range (SRS F15). */
+export function manifestVersion(): string {
+  return chrome.runtime.getManifest().version;
+}
+
 export async function recordDataMadeBy(): Promise<void> {
   await chrome.storage.local.set({ [DATA_MADE_BY_KEY]: extensionVersion() });
 }

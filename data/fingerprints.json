@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "publishedAt": "2026-12-14",
+  "compatibleExtensionVersions": { "min": "0.0.1" },
+  "apps": [],
+  "themes": [
+    {
+      "themeStoreId": 887,
+      "schemaName": "Dawn",
+      "name": "Dawn",
+      "developer": "Shopify",
+      "url": "https://themes.shopify.com/themes/dawn",
+      "latestVersion": "16.2.0",
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "themeStoreId": 849,
+      "schemaName": "Modular",
+      "name": "Modular",
+      "developer": "Presidio",
+      "url": "https://themes.shopify.com/themes/modular",
+      "latestVersion": "7.0.1",
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "themeStoreId": 2481,
+      "schemaName": "Horizon",
+      "name": "Horizon",
+      "developer": "Shopify",
+      "url": "https://themes.shopify.com/themes/horizon",
+      "latestVersion": "4.5.0",
+      "checkedAt": "2026-12-14"
+    }
+  ]
+}

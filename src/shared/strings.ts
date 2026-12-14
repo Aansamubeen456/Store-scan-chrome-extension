@@ -94,6 +94,27 @@ export const STRINGS = {
     unknownTitle: 'The store didn’t report this.',
     saveFailed: 'This visit couldn’t be saved to your history.',
   },
+  // Theme (SRS F3). The label wording is part of the requirement: never "is <name>", and nothing
+  // that hints at licensing.
+  theme: {
+    heading: 'Theme',
+    reports: (name: string, version?: string) =>
+      version === undefined ? `Reports itself as ${name}` : `Reports itself as ${name} ${version}`,
+    named: (name: string) => `Theme named ‘${name}’`,
+    themeStore: (name: string, developer: string) => `Theme Store theme: ${name} by ${developer}`,
+    themeStoreLink: 'Theme Store page',
+    unlisted: (id: number) => `Theme Store id ${id}, not in our theme list yet`,
+    outside: 'Installed outside the Theme Store',
+    custom: 'Custom theme (publishes no theme information)',
+    renamed: (name: string) => `Renamed copy: ‘${name}’`,
+    update: (from: string, to: string) => `Update available: v${from} → v${to}`,
+    notLive: (role?: string) =>
+      role === undefined ? 'Not the live theme' : `Not the live theme (role: ${role})`,
+    headless: 'Headless — no Online Store theme',
+    served: 'Theme served to this browser',
+    listSource: 'theme list',
+    listSourceTitle: (checkedAt: string) => `Source: our theme list, checked ${checkedAt}`,
+  },
   // History (SRS F13, F14 "Keep a history of stores I open").
   history: {
     heading: 'History',

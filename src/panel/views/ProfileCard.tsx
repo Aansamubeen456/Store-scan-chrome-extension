@@ -1,9 +1,12 @@
 // The store profile card (SRS F2 Output). Every value names its source, visibly and on hover (F2
 // acceptance, R235); store-written text is shown as plain text only — React escapes it. The
 // counts always show: "unknown" when the store didn't report them (F2 edge case "/meta.json
-// 404"). Theme labels are F3's (M1 slice E), apps F4's (M3), the oldest product date F5's (M2).
+// 404"). The theme's labels are F3's; apps come with F4 (M3), the oldest product date with F5 (M2).
+import { useContext, useState } from 'react';
 import { COUNT_CAP, type Sourced, type StoreProfile } from '../../core/shopify/profile';
+import { themeLabels, type ThemeLabel } from '../../core/shopify/theme';
 import { STRINGS } from '../../shared/strings';
+import { FingerprintsContext } from '../fingerprints';
 
 type Row = Exclude<keyof StoreProfile, 'theme'>;
 
@@ -34,7 +37,107 @@ function valueText(field: Sourced<string | number>): string {
 export const dateTimeOf = (at: number): string =>
   new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-export function ProfileCard({ profile, asOf }: { profile: StoreProfile; asOf?: number }) {
+type ThemeSource = NonNullable<StoreProfile['theme']>['source'];
+
+/** One F3 label: its text, its source, and for a Theme Store theme the link to its page. */
+function ThemeLine({ label, source }: { label: ThemeLabel; source: ThemeSource | undefined }) {
+  const fromList = label.kind === 'theme-store' || label.kind === 'update';
+  const title = fromList
+    ? STRINGS.theme.listSourceTitle(label.entry.checkedAt)
+    : source === undefined
+      ? undefined
+      : STRINGS.profile.sourceTitle[source];
+  const sourceText = fromList
+    ? STRINGS.theme.listSource
+    : source === undefined
+      ? undefined
+      : STRINGS.profile.source[source];
+  return (
+    <li title={title}>
+      <span className="profile__value">{labelText(label)}</span>
+      {sourceText === undefined ? null : (
+        <>
+          {' '}
+          <span className="profile__source">({sourceText})</span>
+        </>
+      )}
+      {label.kind === 'theme-store' && label.entry.url !== undefined ? (
+        <>
+          {' '}
+          <a href={label.entry.url} target="_blank" rel="noreferrer">
+            {STRINGS.theme.themeStoreLink}
+          </a>
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+function labelText(label: ThemeLabel): string {
+  switch (label.kind) {
+    case 'headless':
+      return STRINGS.theme.headless;
+    case 'reports':
+      return STRINGS.theme.reports(label.schemaName, label.schemaVersion);
+    case 'named':
+      return STRINGS.theme.named(label.name);
+    case 'theme-store':
+      return STRINGS.theme.themeStore(label.entry.name, label.entry.developer);
+    case 'unlisted':
+      return STRINGS.theme.unlisted(label.themeStoreId);
+    case 'outside':
+      return STRINGS.theme.outside;
+    case 'custom':
+      return STRINGS.theme.custom;
+    case 'renamed':
+      return STRINGS.theme.renamed(label.name);
+    case 'update':
+      return STRINGS.theme.update(label.from, label.to);
+    case 'not-live':
+      return STRINGS.theme.notLive(label.role);
+  }
+}
+
+/**
+ * F3's labels for a theme, with the list start-up seeded. A headless store (S4) gets it on its own,
+ * with no theme: whether or not the page gave any value for a profile card.
+ */
+export function ThemeSection({
+  theme,
+  headless,
+}: {
+  theme: StoreProfile['theme'];
+  headless: boolean;
+}) {
+  const list = useContext(FingerprintsContext);
+  // "Update available" depends on how old our entry is: measured when the card first shows.
+  const [now] = useState(Date.now);
+  const labels = themeLabels({ theme: theme?.value, headless }, list, now);
+  if (labels.length === 0) return null;
+  return (
+    <section className="profile__theme" aria-label={STRINGS.theme.heading}>
+      <h4 className="profile__subheading">{STRINGS.theme.heading}</h4>
+      <ul className="profile__labels">
+        {labels.map((label) => (
+          <ThemeLine key={label.kind} label={label} source={theme?.source} />
+        ))}
+      </ul>
+      {/* F3: theme A/B testing apps can serve different visitors different themes. */}
+      {headless ? null : <p className="profile__note">{STRINGS.theme.served}</p>}
+    </section>
+  );
+}
+
+export function ProfileCard({
+  profile,
+  asOf,
+  headless = false,
+}: {
+  profile: StoreProfile;
+  asOf?: number;
+  /** S4: the view shows "Headless — no Online Store theme" itself, so the card shows no theme. */
+  headless?: boolean;
+}) {
   return (
     <section className="profile" aria-label={STRINGS.profile.heading}>
       <h3 className="profile__heading">
@@ -61,6 +164,7 @@ export function ProfileCard({ profile, asOf }: { profile: StoreProfile; asOf?: n
           );
         })}
       </dl>
+      {headless ? null : <ThemeSection theme={profile.theme} headless={false} />}
     </section>
   );
 }

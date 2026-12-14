@@ -20,6 +20,9 @@ export const DIAGNOSTIC_CODES = [
   // History couldn't read or save a store's profile (F13); `detail` is the error's name.
   'profile.read-failed',
   'profile.save-failed',
+  // The app and theme list (F15): the bundled copy failed its own checks, or seeding it failed.
+  'fingerprints.bundled-invalid',
+  'fingerprints.seed-failed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

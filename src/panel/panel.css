@@ -92,6 +92,31 @@ body {
   font-size: 0.85rem;
 }
 
+.profile__theme {
+  margin-top: var(--space);
+}
+
+.profile__subheading {
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 0.9rem;
+}
+
+.profile__labels {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.profile__labels li {
+  margin: 0 0 calc(var(--space) / 4);
+  overflow-wrap: anywhere;
+}
+
+.profile__note {
+  margin: calc(var(--space) / 2) 0 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
 .history {
   margin-top: calc(var(--space) * 2);
   border-top: 1px solid var(--text-muted);

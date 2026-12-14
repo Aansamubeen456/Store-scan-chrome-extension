@@ -1,10 +1,10 @@
 // Panel start-up tasks (docs/DESIGN.md §4.6, D30, D42), each time a panel opens. Every step is safe
 // to run twice, so two windows opening at once do no harm.
 //
-// Built in M1: step 1 (settings upgrade, database open or upgrade) and step 4 (clean-up, for the
-// data M1 keeps). Step 2 (seeding the bundled app list) comes with the theme list in M1 slice E;
-// step 3 (pausing orphaned jobs) comes with the job engine in M2 (SRS R220) — no job exists
-// before then.
+// Built in M1: step 1 (settings upgrade, database open or upgrade), step 2 (seeding the bundled
+// theme list) and step 4 (clean-up, for the data M1 keeps). Step 3 (pausing orphaned jobs) comes
+// with the job engine in M2 (SRS R220) — no job exists before then.
+import type { FingerprintList } from '../core/fingerprints/list';
 import { addDiagnostic, pruneDiagnostics } from '../db/diagnostics';
 import { openForStartup, type StoreScanDb } from '../db/open';
 import {
@@ -20,13 +20,15 @@ import {
 } from '../platform/storage';
 import { errorName } from '../shared/diagnostics';
 import { CLEANUP_INTERVAL_MS } from '../shared/limits';
+import { activeFingerprints } from './fingerprints';
 import { followSettings, readSettings, upgradeSettings } from './settings';
 
 export type StartupState =
   | { kind: 'starting' }
   /** Another window still has the old database open (§7.3). */
   | { kind: 'blocked' }
-  | { kind: 'ready'; db: StoreScanDb }
+  /** `fingerprints`: the app and theme list in use (F15). */
+  | { kind: 'ready'; db: StoreScanDb; fingerprints: FingerprintList }
   /** A newer Store Scan made this data: nothing starts, nothing is deleted (D62). */
   | { kind: 'newer-data'; madeBy: string | null }
   /** The upgrade was rolled back; the old data is open read-only, if there was any (§7.3). */
@@ -103,10 +105,13 @@ async function runStartup(onState: (state: StartupState) => void): Promise<Start
   attachWriter(db, settings.diagnosticsLog);
   followSettings((next) => setDiagnosticsEnabled(next.diagnosticsLog));
 
+  // Step 2: the bundled theme list, unless a copy at least as new is stored.
+  const fingerprints = await activeFingerprints(db);
+
   // Step 4: clean-up, at most once an hour; never blocks the panel.
   void cleanUp(db);
 
-  return { kind: 'ready', db };
+  return { kind: 'ready', db, fingerprints };
 }
 
 function attachWriter(db: StoreScanDb, enabled: boolean): void {

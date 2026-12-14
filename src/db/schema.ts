@@ -1,6 +1,7 @@
 // IndexedDB schema version 1 (docs/DESIGN.md §7.2). Only the panel's start-up creates or upgrades
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
+import type { FingerprintList } from '../core/fingerprints/list';
 import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
 import type { DiagnosticEntry } from '../shared/diagnostics';
 
@@ -43,6 +44,18 @@ export interface ProfileSnapshotRow {
   status: 'complete';
   pinned: 0;
   profile: StoreProfile;
+  /** The theme list in use when this snapshot was made (F15); labels are worked out when shown. */
+  fingerprintVersion: number;
+}
+
+/**
+ * The app and theme list in use (SRS F15): the bundled copy, seeded at start-up (§4.6 step 2), or
+ * in M3 a newer signed update. `lastCheck` comes with updates (M3).
+ */
+export interface FingerprintRow {
+  list: FingerprintList;
+  source: 'bundled' | 'updated';
+  storedAt: number;
 }
 
 /** Catalog and collection snapshots arrive with M2. */
@@ -85,7 +98,7 @@ export interface StoreScanDB extends DBSchema {
   };
   hostGrants: { key: string; value: LaterRow & { origin: string } };
   // One row under the fixed key "active" (out-of-line key).
-  fingerprints: { key: string; value: LaterRow };
+  fingerprints: { key: string; value: FingerprintRow };
   diagnostics: { key: string; value: DiagnosticEntry; indexes: { time: number } };
   handles: { key: string; value: LaterRow & { name: string } };
 }

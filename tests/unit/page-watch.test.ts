@@ -88,7 +88,11 @@ const storePage = (tabId: number): ProbeOutcome => ({
 });
 
 /** The panel's HTML parser, stood in for by "the whole page is one script". */
-const DEPS: PageDeps = { db: {} as StoreScanDb, inlineScripts: (html) => [html] };
+const DEPS: PageDeps = {
+  db: {} as StoreScanDb,
+  inlineScripts: (html) => [html],
+  fingerprintVersion: 7,
+};
 
 let states: PageState[];
 let watch: PageWatch;
@@ -516,6 +520,7 @@ describe('watchPage', () => {
         origin: 'https://shop1.example',
         profile: { name: { value: 'Fixture Shop', source: 'meta' } },
         extensionVersion: '0.0.1',
+        fingerprintVersion: 7,
       });
       expect(visit?.finishedAt).toBeGreaterThanOrEqual(visit?.startedAt ?? Infinity);
     });

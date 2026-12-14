@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.13 · **Date:** 2026-12-11 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.14 · **Date:** 2026-12-14 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -8,7 +8,8 @@ spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applie
 (R208–R216); v1.9 sets M1's scope (R217–R220); v1.10 records when F0's opt-in question arrives
 (R221); v1.11 applies what M1 slice B found while building the page states (R222–R228); v1.12
 applies what M1 slice C found while building the store check (R229–R232); v1.13 applies what M1
-slice D found while building the store profile (R233–R238).
+slice D found while building the store profile (R233–R238); v1.14 applies what M1 slice E
+found while building theme detection (R239–R243).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -270,20 +271,25 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   seen on a store next to its `schema_name`, and its official name, developer and latest version
   were read from its Theme Store page, with that date as `checkedAt`. The first list ships in M1
   with themes only; apps follow in M3 (R219). Until an id is in the list, show the reported name
-  and the id, with no link.
+  and "Theme Store id <id>, not in our theme list yet", with no link (R239). The first list holds
+  the three ids the store matrix saw — Dawn 887, Modular 849 and Horizon 2481 — read on their
+  Theme Store pages on 2026-12-14 (`docs/MATRIX.md`, R243).
 - **Labels (the wording is part of the requirement):**
   | Situation | Label |
   |---|---|
   | Always, when `schema_name` exists | "Reports itself as <schema_name> <schema_version>". Never "is <name>": a heavily customised theme keeps its base name. |
-  | Theme Store id found in our list | "Theme Store theme: <official name> by <developer>" + link |
+  | No `schema_name`, only the merchant's name | "Theme named '<merchant's name>'" (R239) |
+  | Theme Store id found in our list | "Theme Store theme: <official name> by <developer>" + link "Theme Store page" (a new tab, no referrer). The label names our list as its source, with the day we checked the entry (R241). |
+  | Theme Store id not in our list | "Theme Store id <id>, not in our theme list yet": no name, no link (R239) |
   | Merchant's name ≠ `schema_name` | "Renamed copy: '<merchant's name>'" |
-  | No Theme Store id | "Installed outside the Theme Store". Neutral on purpose: we never suggest a theme is unlicensed. |
-  | No Theme Store id and no `schema_name` | "Custom theme (publishes no theme information)" |
+  | No Theme Store id (`theme_store_id` is null; a missing field claims nothing, R239) | "Installed outside the Theme Store". Neutral on purpose: we never suggest a theme is unlicensed. |
+  | No Theme Store id and no `schema_name` | "Custom theme (publishes no theme information)", in place of "Installed outside the Theme Store" (R239) |
   | `role` is anything other than `main` | "Not the live theme (role: <role>)" for `unpublished`, `development` and `demo`; "Not the live theme" for any other role — `archived`, `locked` (Shopify's word for an unlicensed theme) or one we don't know — so a label never hints at licensing. Covers preview links and Shopify CLI development themes. Role names from Shopify's `ThemeRole` list (R218). |
   | Every theme result | Footnote "Theme served to this browser" — theme A/B testing apps can show different visitors different themes. |
-  | Headless (S4) | "Headless — no Online Store theme" |
-- **Update available:** "vX → vY" only when our entry's `checkedAt` is within the last 60 days;
-  otherwise say nothing about updates.
+  | Headless (S4) | "Headless — no Online Store theme", shown by the view itself, even when the page gives no value for a profile card; a card on that view shows no theme lines and no footnote (R242) |
+- **Update available:** "Update available: vX → vY" only when our entry's `checkedAt` is within the
+  last 60 days, counted from the start of that day (UTC), and both versions are dotted numbers with
+  X older than Y; otherwise say nothing about updates (R240).
 - **Edge cases:** old themes missing schema fields → show what exists.
 - **Acceptance:** never claims an official name or link without a match in our list; never states
   more than "reports itself as".
@@ -1474,6 +1480,11 @@ max 1 MB, 7 days.
 | R236 | M1 slice D: "saved on each visit" didn't say what a visit is, and identical revisits would pile up | F13: a visit is a fresh store check; an unchanged profile only moves the newest snapshot's `lastSeenAt` (added to B10's Snapshot), which "as of" shows. |
 | R237 | M1 slice D: a revisit whose check gives no profile (S5, S6, offline) had nothing to show | F2 step 4: the saved profile stays on screen, labelled "as of". |
 | R238 | M1 slice D: history on by default needs a way to turn it off and to delete it before M6 | B13 M1: a History section in the panel — the setting, the number of saved stores, "Delete all history" with a confirm step; one-store delete, the list, export and import stay in M6. |
+| R239 | M1 slice E: F3's labels left four cases open — a null or a missing Theme Store id, both "no id" rows at once, an id not in our list, a theme with only the merchant's name | F3 labels: "no Theme Store id" means null and a missing field claims nothing; "Custom theme" replaces "Installed outside the Theme Store"; wording for an unlisted id and for a name-only theme. |
+| R240 | M1 slice E: "vX → vY" didn't say how versions compare or when the 60 days start | F3 Update available: dotted numbers only, the store's older; 60 days from the start of `checkedAt` (UTC). |
+| R241 | M1 slice E: a label from our list had no source to name (F2 acceptance, R235) | F3 labels: our list is named as the source, with its check day; the link "Theme Store page" opens a new tab with no referrer. |
+| R242 | M1 slice E: a real headless store has no `window.Shopify`, so no profile card carries the S4 label | F3 labels: the view shows "Headless — no Online Store theme" itself; cards on that view show no theme lines. |
+| R243 | M1 slice E: the first theme list's contents weren't recorded | F3 Our theme list: Dawn 887, Modular 849, Horizon 2481, read on 2026-12-14 (`docs/MATRIX.md`). |
 
 ## B13. Milestones (after SRS sign-off)
 

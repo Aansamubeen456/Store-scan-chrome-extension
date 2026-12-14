@@ -82,3 +82,9 @@ export const STORE_CHECKS_KEPT = 20;
 
 /** Data embedded in a page's scripts is read at most this far: 2 MB of text (§6.5). */
 export const EMBEDDED_JSON_MAX_CHARS = 2_000_000;
+
+// The app and theme list (SRS F15 "content limits", F3): caps checked on every copy we read.
+export const FINGERPRINT_THEMES_MAX = 2_000;
+export const FINGERPRINT_TEXT_MAX = 200;
+/** "Update available" only while our entry is this fresh (SRS F3). */
+export const THEME_ENTRY_FRESH_MS = 60 * 24 * 60 * 60 * 1000;
