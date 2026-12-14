@@ -1,5 +1,5 @@
 {
-  "reached": "M0.5",
+  "reached": "M1",
   "order": ["M0.5", "M1", "M2", "M3", "M4", "M5", "M6"],
   "flows": {
     "F0": "M1",

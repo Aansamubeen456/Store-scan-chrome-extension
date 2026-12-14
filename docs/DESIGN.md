@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.14 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
+**Version:** 1.15 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -9,8 +9,8 @@ D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14). The SRS chan
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
-V193–V198 (`docs/qa/m1-acceptance.md`), and the trace-check fixes before M1's side-panel check in
-V199–V201.
+V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
+V199–V201, and M1 reached in V202 (`docs/qa/m1-side-panel.md`).
 
 ---
 
@@ -2473,3 +2473,4 @@ R numbers.
 | V199 | M1 trace check: `check:trace` read a tag only straight after a title's opening quote, so titles such as `[F1] [D69] …` counted nothing | §13.11: a tag may sit anywhere among the bracketed labels that open a title; `scripts/trace.ts` reads them all. |
 | V200 | M1 trace check: D44 acts only on data kept while history is off, and no M1 code keeps any; loaded catalogs come in M2 | `docs/trace-milestones.json`: D44 → M2. |
 | V201 | M1 trace check: D60 had no test, and `@axe-core/playwright` wasn't installed | §2: pinned at 4.14.1, with axe-core 4.14.1. §13.9: the welcome page is checked too, and a planted fault shows the check can fail. |
+| V202 | M1's side-panel check passed in branded Chrome 157 (steps 1–15; the optional steps weren't reported), the last item of M1's acceptance | `docs/trace-milestones.json`: reached → M1, so an untagged M1 item now fails `check:trace` (§13.11). |
