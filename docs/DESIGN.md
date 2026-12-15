@@ -1,18 +1,19 @@
 # Store Scan — Technical Design
 
-**Version:** 1.23 · **Date:** 2026-12-15 · **Implements:** SRS v1.22
+**Version:** 1.24 · **Date:** 2026-12-15 · **Implements:** SRS v1.23
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D74 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D74 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D75 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
-check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265.
+check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, and its live check in V266–V269
+(`docs/qa/m2-collections-live.md`).
 
 ---
 
@@ -463,6 +464,10 @@ cancelled`. Every final state comes with a report (P2).
   rules (D71; `app/collections.ts`), since a list rarely needs a second page. The panel has one
   runner for every type, which picks the load by `job.type`, so Resume, Pause and Cancel work
   without knowing which kind of job it is.
+- **Each `collection` job confirms its currency** with its own `/cart.js` (SRS F5 step 0): one
+  request per load, as the live check measured (V268). Slice E's run over every collection asks
+  once, at its start, and pins that currency for all of them (SRS F6 step 4, R276) — which also
+  keeps the run from pausing on `/cart.js` when the tab leaves the store (SRS F1, D56).
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -735,7 +740,7 @@ these same limits (§9.8).
 | `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | The shape of `products.json`, read by its converter, source `collection-products.json`; collection order; a 404 means not published to the online store (V261) |
 | `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared. Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
 | `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
-| `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
+| `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`; `sitemap_collections_N.xml` isn't read in v1 (D75) | F5-FB, F5 step 7 | Parsed as XML (§6.5); rules in §6.6 |
 | `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66). F2's home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`, never for S4 (SRS R233, V175) |
 
 - **The viewing prefix** (D67, V176), `core/shopify/prefix.ts` `viewingRoot`: the page's
@@ -979,7 +984,7 @@ What we do:
 | `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog, collection and collection-list snapshot headers (B10), incl. the report (V263) |
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
 | `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
-| `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` and the record (V263) |
+| `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` (`list` in v1, D75) and the record (V263) |
 | `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6); written from M2 slice E, with its first user, the collection filter (F7) (V264) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
@@ -1902,7 +1907,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 | End-to-end | Playwright, bundled Chromium, persistent context, headless with `channel: "chromium"` | The unpacked extension against a local fixture store, including the interruption tests (§13.6) |
 | Privacy | Chrome's net-log during end-to-end runs | §13.5 |
 | Export | Copied validator + the upload tool's CLI | §13.4 |
-| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance; `npm run live:catalog`, by hand, for the catalog load; `npm run live:fallback`, by hand, for the fallback loads | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
+| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance; `npm run live:catalog`, by hand, for the catalog load; `npm run live:fallback`, by hand, for the fallback loads; `npm run live:collections`, by hand, for collections | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
 | Performance | A generated 25,000-product store | B8's goals, measured at each milestone (§13.8) |
 | Accessibility | `@axe-core/playwright` in end-to-end runs, plus a keyboard-only QA script | B8's accessibility rules (§13.9) |
 | Manual | QA scripts (`docs/qa/`), clean Chrome profile | What automation can't reach (§13.10) |
@@ -2123,15 +2128,18 @@ load's, plus:
   every letter as `a` (`"9999 → 9999.99"`) — enough to see what kind of difference it is, never
   a value. This goes past V197's "pass or fail": a shape names no product, price or weight.
 
-**The collections' check** (planned for M2 slice D, not built or run yet; V265). The same rules as
-the catalog load's, plus:
+**The collections' check** (`npm run live:collections`, `tests/live/m2-collections.spec.ts`;
+V265, V266). Built for M2 slice D and run on 2026-12-15 (`docs/qa/m2-collections-live.md`). The
+same rules as the catalog load's, plus:
 - **Polite:** two matrix stores; each list loaded once, and at most three collections loaded per
-  store, the smallest by the store's count.
-- **Checks per store:** the list's requests (one or two pages, no cookies, origin, prefix); every
-  collection once, in list order; the list compared with the store's `sitemap_collections_N.xml`
-  (how many only the sitemap names — this decides whether menu and sitemap discovery are built,
-  SRS F6 edge cases); each loaded collection's count beside the store's `products_count`; how
-  many collections answer 404; the panel's lines.
+  store, the smallest by the store's count. The check itself reads the store's `/sitemap.xml` and
+  at most two `sitemap_collections_N.xml` files, from the store's page without cookies; these are
+  counted apart from the extension's requests.
+- **Checks per store:** the list's requests (its pages only, no cookies, origin, prefix, one at a
+  time) and one `/cart.js` per collection loaded; every collection once, in list order; the list
+  compared with the store's `sitemap_collections_N.xml` (how many only the sitemap names: none on
+  either store, so discovery isn't built, D75); each loaded collection's count beside the store's
+  `products_count`; how many collections answer 404; the panel's lines.
 - **What it keeps:** counts, request paths and statuses — never a collection's title, handle or
   description.
 
@@ -2272,7 +2280,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
   `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
 - By hand only: `npm run smoke:live` before a release, `npm run live:m1` for M1's
-  acceptance and `npm run live:catalog` for the catalog load (§13.7); `npm run fixtures:synthetic` and
+  acceptance, `npm run live:catalog` for the catalog load, `npm run live:fallback` for the
+  fallback loads and `npm run live:collections` for collections (§13.7); `npm run fixtures:synthetic` and
   `npm run perf` at each milestone (§13.8).
 
 ### 14.3 Extension ID and team installs (D22)
@@ -2417,7 +2426,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D71 | A catalog page still failing after its retries is reported and the next page is tried; two failed pages in a row stop the load, and so does a failed first page, which leaves nothing saved and ends the job `failed` | One failed page among many is worth going past — the report lists it (P2) — but failures in a row mean the store or the network is failing, and asking for the rest only adds load (P4); without page 1 there is nothing to plan from | Stopping at the first failed page (one glitch loses the rest of a large store); trying every page to the cap regardless (up to 99 useless requests to a failing store) | Agreed 2026-12-15 (M2 slice B, SRS R259) |
 | D72 | In the sitemap load, a product whose `.js` answers 404 is counted as unread and the next is tried, without counting toward a stop; two other failures in a row stop the load, and with nothing saved yet the job fails `catalog-unavailable` | A sitemap names products that may have gone since it was written, so a 404 says nothing about the store; other failures in a row mean the store or the network is failing (P4), as in D71 | Treating a 404 like any failure (two gone products in a row would end a healthy load); never stopping on failures (one request per product to a failing store) | Agreed 2026-12-15 (M2 slice C, SRS R265) |
 | D73 | The Storefront API load leaves a variant's link to the product's first image blank, and keeps every other link | Shopify's `ProductVariant.image` falls back to the first image when a variant has none, and the API has no other variant image field, so such a link can't be told from the fallback; keeping it invented links for 52 of 510 variants on one live store (P1). A shopper sees the first image either way | Keeping every link (invents links); blanking only when every variant of a product links to the first image (lost fewer real links live — 0 and 21 against 65 and 41 — but keeps invented links on a product whose variants mix their own images and none); one `.js` request per product to check (one more request per product, P4) | Agreed 2026-12-15 (M2 slice C live check, SRS R267) |
-| D74 | A single collection's load is a snapshot of its own (`kind: "collection"`), compared only with the same collection; it never adds to or changes a catalog snapshot. Its products share records with every other snapshot (D18) | A partial set added to a full catalog makes its "complete" untrue, and a collection's order belongs to the collection; shared records keep the cost to one row per product | Merging into the newest catalog snapshot (changes a finished snapshot, mixes times and sources); membership rows only (no product data without a full catalog load first, which F6 says isn't needed) | Agreed 2026-12-15 (M2 slice D, SRS R271) |
+| D74 | A single collection's load is a snapshot of its own (`kind: "collection"`), compared only with the same collection; it never adds to or changes a catalog snapshot. Its products share records with every other snapshot (D18) | A partial set added to a full catalog makes its "complete" untrue, and a collection's order belongs to the collection; shared records keep the cost to one row per product. The store's count can't stand in for a load: live, it was too high for 3 of 6 collections and never too low (`docs/qa/m2-collections-live.md`, V267) | Merging into the newest catalog snapshot (changes a finished snapshot, mixes times and sources); membership rows only (no product data without a full catalog load first, which F6 says isn't needed) | Agreed 2026-12-15 (M2 slice D, SRS R271) |
+| D75 | In v1 a store's collections come from `collections.json` alone; collections named only by a menu link or `sitemap_collections_N.xml` aren't looked for. Reopened if a store shows a collection only there | In the live check (2026-12-15) each store's collections sitemap named exactly the collections of its list (14 of 14, 7 of 7), and the list matched the store's own count; each discovery path costs requests and code for collections no store has shown | Building menu and sitemap discovery now (nothing seen to find); measuring more stores first (offered, not chosen) | Agreed 2026-12-15 (M2 slice D live check, SRS R275) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2790,3 +2800,7 @@ R numbers.
 | V263 | M2 slice D: §7.2 had no collection-list snapshot and no fields for a saved collection (D74) | §7.2: both snapshot kinds, the `collections` row's fields, and how they are written. |
 | V264 | M2 slice D: the membership map isn't built yet (SRS F6 step 4) | §7.2: `memberships` written from slice E, with the collection filter (F7). |
 | V265 | M2 slice D: no live check for collections, and menu and sitemap discovery had no evidence either way (the Dawn demo's sitemap named the same 14 collections as its list) | §13.7: the collections' check, planned; it measures what only the sitemap names before discovery is built. |
+| V266 | M2 slice D live check: §13.7 still called the collections' check planned, and §13.1 and §14.2 didn't name it (§14.2 also left out `live:fallback`) | §13.7: built and run, with the check's own sitemap requests and the `/cart.js` count; §13.1 and §14.2 name `live:collections` (and `live:fallback`). |
+| V267 | M2 slice D live check: the store's product count for a collection was too high for 3 of 6 collections loaded, never too low | D74's reason records it. |
+| V268 | M2 slice D live check: each collection load asks `/cart.js`, so slice E's run over every collection would ask once per collection | §5.1: one `/cart.js` per collection job; slice E's run asks once at its start and pins the currency (SRS R276). |
+| V269 | M2 slice D live check: no matrix store is known to list more than 250 collections, so the list's paging past page 1 has run only on test data | `docs/MATRIX.md` v1.5: row 16, a gap. **Also:** D75 (SRS R275) — the sitemap reader and the `collections` row say v1 reads the list alone. |

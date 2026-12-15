@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.22 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.23 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -15,7 +15,8 @@ M2 slice A found while building the job engine (R252–R254); v1.18 applies what
 while building the catalog load (R255–R259); v1.19 applies slice B's live check (R260,
 `docs/qa/m2-catalog-live.md`); v1.20 applies what M2 slice C found while building the fallback
 load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`);
-v1.22 applies what M2 slice D found while building collections (R271–R274).
+v1.22 applies what M2 slice D found while building collections (R271–R274); v1.23 applies the
+collections' live check (R275–R276, `docs/qa/m2-collections-live.md`).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -23,7 +24,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -526,6 +527,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   4. **Product → collections map** only when a feature needs it (export by collection, "Collection"
      CSV column, collection filter). It costs one request per 250 products in **every** collection
      (a store with 300 collections → 300+ requests), so the cost estimate and consent rule apply.
+     **The run confirms its currency once** (R276): one `/cart.js` at its start (F5 step 0), pinned
+     for every collection in it, and counted in the estimate. One collection's load confirms its
+     own, as a catalog load does.
 - **Collections export (CSV / JSON):** handle, title, description (plain text), image URL,
   product count (store-reported), products loaded, and how the collection was found. Needed for
   migrations; not part of Shopify's product CSV.
@@ -540,9 +544,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   translated and handles never are (spike 14, R214). Every dataset is labelled with its
   language (P8); for migrations we recommend scanning the default-language root, and F8 shows the
   language in the export dialog.
-- **Edge cases:** collections found only through menu links or `sitemap_collections_N.xml` (seen
-  live) are labelled with how they were found; a 404 there means "not published to the online
-  store", not an error; `all` is Shopify's built-in "every product" collection (= catalog) — a
+- **Edge cases:** **v1 reads the collection list alone** (DESIGN D75, R275): collections named only
+  by a menu link or `sitemap_collections_N.xml` aren't looked for. In the live check (2026-12-15)
+  each store's collections sitemap named exactly the collections of its list; this is reopened if
+  a store shows a collection only there. A collection whose products answer 404 is "not published
+  to the online store", not an error; `all` is Shopify's built-in "every product" collection (= catalog) — a
   listed `all` is labelled so, with the product list named as the complete way to read it, and can
   still be loaded (R274); collection with 0 products; automated
   collections whose membership changes during the scan (report shows scan time).
@@ -1270,7 +1276,7 @@ collections[]) · Variant(id, productId, title, options[], sku, barcode?, price,
 available, grams, requiresShipping, taxable, imageId) · Image(id, src, width, height, alt, position,
 variantIds[], origin: catalog|page) · SavedFile(imageId, localPath (name actually used), status, reason, contentType,
 bytes, width, height, sha256, sourceUrl, rewrittenUrl?, ruleId?, jobId, part) ·
-HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, description, image (src, alt), publishedAt, productsCountReported, foundVia: list|menu|sitemap) — its language is its list's (P8), and the products loaded are its collection snapshot's (R272) ·
+HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, description, image (src, alt), publishedAt, productsCountReported, foundVia: list — menu and sitemap only if D75 is reopened) — its language is its list's (P8), and the products loaded are its collection snapshot's (R272) ·
 Job(id, type, scope, state, progress, cursor, errors[]) · AppMatch(appId, confidence, evidence[]) ·
 Fingerprint(version, publishedAt, compatibleExtensionVersions, signature, source: bundled|updated,
 lastCheck {time, result}, apps[], themes[]) · ProfileSnapshot adds (rawSignals[], fingerprintVersion) ·
@@ -1590,6 +1596,8 @@ max 1 MB, 7 days.
 | R272 | M2 slice D: B10's Collection lacked what `collections.json` gives, and held the products loaded and the language, which belong elsewhere | B10: description, image and publish date added; products loaded live on the collection's snapshot, the language on its list. |
 | R273 | M2 slice D: F6's request rules named the 50-request consent rule without saying what it covers | F6 request rules: it covers work across many collections (step 4); one collection's load is read like F5's own product list, which doesn't ask. |
 | R274 | M2 slice D: "`all` is virtual" didn't say what happens when a store lists a collection with that handle | F6 edge cases: a listed `all` is labelled as every product, with the product list named as the complete way; it can still be loaded. |
+| R275 | M2 slice D live check: on both stores the collections sitemap named exactly the collections of the list (14 and 7), so menu and sitemap discovery found nothing to add | F6 edge cases: v1 reads `collections.json` alone (DESIGN D75), reopened if a store shows a collection only in its menu or sitemap; the 404 rule kept for any collection load; B10's `foundVia` is `list` in v1. |
+| R276 | M2 slice D live check: each collection load asks `/cart.js` to confirm its currency, so a run over every collection would ask once per collection | F6 step 4: the run confirms the currency once, at its start, and pins it for every collection; one collection's load still confirms its own. |
 
 ## B13. Milestones (after SRS sign-off)
 

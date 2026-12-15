@@ -1,6 +1,6 @@
 # Store Scan — Store matrix
 
-**Version:** 1.4 · **Date:** 2026-12-15 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+**Version:** 1.5 · **Date:** 2026-12-15 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
 fixtures (DESIGN §13.3) and the live check (§13.7)
 
 Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
@@ -48,6 +48,7 @@ seen, when, and which spikes and flows use it.
 | 13 | Right-to-left / Unicode store | `originals.co.il`, `ohpolly.ae/ar` | Original's: Hebrew (`he`), ILS, 3,762 products; Oh Polly AE: Arabic (`ar`), AED. Neither sets `dir` on `<html>` (it may be set lower down; see in a browser) | F7, F8, F10 | Confirmed |
 | 14 | Store with zero products | — | None found (but see Findings 4) | F5 (empty catalog) | **Gap** |
 | 15 | Our dev store | aansa-dev | Not checked here | M2 export check | — |
+| 16 | Store listing more than 250 collections | — | None known: the collections live check's stores list 14 and 7 (2026-12-15) | F6 list paging (DESIGN D71) | **Gap** |
 
 Also checked, fitting no row: `www.whitefoxboutique.com` (6,964 products), `www.polywood.com`
 (3,134), `frankandoak.com` (123). Not Shopify stores: `www.nanamica.com` and `kapten-son.com` (no
@@ -131,11 +132,17 @@ sites in a browser — rows 1, 1b, 2, 2b, 3, 6, 7, 9, 10, 12, 13, the Chrome Web
 4/10 — the Storefront API way on both, the sitemap way in full on row 1 and to its question on
 row 4/10. Results: `docs/qa/m2-fallback-live.md`.
 
+**Live check, 2026-12-15:** M2 slice D's collections (`npm run live:collections`) on rows 1 and
+4/10 — each list, three collections per store and the store's collections sitemap. Results:
+`docs/qa/m2-collections-live.md`.
+
 ## Not covered by this run
 
 - **Gaps 5, 14** (250+ variants, zero products): no public store found. Each can be made on a
   development store we own. Gap 6 is filled by our development store (row 6).
 - **Row 8** needs a browser to tell a real challenge from a refusal of scripts.
+- **Gap 16** (more than 250 collections): added after the collections live check (DESIGN V269);
+  no store checked for it yet, so the list's paging past page 1 has run only on test data.
 - **Gap 11** (Buy Button): found in M1 slice B, 2026-12-11 — the listed page was Shopify's
   documentation, not a site that embeds the button. Needs a public site that does (SRS R223).
 - **Image checks (R190):** reading `/cdn/shop/…` images without access, and which CDN request
