@@ -125,6 +125,8 @@ export const STRINGS = {
     confirm: 'Delete every saved store and profile? This can’t be undone.',
     confirmDelete: 'Delete',
     cancel: 'Cancel',
+    deleting: 'Deleting…',
+    waiting: 'Waiting for a running scan or export to finish, then deleting…',
     deleted: 'History deleted.',
     failed: 'History couldn’t be changed. Try again.',
     uninstall: 'Uninstalling Store Scan deletes all history.',

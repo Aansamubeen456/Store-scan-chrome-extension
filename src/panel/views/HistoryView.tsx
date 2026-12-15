@@ -2,9 +2,10 @@
 // are saved, and deleting all history. Export, import and deleting one store come with the History
 // screen (M6).
 import { useCallback, useEffect, useState } from 'react';
+import { deleteAllHistory } from '../../app/history';
 import { followSettings, readSettings, writeSetting } from '../../app/settings';
 import type { StoreScanDb } from '../../db/open';
-import { countStores, deleteAllHistory } from '../../db/profiles';
+import { countStores } from '../../db/profiles';
 import { STRINGS } from '../../shared/strings';
 
 export function HistoryView({ db }: { db: StoreScanDb }) {
@@ -31,7 +32,10 @@ export function HistoryView({ db }: { db: StoreScanDb }) {
 
   const deleteAll = (): void => {
     setConfirming(false);
-    deleteAllHistory(db).then(
+    setNote(STRINGS.history.deleting);
+    deleteAllHistory(db, Date.now, ({ waiting }) =>
+      setNote(waiting ? STRINGS.history.waiting : STRINGS.history.deleting),
+    ).then(
       () => {
         setCount(0);
         setNote(STRINGS.history.deleted);

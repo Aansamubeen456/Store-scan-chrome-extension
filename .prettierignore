@@ -9,3 +9,5 @@ docs/
 package-lock.json
 # A store home page byte for byte as Shopify writes it: JSON, not JavaScript (SRS F2 fallback).
 tests/e2e/pages/home.html
+# Files copied from the upload tool: checked by hash, never reformatted (DESIGN §8.5, V206).
+vendor/

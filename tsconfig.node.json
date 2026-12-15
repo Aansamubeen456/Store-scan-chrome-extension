@@ -9,6 +9,7 @@
   "include": [
     "scripts",
     "tests/unit",
+    "tests/browser",
     "tests/e2e",
     "tests/live",
     "vite.config.ts",

@@ -1,9 +1,8 @@
 // Panel start-up tasks (docs/DESIGN.md §4.6, D30, D42), each time a panel opens. Every step is safe
 // to run twice, so two windows opening at once do no harm.
 //
-// Built in M1: step 1 (settings upgrade, database open or upgrade), step 2 (seeding the bundled
-// theme list) and step 4 (clean-up, for the data M1 keeps). Step 3 (pausing orphaned jobs) comes
-// with the job engine in M2 (SRS R220) — no job exists before then.
+// Step 1 (settings upgrade, database open or upgrade), step 2 (seeding the bundled theme list),
+// step 3 (pausing the jobs of a closed panel, M2) and step 4 (clean-up).
 import type { FingerprintList } from '../core/fingerprints/list';
 import { addDiagnostic, pruneDiagnostics } from '../db/diagnostics';
 import { openForStartup, type StoreScanDb } from '../db/open';
@@ -21,6 +20,8 @@ import {
 import { errorName } from '../shared/diagnostics';
 import { CLEANUP_INTERVAL_MS } from '../shared/limits';
 import { activeFingerprints } from './fingerprints';
+import { cleanUpSavedData } from './history';
+import { pauseOrphanedJobs } from './jobs';
 import { followSettings, readSettings, upgradeSettings } from './settings';
 
 export type StartupState =
@@ -108,6 +109,13 @@ async function runStartup(onState: (state: StartupState) => void): Promise<Start
   // Step 2: the bundled theme list, unless a copy at least as new is stored.
   const fingerprints = await activeFingerprints(db);
 
+  // Step 3: a job left running by a closed or crashed panel is paused, and offers Resume.
+  try {
+    await pauseOrphanedJobs(db, Date.now());
+  } catch (error) {
+    logDiagnostic({ area: 'startup', code: 'jobs.startup-failed', detail: errorName(error) });
+  }
+
   // Step 4: clean-up, at most once an hour; never blocks the panel.
   void cleanUp(db);
 
@@ -119,8 +127,9 @@ function attachWriter(db: StoreScanDb, enabled: boolean): void {
 }
 
 /**
- * Clean-up (§7.4) for what M1 stores: the diagnostics age limit. Held under the browser lock
- * `cleanup`, taken only if free, so two windows never clean up at once.
+ * Clean-up (§7.4): the diagnostics age limit, deletes left unfinished, data kept while history was
+ * off and now expired, finished jobs past their window. Held under the browser lock `cleanup`,
+ * taken only if free, so two windows never clean up at once.
  */
 async function cleanUp(db: StoreScanDb): Promise<void> {
   try {
@@ -130,6 +139,7 @@ async function cleanUp(db: StoreScanDb): Promise<void> {
     await navigator.locks.request('cleanup', { ifAvailable: true }, async (lock) => {
       if (lock === null) return;
       await pruneDiagnostics(db, now);
+      await cleanUpSavedData(db, now);
       await writeSessionNumber(CLEANUP_KEY, now);
     });
   } catch (error) {

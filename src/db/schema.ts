@@ -2,6 +2,7 @@
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
 import type { FingerprintList } from '../core/fingerprints/list';
+import type { JobRecord } from '../core/jobs/job';
 import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
 import type { DiagnosticEntry } from '../shared/diagnostics';
 
@@ -41,8 +42,11 @@ export interface ProfileSnapshotRow {
   finishedAt: number;
   /** The latest visit that found the same profile: an unchanged visit adds no snapshot. */
   lastSeenAt: number;
-  status: 'complete';
+  /** `deleting`: a delete has started; hidden everywhere from then on (§7.2). */
+  status: 'complete' | 'deleting';
   pinned: 0;
+  /** Set only on data kept while history is off: gone on read after this time (D44). */
+  deleteAfter?: number;
   profile: StoreProfile;
   /** The theme list in use when this snapshot was made (F15); labels are worked out when shown. */
   fingerprintVersion: number;
@@ -58,9 +62,18 @@ export interface FingerprintRow {
   storedAt: number;
 }
 
-/** Catalog and collection snapshots arrive with M2. */
-export type SnapshotRow =
-  ProfileSnapshotRow | (LaterRow & { id: string; kind: 'catalog' | 'collection' });
+/** Catalog and collection snapshots: their full shape comes with M2's catalog load. */
+export interface CatalogSnapshotRow extends LaterRow {
+  id: string;
+  storeKey: string;
+  kind: 'catalog' | 'collection';
+  status: 'in-progress' | 'complete' | 'incomplete' | 'deleting';
+  finishedAt: number;
+  pinned: 0 | 1;
+  deleteAfter?: number;
+}
+
+export type SnapshotRow = ProfileSnapshotRow | CatalogSnapshotRow;
 
 export interface StoreScanDB extends DBSchema {
   stores: {
@@ -77,7 +90,7 @@ export interface StoreScanDB extends DBSchema {
   productRecords: { key: string; value: LaterRow & { hash: string } };
   snapshotProducts: {
     key: [string, string];
-    value: LaterRow & { snapshotId: string; productId: string };
+    value: LaterRow & { snapshotId: string; productId: string; hash: string };
     indexes: { hash: string; snapshotFetchIndex: [string, number] };
   };
   collections: { key: [string, string]; value: LaterRow };
@@ -88,12 +101,12 @@ export interface StoreScanDB extends DBSchema {
   };
   jobs: {
     key: string;
-    value: LaterRow & { id: string };
+    value: JobRecord;
     indexes: { state: string; storeKey: string };
   };
   jobItems: {
     key: [string, number];
-    value: LaterRow;
+    value: LaterRow & { jobId: string; seq: number };
     indexes: { jobPart: [string, number]; jobStatus: [string, string] };
   };
   hostGrants: { key: string; value: LaterRow & { origin: string } };

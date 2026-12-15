@@ -60,6 +60,8 @@ export default defineConfig([
       'test-results/',
       'playwright-report/',
       'fixtures/raw/',
+      // Files copied from the upload tool: checked by hash, never edited (DESIGN §8.5, V206).
+      'vendor/',
       'keys/',
       'docs/',
       // M0.5 spike harness: throwaway plain JS, outside the product's layers (docs/spikes.md).

@@ -1,8 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { build, defineConfig, type Plugin } from 'vite';
 import { buildManifest, type Manifest } from './scripts/manifest.ts';
+import { packageOf, readNotice, renderNotices, type Notice } from './scripts/notices.ts';
 import { PAGE_SCRIPTS, pageScriptConfig } from './vite.inject.config.ts';
 
 const fromRoot = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -18,6 +20,39 @@ function manifest(): Plugin {
         type: 'asset',
         fileName: 'manifest.json',
         source: `${JSON.stringify(buildManifest(source, pkg.version), null, 2)}\n`,
+      });
+    },
+  };
+}
+
+/**
+ * Writes THIRD_PARTY_NOTICES.txt for every npm package whose code is in the build, and fails the
+ * build on a licence outside the allowed list (§2, §14.1, D31).
+ */
+function licenceNotices(): Plugin {
+  return {
+    name: 'storescan-licence-notices',
+    generateBundle(_options, bundle) {
+      const packages = new Set<string>();
+      for (const output of Object.values(bundle)) {
+        if (output.type !== 'chunk') continue;
+        for (const id of output.moduleIds) {
+          const name = packageOf(id);
+          if (name !== null) packages.add(name);
+        }
+      }
+      const notices: Notice[] = [];
+      const refused: string[] = [];
+      for (const name of packages) {
+        const result = readNotice(join(fromRoot('node_modules'), name));
+        if (result.kind === 'ok') notices.push(result.notice);
+        else refused.push(result.reason);
+      }
+      if (refused.length > 0) this.error(`Licence check failed:\n${refused.join('\n')}`);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'THIRD_PARTY_NOTICES.txt',
+        source: renderNotices(notices),
       });
     },
   };
@@ -47,7 +82,7 @@ export default defineConfig({
   // the path the manifest's side_panel.default_path names.
   root: fromRoot('src'),
   publicDir: fromRoot('public'),
-  plugins: [react(), manifest(), pageScripts()],
+  plugins: [react(), manifest(), licenceNotices(), pageScripts()],
   build: {
     outDir: fromRoot('dist'),
     emptyOutDir: true,

@@ -11,6 +11,7 @@ release/
 coverage/
 test-results/
 playwright-report/
+.vitest/
 
 # Raw store recordings: other businesses' content; only trimmed fixtures are kept (§13.3)
 fixtures/raw/

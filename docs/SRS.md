@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.15 · **Date:** 2026-12-14 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.17 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -10,7 +10,8 @@ spike 16 (R198–R201); v1.7 applies the store matrix (R202–R207); v1.8 applie
 applies what M1 slice C found while building the store check (R229–R232); v1.13 applies what M1
 slice D found while building the store profile (R233–R238); v1.14 applies what M1 slice E
 found while building theme detection (R239–R243); v1.15 applies M1's live acceptance check
-(R244–R247, `docs/qa/m1-acceptance.md`).
+(R244–R247, `docs/qa/m1-acceptance.md`); v1.16 sets M2's scope (R248–R251); v1.17 applies what
+M2 slice A found while building the job engine (R252–R254).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -18,7 +19,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -407,7 +408,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      running → paused → completed | completed_with_gaps | failed | cancelled.
   6. **Resume window:** a paused scan can resume within 24 h. After that only "Start fresh" is
      offered — old and new pages mixed would describe a store that never existed. The report shows
-     the scan's start and finish time.
+     the scan's start and finish time. A scan paused by an older Store Scan, whose saved place this
+     version no longer reads, ends the same way: only "Start fresh", its pages kept and labelled.
+     One paused by a newer Store Scan is left as it is (R252).
   7. **Verify completeness (optional, a few requests):** compare our product handles with the
      product sitemap (`sitemap_products_N.xml`). List "possibly missed: N" and offer to fetch them
      one by one. This catches products skipped when pages shifted mid-scan, which dedupe can't.
@@ -550,10 +553,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      single-variant products; exactly one barcode column (Shopify fails a file with both `Barcode`
      and `Barcodes` — from upload tool's column notes). UTF-8, LF line endings, no BOM.
      **Source of truth for headers and value formats:** Shopify's docs table, its 61-column sample
-     template and the legacy names disagree (e.g. "Barcodes" vs "Variant Barcodes"). So in M0 we
+     template and the legacy names disagree (e.g. "Barcodes" vs "Variant Barcodes"). So we
      **export a real CSV from aansa-dev and lock both the headers and the value formats to it**
      (true/false spelling, weight values, status values, option and tag separators), cross-checked
-     with upload tool `columns.ts`.
+     with upload tool `columns.ts`. Not made in M0: it is made at the start of M2's export work,
+  before the CSV writer (R251).
      **Row order:** one product's rows are always together and in Shopify's order — product row,
      further variant rows, then extra image rows. Never re-sorted (Shopify separates image rows
      from their product if a file is sorted).
@@ -615,7 +619,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   extension too:** the upload tool's own validator (`packages/core`) runs before download, so the
   user sees the same errors (checked in DESIGN.md D11).
 - **Acceptance:** re-importing an export into a dev store recreates the same titles, handles,
-  options, variants, prices and images (verified on aansa-dev in M2); an export from incomplete
+  options, variants, prices and images (verified on a development store we own in M2, R248); an export from incomplete
   data is impossible without "Export anyway"; `report.txt` lists every warning the dialog showed.
 
 ### F9 — Product images (from catalog)
@@ -937,7 +941,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **History:** saved stores list (local). A setting **"Keep a history of stores I open"** (on by
   default, local only). The user can delete one store with all its data, or all history. History
   can be **exported and imported** as a backup; Settings warns that **uninstalling the extension
-  deletes all history**.
+  deletes all history**. **Deleting all history** deletes what existed when the user confirmed: a
+  running scan or export finishes first, and the panel says it is waiting; paused or queued jobs
+  on the deleted data are cancelled (R253).
 - **History off:** nothing is added to the stores list and no profile or catalog snapshots are
   kept. Loaded catalog data is **no longer used 24 h after its last use**, and is deleted the next
   time Store Scan opens — long enough to finish, export and resume a job (F5's resume window).
@@ -1074,10 +1080,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   "Status: Active — products go live when imported"; a lowered threshold isn't a warning, a
   raised risk is.
 - **Jobs keep their settings:** a job uses the settings it started with, also when resumed; its
-  report lists them. Changes apply to the next job.
+  report lists them. Changes apply to the next job, with one exception: a **lowered** request
+  limit applies to running jobs at once, because it only makes them gentler; a raised one waits
+  for the next job (R254).
 - **Acceptance:** no setting or imported file can raise a request limit above the hard limit; an
   imported file with out-of-range values ends up within range; a running job's settings never
-  change mid-job; settings never appear in `chrome.storage.sync`.
+  change mid-job, except that a lowered request limit takes effect at once; settings never appear
+  in `chrome.storage.sync`.
 
 ### F15 — Fingerprint DB update
 - Bundled JSON (versioned) with two lists: **apps** (F4) and **themes** (F3: Theme Store id →
@@ -1234,9 +1243,15 @@ max 1 MB, 7 days.
   any access, and needn't pause when the click's access ends (DESIGN §12.3).
   → **Yes on all 25 online stores in the store matrix**; DESIGN §12.3 applies it (R202).
 - **Fixtures:** recorded JSON/HTML responses per store type → offline contract tests per adapter.
+  Recorded fixtures are **scrubbed** before they are written (R250): titles, descriptions and
+  other text, vendors, tags and image links are replaced with made-up values, keeping the JSON
+  shape, the field types and the formats of ids and prices. Raw answers are never written to
+  disk: they are other businesses' content.
 - **Export check:** every Shopify CSV fixture passes `shopify-upload-tool` `validate` (and the
   in-extension validator); headers and value formats match the locked aansa-dev sample
-  export byte for byte; one full re-import into aansa-dev per milestone that touches export.
+  export byte for byte; one full re-import into a development store we own per milestone that
+  touches export (R248). The analysis CSV and JSON can't be imported into Shopify: automated
+  read-back tests check them.
 - **Privacy check:** automated test that the extension makes no request outside the allowed set.
 - **Manual QA script** per flow, run in a clean Chrome profile — including our ZIPs opened in
   7-Zip and with Windows' "Extract all" (R201).
@@ -1492,19 +1507,26 @@ max 1 MB, 7 days.
 | R245 | M1 live acceptance check: "Renamed copy" showed on all 5 of the 9 online stores whose `schema_name` our list doesn't hold, among them themes named for the store itself (Francfranc's, Princess Polly's) | F3 labels: "Renamed copy" only when our list holds that `schema_name`. A copy of a theme sold outside the Theme Store (Turbo on Original's) is no longer named one either. |
 | R246 | M1 live acceptance check: the closed development store answered `/meta.json` with 200 JSON and its details, not the 401 B5 assumed, so a theme's password page would have shown S3 | B5 S5 and F1 step 2b: the password page decides S5 before any request; nothing is kept for the next page; no catalog load starts on S5. DESIGN D69. |
 | R247 | M1 live acceptance check: matrix row 6 was a gap | B11: the password-protected store is our development store (`docs/MATRIX.md` row 6). |
+| R248 | M2 planning: our development store is password-protected, so Store Scan rightly won't scan it (S5); and only the Shopify CSV can be imported into Shopify | B13 M2 "done when", B11 and F8 acceptance: the Shopify CSV passes the upload tool's validator and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests. The round trip's source store is chosen before M2's sign-off. |
+| R249 | M2 planning: F7's stats panel and F7b aren't in F7's acceptance, and M6 already lists "stats"; M6 listed XLSX, which F8 puts in v1.1; a folder you choose is F11 (M4) | B13: the stats panel and F7b bestsellers move to M6; XLSX leaves M6 (v1.1, F8); M2's exports go to Downloads; F5's barcode and weight enrichment stays in M2. |
+| R250 | M2 planning: recorded fixtures would put other businesses' text and image links in our repository | B11: recorded fixtures are scrubbed before they are written; raw answers never reach the disk (DESIGN §13.3). |
+| R251 | M2 planning: the sample CSV from aansa-dev (M0) was never made | B13 M0 and F8: it is made at the start of M2's export work, before the CSV writer. |
+| R252 | M2 slice A: resuming a job paused under an older version had no rule (R220) | F5 step 6: a scan whose saved place is in an older format ends with gaps, "Start fresh" only, its pages kept and labelled; one saved by a newer version is left untouched (DESIGN D70). |
+| R253 | M2 slice A: "Delete all history" said nothing about jobs | F13: it deletes what existed when the user confirmed; a running scan or export finishes first and the panel says so; paused or queued jobs on that data are cancelled (DESIGN §7.2). |
+| R254 | M2 slice A: a lowered request limit waited for the next job, though lowering only makes a job gentler | F14: a lowered request limit applies to running jobs at once; a raised one waits for the next job. Its acceptance says so (DESIGN §5.4). |
 
 ## B13. Milestones (after SRS sign-off)
 
 | M | Deliverable | Done when |
 |---|---|---|
-| M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats) | User approves |
+| M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats; not made in M0, so made at the start of M2's export work, R251) | User approves |
 | M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
 | M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), a History section in the panel with the setting, the number of saved stores and "Delete all history" (deleting one store, the stores list, export and import come with M6's History screen, R238), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
-| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, F6 collections, F7 browser, F8 CSV/JSON export | Exports validate + re-import on aansa-dev |
+| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, with its barcode and weight enrichment; F6 collections; F7 browser (its stats panel and F7b bestsellers move to M6, R249); F8 CSV/JSON export to Downloads (a folder you choose comes with F11 in M4, R249) | The Shopify CSV passes the upload tool's validator (the copied `validateFile` and its own `validate` command) and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests (R248) |
 | M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
 | M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |
-| M6 | F13 snapshots/diff, stats, XLSX, polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
+| M6 | F13 snapshots/diff, F7's stats panel and F7b bestsellers (R249), polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
 
 **M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
 the answer). Answers so far, with their evidence: `docs/spikes.md` (runs 1–8, 2026-12-10 and 11;

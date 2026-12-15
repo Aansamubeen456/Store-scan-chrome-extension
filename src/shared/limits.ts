@@ -91,3 +91,12 @@ export const FINGERPRINT_THEMES_MAX = 2_000;
 export const FINGERPRINT_TEXT_MAX = 200;
 /** "Update available" only while our entry is this fresh (SRS F3). */
 export const THEME_ENTRY_FRESH_MS = 60 * 24 * 60 * 60 * 1000;
+
+/** §5.3, SRS F5 step 6: catalog-type jobs resume within this long of their last checkpoint. */
+export const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** §5.1: messages a job record keeps; every error is still counted by its reason. */
+export const JOB_ERRORS_KEPT = 50;
+
+/** §7.2: rows removed per transaction when a snapshot is deleted. */
+export const DELETE_CHUNK_ROWS = 500;

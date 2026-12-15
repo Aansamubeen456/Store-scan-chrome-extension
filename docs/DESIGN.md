@@ -1,16 +1,16 @@
 # Store Scan — Technical Design
 
-**Version:** 1.15 · **Date:** 2026-12-14 · **Implements:** SRS v1.15
+**Version:** 1.17 · **Date:** 2026-12-15 · **Implements:** SRS v1.17
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D69 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D70 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
-V199–V201, and M1 reached in V202 (`docs/qa/m1-side-panel.md`).
+V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, and M2 slice A in V208–V221.
 
 ---
 
@@ -51,7 +51,7 @@ Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are p
 | Lint and format | ESLint with `@eslint/js` (its recommended rules, a separate package since ESLint 9), Prettier | 10.15.0 + 10.0.1 / 3.10.1 (same as the upload tool) | MIT | — |
 | Lint rules | `typescript-eslint`; `eslint-plugin-react-hooks` | 8.73.0 (same as the upload tool); 7.1.1 | MIT | — |
 | React in Vite | `@vitejs/plugin-react` (JSX; fast refresh only in `dev:ui`, §14.2) | 6.3.1 | MIT | D2 |
-| Browser tests | Vitest's Playwright provider package (name as in Vitest 5's docs) | pinned when browser tests start | MIT | D23 |
+| Browser tests | `@vitest/browser-playwright`, Vitest's Playwright provider (tests only, nothing ships) | 5.1.0 (same as Vitest) | MIT | D23 |
 | Chrome API types | `@types/chrome` (types only, nothing ships) | 0.3.10 | MIT | — |
 | React and Node types | `@types/react`, `@types/react-dom`, `@types/node` (types only, nothing ships) | 19.3.3, 19.3.0, 22.20.5 (Node types same as the upload tool) | MIT | — |
 | Accessibility checks | `@axe-core/playwright` (tests only, nothing ships, §13.9) | 4.14.1, with axe-core 4.14.1 (checked on npm 2026-12-14) | MPL-2.0 | D60 |
@@ -403,7 +403,9 @@ blob-URL workers.
      failed write leaves the bundled copy in use for this panel; a bundled copy that fails its own
      checks is never used, so no theme gets an official name. Both go to diagnostics (§11.7).
   3. Mark any `running` job whose `job:<id>` lock nobody holds as **paused** (§5.2) and offer
-     Resume.
+     Resume; then end every paused job that can no longer resume — past its window, or saved in
+     an older cursor format (§5.3). A failure is logged (`jobs.startup-failed`, §11.7) and
+     start-up goes on; the next start-up tries again.
   4. Clean-up, at most once an hour (§7.4), including deletes left unfinished (§7.2).
 
   Each step is safe to run twice, so two windows opening at once do no harm. Settings need no
@@ -418,9 +420,10 @@ The job engine lives in `src/app/` (D27): it uses `core` for the logic, `db` for
 ### 5.1 Job record (IndexedDB `jobs`)
 
 `{id, type, storeKey, scope, state, stateReason?, progress {done, total?, unit}, cursor (per
-type), errorSummary {countsByReason, first50[]}, settings (copy pinned at start, F14), owner
-{windowId} (for display only — ownership itself is a lock, §5.2), snapshotId?, createdAt,
-startedAt, finishedAt?, lastUsedAt}`
+type, with its format number v, D70), errorSummary {countsByReason, first50[]}, settings (copy
+pinned at start, F14), owner {windowId} (for display only — ownership itself is a lock, §5.2),
+snapshotId?, extensionVersion (the release that started it), createdAt, startedAt?,
+checkpointAt? (the last checkpoint, §5.3), finishedAt?, lastUsedAt}`
 
 - **Errors don't pile up in the job record** (a 25,000-image job could fail thousands of items).
   Each item's result lives with the item (`jobItems`, §7.2, or the catalog's page records); the
@@ -468,9 +471,12 @@ timer throttling can break `[confirm in M2]`.
 - **Starting a job:** take `job:<id>`, then (if heavy) `heavy:<storeKey>`, then a free heavy
   slot, then (if it reads or writes a snapshot) `snapshot:<snapshotId>`, each with `ifAvailable`. If any is taken, release what was taken and queue the job (§5.7)
   — taking them in a fixed order means two panels can never block each other forever.
-- **Detecting a closed panel** (P7): at start-up (§4.6) a panel lists the held locks
-  (`navigator.locks.query()`). A job whose state is `running` but whose `job:<id>` lock nobody
-  holds was left by a closed or crashed panel → **paused** ("Paused — the panel was closed").
+- **Detecting a closed panel** (P7): at start-up (§4.6), for each job whose state is `running`,
+  the panel tries to take its `job:<id>` lock with `ifAvailable`. If it gets the lock, nobody is
+  running the job: a closed or crashed panel left it → **paused** ("Paused — the panel was
+  closed"), written while the lock is held. Listing the held locks (`navigator.locks.query()`)
+  and writing afterwards was rejected: another window could start the job between the two steps
+  and see it marked paused while it runs (V208).
   Reopening the panel in the same window therefore works at once; another window that really is
   running the job still holds the lock and is shown as "Running in another window".
 - **Request slots:** a request takes one of its host's slot locks below the limiter's current
@@ -486,7 +492,18 @@ timer throttling can break `[confirm in M2]`.
   completed. **The data and the cursor are written in one IndexedDB transaction,** so a crash never
   leaves the cursor ahead of the data.
 - Resume windows come from the SRS: catalog-type jobs within 24 h of their last checkpoint (F5
-  step 6); image jobs from the last finished part (F9); everything else restarts.
+  step 6); image jobs from the last finished part (F9); everything else restarts. A job paused
+  before its first checkpoint counts from its start. **The window is checked when jobs are
+  read** — at start-up (§4.6, step 3) and on a Resume click — never by a timer (no `alarms`, B9),
+  like expired data (D44): a paused job found past it becomes `completed_with_gaps`, "Not resumed
+  in time" (V209).
+- **Cursor formats** (D70, SRS R252): each job type's cursor carries a format number `v`
+  (`CURSOR_VERSIONS` in `core/jobs/job.ts`), raised whenever a release changes what the cursor
+  means. On resume, a cursor in a **newer** format is left untouched, for every job type ("Made by
+  a newer Store Scan", like D62). One in an **older** format ends the job as
+  `completed_with_gaps` (reason `older-version`): only "Start fresh" is offered and the partial
+  data stays, labelled. Job types that start again anyway (exports, comparisons, screenshots, and
+  the short jobs that re-run) ignore an older cursor (V210).
 
 ### 5.4 Requests and limiters
 
@@ -516,6 +533,11 @@ these same limits (§9.8).
 
   - **Growth:** +1 after 20 successes in a row, up to the user's setting (never above the hard
     maximum).
+  - **The user's setting while jobs run** (F14, SRS R254): a host's ceiling is the lowest of the
+    current setting and the settings pinned by the jobs running on that host. So a lowered
+    setting applies at once — the target drops to it, and slots above it free as their requests
+    finish — while a raised one waits until the jobs started before the change have finished
+    (V220).
   - **429:** wait for `Retry-After` (seconds or an HTTP date; 60 s if missing), then halve
     (minimum 1). The wait and the new target are shared with every window (§5.2).
   - **Long waits pause the job** instead of holding it open (F5 "repeated 429"): a `Retry-After`
@@ -604,25 +626,38 @@ these same limits (§9.8).
 | paused → running | Resume click; or by itself, only while the same panel is open: back online, or a store's wait is over (once, §5.4) |
 | running → completed | All work done, nothing missing |
 | running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
-| paused → completed_with_gaps | Not resumed within its window (24 h for catalog-type jobs, F5 step 6): "Not resumed in time". Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
+| paused → completed_with_gaps | Not resumed within its window (24 h from the last checkpoint for catalog-type jobs, F5 step 6): "Not resumed in time"; or saved in an older cursor format (§5.3, D70). Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
 | running → failed | **Nothing usable was saved** — e.g. the first page refused, S5/S6 at the start, an error that can't be retried |
-| queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7) |
+| queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7); a queued or paused job whose data "Delete all history" removed (§7.2) |
 
 - **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
   stays, marked incomplete, and the export gate (F8 "Export anyway") applies. The user can delete
   it.
 - `stateReason` holds the cause in plain words; the report and the jobs list show it.
+- **An unexpected error** in a running job (a fault in our code, not a store's answer) never
+  leaves it `running`: it ends `completed_with_gaps` ("Finished with gaps") if a checkpoint was
+  written, else `failed` ("Nothing was saved") (V211).
 
 ### 5.7 Queue
 
-- Jobs wait in the order they were started (first in, first out, per panel).
+- Waiting jobs are tried in the order they were started (per panel), but a job whose locks are
+  free is never held back by an earlier one that is still blocked — a light job doesn't wait
+  behind a heavy job on another store (V213).
 - **While the panel is open,** a queued job starts by itself when its locks free up — unless it
   needs a site permission it doesn't have: then it shows "Ready — press Start", because only a
   click lets Chrome ask (F11).
 - **After the panel is reopened, nothing starts by itself.** Queued and paused jobs wait for a
   Start or Resume click, which also lets Chrome show any permission prompt (F11 "the Resume click
   allows it").
-- Panels learn that a lock freed up from a `BroadcastChannel` message ("jobs changed").
+- Panels learn that a lock freed up from a `BroadcastChannel` message ("jobs changed", channel
+  `storescan:jobs`), sent after every state change. A finishing job sends it only once Chrome has
+  really freed its locks (the lock request's own promise has settled, `HeldLock.freed()`): told
+  sooner, a waiting job could find them still taken and miss its turn (V221).
+- **A message heard while the queue is being tried** makes the panel try the queue again before
+  it stops, because the lock may have freed after its job's turn (V221).
+- **A pause or cancel from another window stops the run at once:** on that message each panel
+  re-reads its running jobs and stops any whose record is no longer `running`; a checkpoint after
+  the change writes nothing (V212).
 
 ## 6. Shopify readers (adapters)
 
@@ -893,10 +928,12 @@ What we do:
   A delete cut off halfway (panel closed, crash) is finished by the next start-up's clean-up
   (§4.6). Deleting a store removes all of its rows this way (F13 acceptance).
 
-  **M1's "Delete all history"** (SRS R238) clears `stores`, `snapshots`, `productRecords`,
-  `snapshotProducts`, `collections` and `memberships` in one transaction: M1 has no jobs and only
-  profile snapshots, so nothing can be reading them. With catalog snapshots (M2) it must use the
-  locked, chunked delete above (V179).
+  **"Delete all history"** (F13, SRS R253) uses the same locked, chunked delete from M2 on
+  (M1's single transaction, V179, is gone). It deletes the snapshots and stores that existed when
+  the user confirmed, one snapshot at a time under its exclusive lock; a snapshot that a running
+  scan or export holds is waited for, and the panel says "Waiting for a running scan or export to
+  finish, then deleting…". Then queued or paused jobs whose snapshot it deleted are cancelled
+  (`data-deleted`, §5.6) (V214).
 
 ### 7.3 Opening and upgrading (F0, D42)
 
@@ -933,12 +970,13 @@ What we do:
 ### 7.4 Clean-up and storage
 
 - Runs when the panel opens, at most once an hour, holding the browser lock `cleanup` (§5.2) so
-  two windows never clean up at once. **It skips any store with a running job** (its
-  `heavy:<storeKey>` or `job:<id>` lock is held). It removes:
+  two windows never clean up at once. **It skips any store with a heavy job running** (its
+  `heavy:<storeKey>` lock is held) **and any snapshot in use** (its `snapshot:<id>` lock can't be
+  taken); both are tried again at the next clean-up. It removes:
   - data kept while history is off, past its `deleteAfter` (24 h after last use, F13);
   - deletes left unfinished (§7.2);
   - diagnostics beyond 1 MB or 7 days;
-  - finished jobs past their resume window.
+  - finished jobs, 24 h after they finished — a finished job has no resume window (V215).
 - **Expired data is gone on read, even before it is deleted** (D44). There is no background timer
   (no `alarms` permission, B9), so data kept while history is off is physically deleted the next
   time a panel opens. Until then, every read in `db/` filters out rows past their `deleteAfter`:
@@ -950,7 +988,7 @@ What we do:
   panel offers clean-up (§5.6).
 - `navigator.storage.estimate()` feeds the "storage used" meter; the panel warns at 80 % (B7).
   With `unlimitedStorage`, its `quota` may describe the whole disk rather than a fixed allowance
-  `[confirm in M1 what it reports]`; the 80 % warning is set from that check.
+  `[confirm in M2 what it reports]`; the 80 % warning is set from that check.
 
 ### 7.5 History export and import (F13)
 
@@ -1045,12 +1083,14 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 
 ### 8.5 Reusing the upload tool's validator (D11)
 
-- **What is copied:** 16 files (3,324 lines) from `shopify-upload-tool/packages/core/src` —
+- **What is copied:** 16 files (3,308 lines by `wc -l`, V206) from `shopify-upload-tool/packages/core/src` —
   `pipeline/validate.ts` and everything it imports (parse, headers, model, normalize, rules,
   findings, fixes, `catalog/types.ts`) — into `vendor/upload-tool-core/`, keeping their folders.
   Nothing from `diff/`, `write/` or `shopify/`: they need Node's crypto module or the network.
 - **CSV parser:** the copied `parse-file.ts` imports `csv-parse/sync`. Vite maps that to
   `csv-parse/browser/esm/sync`, the package's own browser build, so no copied file is edited.
+- **Our tools leave `vendor/` alone:** it is in `.prettierignore` and ESLint's ignores, so
+  `npm run format` can never rewrite a copied file and break its recorded hash (V206).
 - **Never import the upload tool's `index.ts`:** it also loads the diff and write code, which needs
   Node's crypto module.
 - **`SOURCE.json`** records the upload tool commit and a SHA-256 for every copied file.
@@ -1558,8 +1598,8 @@ All of this code lives in `panel/dom/` (D28).
 
 - Exact versions, a committed `package-lock.json`, installs with `npm ci`.
 - `.npmrc` sets `ignore-scripts=true`: no package runs install scripts on our machines.
-  Playwright's browser is installed with an explicit command. `[confirm at M1 that every tool works
-  this way]`
+  Playwright's browser is installed with an explicit command. Every build and test tool works
+  this way (confirmed in M2 slice A, V219).
 - Before any update: read the changelog, look at the size of the change, run every test.
 - **Security advisories** (D64): exact pins mean nothing updates by itself, so a known
   vulnerability would stay forever. `npm audit` runs at every release (§14.4): a **high or
@@ -1584,6 +1624,9 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 - **The app and theme list** (`area: 'startup'`, V189): `fingerprints.bundled-invalid` — the
   bundled copy failed its own checks; `fingerprints.seed-failed` — start-up couldn't store it
   (`detail`: the error's name).
+- **Jobs** (`area: 'startup'`, V216): `jobs.startup-failed` — start-up step 3 (§4.6) couldn't
+  pause a closed panel's jobs or end those that can no longer resume; `detail` is the error's
+  name.
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1725,9 +1768,14 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   `db`, enforced in the Vitest configuration. B8 asks for parsers and exporters; the job engine,
   locks, resume and database code carry as much risk, and branch coverage catches untested
   state changes that line coverage misses. Measured over the unit and browser layers together
-  `[confirm at M1 that Vitest merges coverage from its Node and browser projects]`.
+  `[confirm at M2 that Vitest merges coverage from its Node and browser projects]`.
 - **Every agreed decision and acceptance criterion has a test** or a manual QA script, checked by
   `npm run check:trace` (§13.11).
+- **Two Vitest projects** (V217): `unit` runs in Node with `npm test`, together with
+  `check:trace`; `browser` runs with `npm run test:browser`, headless Chromium through Playwright
+  with `channel: "chromium"`, as the end-to-end tests do. Locally both browser layers run from a
+  normal terminal, because a sandboxed shell can't start Chromium. Their failure screenshots go
+  to `.vitest/`, which git ignores.
 
 ### 13.2 End-to-end details (research, 2026-12-10)
 
@@ -1795,9 +1843,15 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   in CI — **through the same browser route as the live check** (§13.7): a page of the store in
   Playwright's Chromium, so the recordings show what a shopper's browser gets, not the harder
   limits Shopify applies to server requests.
-- **Trimmed** to what tests need (a few products per store, never whole catalogs), because they are
-  other businesses' content. The repository stays private. Raw recordings stay out of git
-  (`fixtures/raw/` is in `.gitignore`).
+- **Trimmed and scrubbed** before anything is written (SRS R250, V203), because they are other
+  businesses' content: a few products per store, never whole catalogs, and the recorder scrubs
+  them in memory. Titles, descriptions, vendors, tags, product types, option values, SKUs and
+  other text become made-up text that keeps what tests need from it — the writing system,
+  invisible and control characters, quotes, line breaks, HTML tags and the rough length. Image
+  links keep their host and path pattern (`cdn.shopify.com/s/files/…`, the store's own
+  `/cdn/shop/…`, protocol-relative `//`) with a made-up store path and file name. The JSON shape,
+  key order, field types and the formats of ids, prices, dates and handles are kept. **Raw answers
+  are never written to disk.** The repository stays private all the same.
 - **Hand-made fixtures** for cases the matrix stores may never show (§6): GraphQL error answers
   (complexity, throttled, refused field, partial data); a store that ignores `page=`; broken XML; a
   sitemap listing another domain; handles containing `?`, `#`, `/` or `..`; ids above 2^53; a
@@ -1813,7 +1867,9 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   with the copied parser and compared with its source data — titles, handles, options, variants,
   prices, image links. Quoting, line-break and part-boundary bugs show up on every run, not only
   at the manual re-import.
-- A real re-import into aansa-dev once per milestone that touches exports (manual, B11).
+- A real re-import into a development store we own once per milestone that touches exports
+  (manual, B11; SRS R248, V207). The analysis CSV and JSON can't be imported into Shopify: the
+  automated read-back above is their check.
 
 ### 13.5 Privacy test (B8, F0, F10)
 
@@ -1962,8 +2018,13 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - `vite.config.ts`: the panel, welcome and offscreen pages (HTML entries); the service worker
   (`sw.js`, an ES module); the workers, which Vite bundles from `new URL(…)`; the manifest, copied with the version
   from `package.json`; the icons from `public/icons/`.
-- A build step writes `THIRD_PARTY_NOTICES.txt` and fails on a licence outside the allowed list
-  (§2, D31).
+- A build step (`licenceNotices` in `vite.config.ts`, rules in `scripts/notices.ts`) writes
+  `THIRD_PARTY_NOTICES.txt` and fails on a licence outside the allowed list (§2, D31). It lists
+  **every npm package whose code is in the bundle**, from the build's own module list, so a
+  library's dependencies count too (React brings `scheduler`). Each needs a licence file
+  (`LICENSE`, `LICENCE` or `COPYING`); a package without one fails the build. A choice of
+  licences ("A OR B") passes if one of them is allowed; any other expression (AND, WITH) fails
+  until a decision in §15 allows it (V218).
 - `vite.inject.config.ts`: each page script as its own IIFE — one library build per file, no
   shared chunks — turned into a bare expression so the file's result is the script's value (§4.4).
   `vite.config.ts` runs it after its own build, so one `vite build` writes everything (V160).
@@ -2068,11 +2129,11 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - **Upgrade test** (automated, end-to-end): loads the previous release's ZIP — checked against its
   hash in `CHANGELOG.md` — creates history and changes settings, swaps in the new build in the same
   folder, relaunches with the same profile, and checks that everything survived F0's data upgrade
-  `[confirm in M1 that a Playwright profile keeps the extension's data across this swap]`.
+  `[confirm in M2 that a Playwright profile keeps the extension's data across this swap]`.
 - `.gitattributes` with `* text=auto eol=lf` ends the line-ending warnings. CSV exports set their
   own line endings in code.
 - `.gitignore`: `node_modules/`, `dist/`, `release/`, `coverage/`, `test-results/`,
-  `playwright-report/`, `fixtures/raw/`, `keys/`, `*.pem`, `.env*`.
+  `playwright-report/`, `.vitest/`, `fixtures/raw/`, `keys/`, `*.pem`, `.env*`.
 - `git status` is checked before every commit.
 
 ### 14.5 Continuous integration (D63)
@@ -2163,6 +2224,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D67 | The viewing prefix is the page's `Shopify.routes.root` when it has a prefix's shape; otherwise the page address's first segment when it looks like a market or language; otherwise `/` (§6.1) | A page whose `Shopify` object can't be read gives no `routes.root`, yet its address already carries the visitor's market; 3 online stores in the store matrix redirect `/` to a market path for a visitor in Pakistan, and redirects are never followed | Always `/` (redirected on those stores, so nothing read); the page's own address (account or checkout links can carry tokens) | Agreed 2026-12-11 (M1 slice D) |
 | D68 | F3's theme labels are worked out when shown, from the raw `Shopify.theme` a snapshot keeps and the list in use; a snapshot records only `fingerprintVersion` | A list update must never look like a store change (SRS F15), and a label's wording may change between versions | Storing the labels with each snapshot: a list update or new wording would show as a theme change | Agreed 2026-12-14 (M1 slice E) |
 | D69 | The store's password page decides S5 from the probe alone, before any request, and the result isn't kept for its origin | A closed store may still answer `/meta.json` with its details (our development store: 200 JSON while closed, 2026-12-14), so that answer can't tell S5 and must not be read from a closed store; the next page must be checked afresh once the store is unlocked | Asking `/meta.json` and reading S5 from its answer (it said S3); keeping the page's S5 for the origin (an unlocked store would still show S5) | Agreed 2026-12-14 (M1 acceptance, SRS R246) |
+| D70 | Each job type's cursor carries a format number. On resume, an older format ends the job with gaps ("Start fresh" only, partial data kept and labelled); a newer one is left untouched; job types that start again anyway ignore an older cursor | A release may change what a saved place means; reading an old cursor as a new one could skip or repeat pages without saying so (P2). A newer cursor belongs to a release the user went back from (D62) | Converting old cursors (code kept for every old format, each a new way to resume wrongly); deleting the job and its data (loses what was saved) | Agreed 2026-12-15 (M2 slice A, SRS R252) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2246,9 +2308,9 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | The ISOLATED world can read a `blob:` URL the page created, and a ~27 MB base64 message passes over the port | §4.3, §4.4 | M4 |
 | Chrome's cap on one extension message is 64 MiB | §4.3 | M4 |
 | A helper from an older build is detected and stands down after an extension update | §4.4 | M4 |
-| A side panel's Web Locks are released at once when it closes or crashes | §5.2 | M2 |
+| A side panel's Web Locks are released at once when it closes or crashes (measured in M2 slice A for a closed extension page and a removed frame, V219; the real side panel still to check by hand in branded Chrome) | §5.2 | M2, side-panel QA |
 | `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M2 |
-| What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M1 |
+| What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M2 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
 | Width and height can be read from AVIF, HEIC and TIFF file headers before decoding | §9.5 | M4 |
 | Chrome's `createImageBitmap` can't decode SVG (so SVG rasterises in the panel) | §9.5 | M4 |
@@ -2256,14 +2318,12 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Cropping to the content width removes the scrollbar, including macOS overlay scrollbars | §10.2 | M5 |
 | Constructed stylesheets aren't blocked by a strict page CSP, and the ISOLATED world can add one next to the page's own | §10.3 | M5 |
 | A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
-| Every build and test tool works with install scripts off | §11.6 | M1 |
-| An empty `externally_connectable` blocks every other extension | §11.8 | M1 |
-| Vitest merges coverage from its Node and browser projects | §13.1 | M1 |
+| An empty `externally_connectable` blocks every other extension | §11.8 | M6 |
+| Vitest merges coverage from its Node and browser projects | §13.1 | M2 |
 | A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M2 |
-| Which Chromium switches leave a baseline run with zero outside requests | §13.5 | M1 |
 | Panel memory can be read through the DevTools protocol from Playwright | §13.8 | M2 |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
-| A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M1 |
+| A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M2 |
 
 ## 18. Revision log
 
@@ -2474,3 +2534,22 @@ R numbers.
 | V200 | M1 trace check: D44 acts only on data kept while history is off, and no M1 code keeps any; loaded catalogs come in M2 | `docs/trace-milestones.json`: D44 → M2. |
 | V201 | M1 trace check: D60 had no test, and `@axe-core/playwright` wasn't installed | §2: pinned at 4.14.1, with axe-core 4.14.1. §13.9: the welcome page is checked too, and a planted fault shows the check can fail. |
 | V202 | M1's side-panel check passed in branded Chrome 157 (steps 1–15; the optional steps weren't reported), the last item of M1's acceptance | `docs/trace-milestones.json`: reached → M1, so an untagged M1 item now fails `check:trace` (§13.11). |
+| V203 | M2 planning: recorded fixtures would put other businesses' text and image links in our repository (SRS R250) | §13.3: the recorder scrubs answers in memory before writing them; raw answers never reach the disk. |
+| V204 | M2 planning: the build already ships React (MIT) and idb (ISC) without their notices, and M2 adds three more runtime libraries | `docs/trace-milestones.json`: D31 (licence notices and the licence gate) → M2. |
+| V205 | M2 planning: §17 still dated five checks M1; one was answered in V153 | §17: the baseline-switches row closed (V153); the storage quota, install scripts, coverage merge and build-swap checks → M2, with their `[confirm]` tags; the empty `externally_connectable` check → M6, with the Web Store work. |
+| V206 | M2 planning: the copied validator files measure 3,308 lines, not 3,324 (one line per file fewer); and Prettier could rewrite them | §8.5: the count; `vendor/` goes in `.prettierignore` and ESLint's ignores. |
+| V207 | M2 planning: the round trip can't start from our password-protected development store, and only the Shopify CSV can be imported (SRS R248) | §13.4: the re-import is on a development store we own; the read-back tests check the analysis CSV and JSON. |
+| V208 | M2 slice A: listing the held locks and then writing let another window start a job in between and see it marked paused while running | §5.2: start-up takes each running job's `job:<id>` lock with `ifAvailable` and marks the job paused while holding it. |
+| V209 | M2 slice A: nothing said when "Not resumed in time" happens, with no timer to trigger it | §5.3: the window is checked when jobs are read (start-up, Resume click), like D44; a job paused before its first checkpoint counts from its start. §4.6 step 3 ends such jobs. |
+| V210 | M2 slice A: resuming a job paused under an older version had no rule (SRS R220) | D70; §5.1: the record lists the cursor's format number, `extensionVersion` and `checkpointAt`; §5.3: cursor formats; §5.6: the older-format move. SRS R252. |
+| V211 | M2 slice A: an unexpected error in a running job had no end state | §5.6: gaps if a checkpoint was written, else failed; never left running. |
+| V212 | M2 slice A: a pause or cancel from another window was noticed only at the next checkpoint | §5.7: every state change sends "jobs changed" on `storescan:jobs`; each panel stops its runs whose record is no longer running. |
+| V213 | M2 slice A: a strict first-in, first-out queue held a light job behind a blocked heavy job on another store | §5.7: waiting jobs are tried in start order, but one whose locks are free isn't held back. |
+| V214 | M2 slice A: "Delete all history" said nothing about jobs, and §7.2 still described M1's single transaction | §7.2: the locked, chunked delete of what existed at the confirm, waiting for a running scan or export; queued or paused jobs on deleted data are cancelled (`data-deleted`); §5.6's cancelled row. SRS R253. |
+| V215 | M2 slice A: finished jobs have no resume window, and clean-up's skip rule named locks it doesn't need | §7.4: finished jobs go 24 h after they finish; clean-up skips stores with a heavy job running and snapshots in use. |
+| V216 | M2 slice A: start-up step 3 could fail with nothing logged | §11.7: `jobs.startup-failed`; §4.6 step 3: start-up goes on and the next one tries again. |
+| V217 | M2 slice A: the browser test layer needed its provider and a way to run | §2: `@vitest/browser-playwright` 5.1.0 pinned; §13.1: the `unit` and `browser` projects, run locally from a normal terminal; §14.4: `.vitest/` ignored. |
+| V218 | M2 slice A: the licence step had no rule for a library's own dependencies, a missing licence file or licence expressions | §14.1: every package in the bundle is listed; a licence file is required; "A OR B" passes if one is allowed, AND and WITH need a decision. |
+| V219 | M2 slice A: two §17 checks could be answered | §17: lock release measured for a closed extension page and a removed frame, the real side panel left to the side-panel QA; the install-scripts check closed (every tool works with install scripts off), and §11.6's `[confirm]` tag removed. |
+| V220 | M2 slice A: a lowered request limit had to wait for the next job, although lowering only makes jobs gentler (SRS R254) | §5.4: a host's ceiling is the lowest of the current setting and the settings pinned by its running jobs; a lowered setting applies at once, a raised one after the earlier jobs finish. |
+| V221 | M2 slice A: a waiting job could miss its turn: a "jobs changed" message heard while a panel was trying its queue was dropped, and a finishing job announced itself before Chrome had freed its locks | §5.7: the panel tries the queue again after a message heard mid-pass; a finishing job announces only once its locks are freed (`HeldLock.freed()`). |

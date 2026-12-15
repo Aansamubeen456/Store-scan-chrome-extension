@@ -23,6 +23,9 @@ export const DIAGNOSTIC_CODES = [
   // The app and theme list (F15): the bundled copy failed its own checks, or seeding it failed.
   'fingerprints.bundled-invalid',
   'fingerprints.seed-failed',
+  // Start-up step 3 couldn't pause the jobs of a closed panel (docs/DESIGN.md §4.6); `detail` is
+  // the error's name.
+  'jobs.startup-failed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
