@@ -103,6 +103,12 @@ export type JobReason =
   | 'data-deleted'
   /** The store's product list couldn't be read at all (its first page failed). */
   | 'catalog-unavailable'
+  /** A fallback (F5-FB) needs more than 50 requests: it waits for the user's OK. */
+  | 'needs-approval'
+  /** Storefront GraphQL gave no product list (F5-FB (a)). */
+  | 'graphql-unavailable'
+  /** The store's sitemap gave no product addresses (F5-FB (b)). */
+  | 'sitemap-unavailable'
   /** Shopify's answer changed: the reader is off until the panel reopens (§6.7, D41). */
   | 'format-changed'
   | 'finished'

@@ -1,10 +1,17 @@
 // The `productsPage` reader: `/[prefix]products.json?limit=250&page=N` (docs/DESIGN.md §6.1, §6.4;
-// SRS F5). Its converter turns one page into product records (core/catalog/record.ts). Every field
-// is optional except a product's id and handle and a variant's id (§6.7); a value of the wrong type
-// is left out and counted, never corrected (P1); nothing is shortened (D38).
+// SRS F5). Its converter turns one page into product records (core/catalog/record.ts), under the
+// rules every converter shares (`convert.ts`).
 import { PRODUCTS_PAGE_SIZE, VARIANTS_CUT_AT } from '../../shared/limits';
 import type { ImageRecord, OptionRecord, ProductRecord, VariantRecord } from '../catalog/record';
-import { exactId } from '../net/json';
+import {
+  isRecord,
+  list,
+  own,
+  Reader,
+  setIf,
+  type ConvertedProduct,
+  type Warnings,
+} from './convert';
 
 /** The page's address under the job's pinned prefix (§6.4); `prefix` is `/` or `/xx-yy/`. */
 export function productsPageUrl(origin: string, prefix: string, page: number): string {
@@ -14,112 +21,20 @@ export function productsPageUrl(origin: string, prefix: string, page: number): s
   return url.href;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const own = (value: Record<string, unknown>, key: string): unknown =>
-  Object.hasOwn(value, key) ? value[key] : undefined;
-
 /** The shape check (§5.4): JSON with a `products` array. Anything else is "unexpected answer". */
 export function isProductsPage(value: unknown): boolean {
   return isRecord(value) && Array.isArray(own(value, 'products'));
 }
 
-/** Why a value was left out, counted for the job (§6). */
-export type ProductWarning =
-  | 'product-without-id'
-  | 'variant-without-id'
-  | 'price-not-decimal'
-  | 'grams-out-of-range'
-  | 'wrong-type';
-
-export interface ConvertedProduct {
-  record: ProductRecord;
-  /** Exactly 250 variants: Shopify may have cut the rest, without saying so (F5 step 2b). */
-  variantsMayBeCut: boolean;
-}
+export type { ConvertedProduct, ProductWarning } from './convert';
 
 export interface ProductsPage {
   products: ConvertedProduct[];
   /** How many products the page listed, kept or not. */
   listed: number;
-  warnings: Partial<Record<ProductWarning, number>>;
+  warnings: Warnings;
   /** Records were listed but none had an id and a handle: Shopify's format changed (§6.7). */
   formatChanged: boolean;
-}
-
-const DECIMAL = /^-?\d+(\.\d+)?$/;
-
-class Reader {
-  readonly warnings: Partial<Record<ProductWarning, number>> = {};
-
-  warn(kind: ProductWarning): void {
-    this.warnings[kind] = (this.warnings[kind] ?? 0) + 1;
-  }
-
-  /** A string, or left out; another type is counted. */
-  text(value: unknown): string | undefined {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value === 'string') return value;
-    this.warn('wrong-type');
-    return undefined;
-  }
-
-  bool(value: unknown): boolean | undefined {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value === 'boolean') return value;
-    this.warn('wrong-type');
-    return undefined;
-  }
-
-  /** A whole number from 0 up, or left out. */
-  count(value: unknown): number | undefined {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
-    this.warn('wrong-type');
-    return undefined;
-  }
-
-  /** Money stays the exact decimal string (§6); `null` (no compare-at price) is simply absent. */
-  money(value: unknown): string | undefined {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value === 'string' && DECIMAL.test(value)) return value;
-    this.warn('price-not-decimal');
-    return undefined;
-  }
-
-  id(value: unknown): string | undefined {
-    if (value === undefined || value === null) return undefined;
-    const id = exactId(value);
-    if (id === undefined) this.warn('wrong-type');
-    return id;
-  }
-
-  ids(value: unknown): string[] {
-    if (!Array.isArray(value)) return [];
-    return value.flatMap((item: unknown) => {
-      const id = this.id(item);
-      return id === undefined ? [] : [id];
-    });
-  }
-
-  /** Tags arrive as an array; older answers write one comma-separated string. */
-  tags(value: unknown): string[] {
-    if (Array.isArray(value)) {
-      return value.flatMap((tag: unknown) => (typeof tag === 'string' ? [tag] : []));
-    }
-    if (typeof value === 'string') {
-      return value
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter((tag) => tag !== '');
-    }
-    return [];
-  }
-}
-
-function setIf<T extends object, K extends keyof T>(target: T, key: K, value: T[K] | undefined) {
-  if (value !== undefined) target[key] = value;
 }
 
 function readImage(reader: Reader, raw: unknown): ImageRecord | null {
@@ -153,12 +68,7 @@ function readVariant(reader: Reader, raw: unknown): VariantRecord | null {
   setIf(variant, 'price', reader.money(own(raw, 'price')));
   setIf(variant, 'compareAtPrice', reader.money(own(raw, 'compare_at_price')));
   setIf(variant, 'available', reader.bool(own(raw, 'available')));
-  const grams = own(raw, 'grams');
-  if (grams !== undefined && grams !== null) {
-    if (typeof grams === 'number' && Number.isSafeInteger(grams) && grams >= 0) {
-      variant.grams = grams;
-    } else reader.warn('grams-out-of-range');
-  }
+  setIf(variant, 'grams', reader.grams(own(raw, 'grams')));
   setIf(variant, 'requiresShipping', reader.bool(own(raw, 'requires_shipping')));
   setIf(variant, 'taxable', reader.bool(own(raw, 'taxable')));
   setIf(variant, 'position', reader.count(own(raw, 'position')));
@@ -174,13 +84,7 @@ function readOption(reader: Reader, raw: unknown): OptionRecord | null {
   if (!isRecord(raw)) return null;
   const name = reader.text(own(raw, 'name'));
   if (name === undefined) return null;
-  const values = own(raw, 'values');
-  const option: OptionRecord = {
-    name,
-    values: Array.isArray(values)
-      ? values.flatMap((value: unknown) => (typeof value === 'string' ? [value] : []))
-      : [],
-  };
+  const option: OptionRecord = { name, values: reader.strings(own(raw, 'values')) };
   setIf(option, 'position', reader.count(own(raw, 'position')));
   return option;
 }
@@ -193,18 +97,14 @@ function readProduct(reader: Reader, raw: unknown): ConvertedProduct | null {
     reader.warn('product-without-id');
     return null;
   }
-  const list = (key: string): unknown[] => {
-    const value = own(raw, key);
-    return Array.isArray(value) ? (value as unknown[]) : [];
-  };
-  const rawVariants = list('variants');
+  const rawVariants = list(raw, 'variants');
   const record: ProductRecord = {
     id,
     handle,
     tags: reader.tags(own(raw, 'tags')),
-    options: list('options').flatMap((option) => readOption(reader, option) ?? []),
+    options: list(raw, 'options').flatMap((option) => readOption(reader, option) ?? []),
     variants: rawVariants.flatMap((variant) => readVariant(reader, variant) ?? []),
-    images: list('images').flatMap((image) => readImage(reader, image) ?? []),
+    images: list(raw, 'images').flatMap((image) => readImage(reader, image) ?? []),
   };
   setIf(record, 'title', reader.text(own(raw, 'title')));
   setIf(record, 'bodyHtml', reader.text(own(raw, 'body_html')));

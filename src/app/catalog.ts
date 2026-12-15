@@ -11,58 +11,47 @@ import {
   readCatalogCursor,
   settlePage,
   type CatalogCursor,
+  type CatalogReport,
   type CatalogScope,
-  type PageFailure,
+  type FallbackReader,
   type SettledPage,
 } from '../core/catalog/load';
-import { recordHash, type ProductSource } from '../core/catalog/record';
-import { addError, type ErrorSummary, type JobProgress, type JobReason } from '../core/jobs/job';
-import type { Outcome } from '../core/net/limiter';
+import type { ProductSource } from '../core/catalog/record';
+import { addError, type JobReason } from '../core/jobs/job';
 import { storeConcurrency, type Settings } from '../core/settings/schema';
+import type { GraphqlMarket } from '../core/shopify/graphql';
 import { isRoot } from '../core/shopify/prefix';
-import {
-  cartCurrency,
-  cartUrl,
-  isCartAnswer,
-  isProductsPage,
-  productsPageUrl,
-  readProductsPage,
-} from '../core/shopify/products';
-import {
-  CATALOG_PAGE_STORES,
-  getCatalogSnapshot,
-  SnapshotGone,
-  snapshotProductIds,
-  writeCatalogPage,
-  type CatalogPageWrite,
-} from '../db/catalog';
-import type { StoreScanDb } from '../db/open';
-import type { CatalogSnapshotRow, ProductRecordRow, SnapshotProductRow } from '../db/schema';
-import { logDiagnostic } from '../platform/diagnostics';
+import { isProductsPage, productsPageUrl, readProductsPage } from '../core/shopify/products';
 import { whenOnline } from '../platform/online';
-import { RESUME_WINDOW_MS, STORE_REQUESTS_MAX } from '../shared/limits';
+import { STORE_REQUESTS_MAX } from '../shared/limits';
+import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
-import { pinStoreCeiling, storeRequest, type StoreRequestOptions } from './net';
+import { pinStoreCeiling } from './net';
+import { PAUSED, SnapshotLoad, turnReaderOff, type CatalogDeps, type Step } from './snapshot-load';
 
-const SOURCE: ProductSource = 'products.json';
+export type { CatalogDeps } from './snapshot-load';
+export { isProductsReaderOff, isReaderOff } from './snapshot-load';
 
-export interface CatalogDeps {
-  db: StoreScanDb;
-  /** The panel's record of the click's store access (§12.3). */
-  access: { hasEnded(origin: string): boolean };
-  extensionVersion: string;
-  /** Tests pass their own; the panel's is `storeRequest`. */
-  request?: (url: string, options: StoreRequestOptions) => Promise<Outcome>;
-  pinCeiling?: (host: string, ceiling: number) => () => void;
-  now?: () => number;
-  /** A run paused itself: the panel may resume it once by itself (§5.6). */
-  onSelfPause?(jobId: string, reason: JobReason, until: number | null): void;
+const READERS: readonly FallbackReader[] = ['storefront-graphql', 'sitemap'];
+
+/** `@inContext`'s values, checked again: they come back from the database (§6.3). */
+function readMarket(value: unknown): GraphqlMarket | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { country, language } = value as Record<string, unknown>;
+  if (typeof country !== 'string' || !/^[A-Z]{2}$/.test(country)) return null;
+  if (
+    language !== null &&
+    (typeof language !== 'string' || !/^[A-Z]{2,3}(_[A-Z]{2})?$/.test(language))
+  ) {
+    return null;
+  }
+  return { country, language };
 }
 
 /** A job's scope as saved, checked before use: it comes back from the database. */
 export function readCatalogScope(value: unknown): CatalogScope | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { origin, prefix, reported } = value as Record<string, unknown>;
+  const { origin, prefix, reported, reader, market } = value as Record<string, unknown>;
   if (typeof origin !== 'string' || typeof prefix !== 'string' || !isRoot(prefix)) return null;
   try {
     const url = new URL(origin);
@@ -75,67 +64,18 @@ export function readCatalogScope(value: unknown): CatalogScope | null {
   if (reported !== null && (typeof reported !== 'number' || !Number.isSafeInteger(reported))) {
     return null;
   }
-  return { origin, prefix, reported };
-}
-
-/** Readers turned off by a changed format stay off until the panel reopens (§6.7, D41). */
-let productsReaderOff = false;
-
-export function isProductsReaderOff(): boolean {
-  return productsReaderOff;
-}
-
-/** One answer, as the load sees it. */
-type Step =
-  | { kind: 'json'; value: unknown }
-  | { kind: 'pause'; reason: JobReason; until: number | null }
-  | { kind: 'stopped-by-store' }
-  | { kind: 'failed'; reason: PageFailure }
-  | { kind: 'cancelled' };
-
-function stepOf(outcome: Outcome, now: number): Step {
-  switch (outcome.kind) {
-    case 'json':
-      return { kind: 'json', value: outcome.value };
-    case 'paused':
-      return { kind: 'pause', reason: 'store-limiting', until: outcome.until };
-    case 'rate-limited':
-      // limitedRequest waits or pauses on a 429; this is only reached if it is bypassed.
-      return { kind: 'pause', reason: 'store-limiting', until: now + outcome.retryAfterMs };
-    case 'offline':
-      return { kind: 'pause', reason: 'offline', until: null };
-    case 'access-ended':
-      return { kind: 'pause', reason: 'access-ended', until: null };
-    case 'cancelled':
-      return { kind: 'cancelled' };
-    // S5 and S6: stop at once, no automatic retry (F5 step 1, B5).
-    case 'password':
-    case 'challenge':
-    case 'blocked':
-    case 'refused':
-      return { kind: 'stopped-by-store' };
-    case 'failed':
-      return { kind: 'failed', reason: outcome.last };
-    case 'server-error':
-    case 'network-error':
-    case 'timeout':
-    case 'too-large':
-    case 'redirected':
-      return { kind: 'failed', reason: outcome.kind };
-    case 'not-available':
-      return { kind: 'failed', reason: 'not-available' };
-    case 'unexpected-answer':
-    case 'unexpected-page':
-    case 'html':
-      return { kind: 'failed', reason: 'unexpected-answer' };
+  const scope: CatalogScope = { origin, prefix, reported };
+  if (reader !== undefined) {
+    if (!READERS.includes(reader as FallbackReader)) return null;
+    scope.reader = reader as FallbackReader;
   }
+  if (market !== undefined) {
+    const checked = readMarket(market);
+    if (checked === null || scope.reader !== 'storefront-graphql') return null;
+    scope.market = checked;
+  }
+  return scope;
 }
-
-/** What the run returns once it has paused itself: the engine records the pause, not this. */
-const PAUSED: JobOutcome = { state: 'completed_with_gaps', reason: 'finished-with-gaps' };
-
-const isQuotaError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'QuotaExceededError';
 
 export function catalogRun(deps: CatalogDeps): JobRun {
   return async (ctx) => {
@@ -149,7 +89,13 @@ export function catalogRun(deps: CatalogDeps): JobRun {
     // Stops this run's own requests once it has settled, even while others are still out.
     const own = new AbortController();
     try {
-      return await new CatalogLoad(deps, ctx, scope, snapshotId, own.signal).run();
+      const load =
+        scope.reader === 'storefront-graphql'
+          ? new GraphqlLoad(deps, ctx, scope, snapshotId, own.signal)
+          : scope.reader === 'sitemap'
+            ? new SitemapLoad(deps, ctx, scope, snapshotId, own.signal)
+            : new PagesLoad(deps, ctx, scope, snapshotId, own.signal);
+      return await load.run();
     } finally {
       own.abort();
       unpin();
@@ -157,109 +103,41 @@ export function catalogRun(deps: CatalogDeps): JobRun {
   };
 }
 
-class CatalogLoad {
-  private readonly now: () => number;
-  private readonly request: NonNullable<CatalogDeps['request']>;
-  private readonly signal: AbortSignal;
-  private cursor: CatalogCursor = firstCursor(null);
-  private seen = new Set<string>();
-  private headerSaved = false;
-  private startedAt: number;
-  private errors: ErrorSummary;
+/** F5's primary path: `products.json` page by page. */
+class PagesLoad extends SnapshotLoad<CatalogCursor> {
+  protected readonly sources: ProductSource[] = ['products.json'];
 
   constructor(
-    private readonly deps: CatalogDeps,
-    private readonly ctx: JobContext,
-    private readonly scope: CatalogScope,
-    private readonly snapshotId: string,
+    deps: CatalogDeps,
+    ctx: JobContext,
+    scope: CatalogScope,
+    snapshotId: string,
     own: AbortSignal,
   ) {
-    this.now = deps.now ?? Date.now;
-    this.request = deps.request ?? storeRequest;
-    this.signal = AbortSignal.any([ctx.signal, own]);
-    this.startedAt = ctx.job.startedAt ?? this.now();
-    this.errors = ctx.job.errorSummary;
+    super(deps, ctx, scope, snapshotId, own, firstCursor(null));
   }
 
-  async run(): Promise<JobOutcome> {
-    try {
-      if (this.ctx.job.cursor === null) {
-        const started = await this.checkCurrency();
-        if (started !== null) return started;
-      } else {
-        const resumed = await this.restore();
-        if (resumed !== null) return resumed;
-      }
-      return await this.readPages();
-    } catch (error) {
-      if (error instanceof SnapshotGone) return { state: 'failed', reason: 'data-deleted' };
-      // A full disk rolls the whole page back; the job pauses (§7.4).
-      if (isQuotaError(error)) return this.pause('disk-full', null);
-      // `JobNotRunning` (paused or cancelled meanwhile) and our own faults: the engine decides.
-      throw error;
+  protected report(cursor: CatalogCursor): CatalogReport {
+    return catalogReport(this.scope, cursor);
+  }
+
+  protected complete(report: CatalogReport): boolean {
+    return isComplete(report);
+  }
+
+  protected async load(): Promise<JobOutcome> {
+    if (this.ctx.job.cursor === null) {
+      // Step 0: the currency of `products.json` prices, from `/cart.js` in the same request mode.
+      const checked = await this.cartCurrency();
+      if (!('currency' in checked)) return checked;
+      this.cursor = firstCursor(checked.currency);
+    } else {
+      const cursor = readCatalogCursor(this.ctx.job.cursor);
+      if (cursor === null) return { state: 'completed_with_gaps', reason: 'older-version' };
+      const resumed = await this.restore(cursor, true);
+      if (resumed !== null) return resumed;
     }
-  }
-
-  private accessEnded = (): boolean => this.deps.access.hasEnded(this.scope.origin);
-
-  private async ask(
-    url: string,
-    accept: (value: unknown) => boolean,
-    expect: 'json' | 'ajax' = 'json',
-  ): Promise<Step> {
-    const outcome = await this.request(url, {
-      expect,
-      signal: this.signal,
-      accept,
-      accessEnded: this.accessEnded,
-    });
-    return stepOf(outcome, this.now());
-  }
-
-  private async pause(reason: JobReason, until: number | null): Promise<JobOutcome> {
-    await this.ctx.pause(reason);
-    this.deps.onSelfPause?.(this.ctx.job.id, reason, until);
-    return PAUSED;
-  }
-
-  /** Step 0: the currency of `products.json` prices, from `/cart.js` in the same request mode. */
-  private async checkCurrency(): Promise<JobOutcome | null> {
-    // `/cart.js` needs the click's access: most stores don't let other pages read it (§12.3).
-    if (this.accessEnded()) return this.pause('access-ended', null);
-    const step = await this.ask(
-      cartUrl(this.scope.origin, this.scope.prefix),
-      isCartAnswer,
-      'ajax',
-    );
-    switch (step.kind) {
-      case 'json':
-        this.cursor = firstCursor(cartCurrency(step.value));
-        return null;
-      case 'pause':
-        return this.pause(step.reason, step.until);
-      case 'cancelled':
-        return PAUSED;
-      case 'stopped-by-store':
-        return { state: 'failed', reason: 'stopped-by-store' };
-      case 'failed':
-        // Not fatal: the prices are labelled "Currency not confirmed" (F5 step 0).
-        this.cursor = firstCursor(null);
-        return null;
-    }
-  }
-
-  private async restore(): Promise<JobOutcome | null> {
-    const cursor = readCatalogCursor(this.ctx.job.cursor);
-    if (cursor === null) return { state: 'completed_with_gaps', reason: 'older-version' };
-    const header = await getCatalogSnapshot(this.deps.db, this.snapshotId);
-    if (header === null || header.status === 'deleting') {
-      return { state: 'failed', reason: 'data-deleted' };
-    }
-    this.cursor = cursor;
-    this.headerSaved = true;
-    this.startedAt = header.startedAt;
-    this.seen = new Set(await snapshotProductIds(this.deps.db, this.snapshotId));
-    return null;
+    return this.readPages();
   }
 
   private async readPages(): Promise<JobOutcome> {
@@ -274,7 +152,10 @@ class CatalogLoad {
         issued += 1;
         out.set(
           issued,
-          this.ask(productsPageUrl(this.scope.origin, this.scope.prefix, issued), isProductsPage),
+          this.ask(productsPageUrl(this.scope.origin, this.scope.prefix, issued), {
+            expect: 'json',
+            accept: isProductsPage,
+          }),
         );
       }
       const page = this.cursor.nextPage;
@@ -283,12 +164,12 @@ class CatalogLoad {
 
       if (step.kind === 'cancelled') return PAUSED;
       if (step.kind === 'pause') return this.pause(step.reason, step.until);
-      if (step.kind === 'stopped-by-store') return this.stoppedByStore();
+      if (step.kind === 'stopped-by-store') return this.stoppedByStore(`page ${page}`);
 
       const settled: SettledPage =
-        step.kind === 'failed'
-          ? { kind: 'failed', reason: step.reason }
-          : { kind: 'read', page: readProductsPage(step.value) };
+        step.kind === 'json'
+          ? { kind: 'read', page: readProductsPage(step.value) }
+          : { kind: 'failed', reason: step.kind === 'xml' ? 'unexpected-answer' : step.reason };
       const ended = await this.settle(page, settled);
       if (ended !== null) return ended;
       if (this.cursor.stop === null) limit = Math.max(limit, page + 1, planned);
@@ -305,12 +186,7 @@ class CatalogLoad {
       this.errors = addError(this.errors, settled.reason, `page ${page}`);
     }
     if (next.stop === 'format-changed') {
-      productsReaderOff = true;
-      logDiagnostic({
-        area: 'catalog',
-        code: 'products.format-changed',
-        storeDomain: new URL(this.scope.origin).hostname,
-      });
+      turnReaderOff('products.json', this.scope.origin, 'products.format-changed');
     }
 
     // Nothing usable from the first page: no snapshot is made (§5.6 "failed").
@@ -320,115 +196,31 @@ class CatalogLoad {
       next.stop !== null &&
       next.stop !== 'last-page'
     ) {
-      await this.ctx.checkpoint([], () => undefined, this.update(next));
-      this.cursor = next;
-      if (next.stop === 'format-changed') return { state: 'failed', reason: 'format-changed' };
-      return { state: 'failed', reason: 'catalog-unavailable' };
+      return this.fail(
+        next,
+        next.stop === 'format-changed' ? 'format-changed' : 'catalog-unavailable',
+      );
     }
 
-    // Prepared before the transaction: it may wait on nothing but the database (§7.2, V40).
-    const fetchedAt = this.now();
-    const records: ProductRecordRow[] = [];
-    const rows: SnapshotProductRow[] = [];
-    if (settled.kind === 'read') {
-      for (const { index, fetchIndex } of added) {
-        const product = settled.page.products[index];
-        if (product === undefined) continue;
-        const hash = await recordHash(product.record);
-        records.push({ hash, product: product.record });
-        const row: SnapshotProductRow = {
-          snapshotId: this.snapshotId,
-          productId: product.record.id,
-          hash,
-          fetchIndex,
-          page,
-          source: SOURCE,
-          fetchedAt,
-        };
-        if (product.variantsMayBeCut) row.variantsMayBeCut = true;
-        rows.push(row);
-      }
-    }
+    const products =
+      settled.kind === 'read'
+        ? added.flatMap(({ index, fetchIndex }) => {
+            const product = settled.page.products[index];
+            return product === undefined
+              ? []
+              : [
+                  {
+                    record: product.record,
+                    fetchIndex,
+                    page,
+                    variantsMayBeCut: product.variantsMayBeCut,
+                  },
+                ];
+          })
+        : [];
+    const { records, rows } = await this.rowsFor(products, 'products.json');
     await this.save(next, records, rows);
     return null;
-  }
-
-  private async save(
-    next: CatalogCursor,
-    records: ProductRecordRow[],
-    rows: SnapshotProductRow[],
-  ): Promise<void> {
-    const write: CatalogPageWrite = {
-      header: this.header(next),
-      headerSaved: this.headerSaved,
-      records,
-      rows,
-      store: this.ctx.job.settings.keepHistory
-        ? { storeKey: this.ctx.job.storeKey, origin: this.scope.origin, at: this.now() }
-        : null,
-    };
-    await this.ctx.checkpoint(
-      CATALOG_PAGE_STORES,
-      (tx) => writeCatalogPage(tx, write),
-      this.update(next),
-    );
-    this.cursor = next;
-    this.headerSaved = true;
-  }
-
-  private header(cursor: CatalogCursor): CatalogSnapshotRow {
-    const now = this.now();
-    const report = catalogReport(this.scope, cursor);
-    const header: CatalogSnapshotRow = {
-      id: this.snapshotId,
-      storeKey: this.ctx.job.storeKey,
-      kind: 'catalog',
-      origin: this.scope.origin,
-      market: this.scope.prefix,
-      currency: cursor.currency,
-      currencyConfirmed: cursor.currency !== null,
-      requestMode: 'public',
-      source: [SOURCE],
-      jobId: this.ctx.job.id,
-      extensionVersion: this.deps.extensionVersion,
-      startedAt: this.startedAt,
-      finishedAt: now,
-      status: cursor.stop === null ? 'in-progress' : isComplete(report) ? 'complete' : 'incomplete',
-      pinned: 0,
-      report,
-    };
-    // History off: kept for 24 h after its last use, then gone (F13, D44).
-    if (!this.ctx.job.settings.keepHistory) header.deleteAfter = now + RESUME_WINDOW_MS;
-    return header;
-  }
-
-  private update(cursor: CatalogCursor): {
-    cursor: CatalogCursor;
-    progress: JobProgress;
-    errorSummary: ErrorSummary;
-  } {
-    const progress: JobProgress = { done: cursor.received, unit: 'products' };
-    if (this.scope.reported !== null) progress.total = this.scope.reported;
-    return { cursor, progress, errorSummary: this.errors };
-  }
-
-  /** S5 or S6 mid-load: stop at once and keep what was saved, marked incomplete (§5.6). */
-  private async stoppedByStore(): Promise<JobOutcome> {
-    const next: CatalogCursor = { ...this.cursor, stop: 'stopped-by-store' };
-    this.errors = addError(this.errors, 'stopped-by-store', `page ${this.cursor.nextPage}`);
-    if (!this.headerSaved) {
-      await this.ctx.checkpoint([], () => undefined, this.update(next));
-      return { state: 'failed', reason: 'stopped-by-store' };
-    }
-    await this.save(next, [], []);
-    return { state: 'completed_with_gaps', reason: 'stopped-by-store' };
-  }
-
-  private outcome(): JobOutcome {
-    const report = catalogReport(this.scope, this.cursor);
-    return isComplete(report)
-      ? { state: 'completed' }
-      : { state: 'completed_with_gaps', reason: 'finished-with-gaps' };
   }
 }
 
@@ -440,6 +232,10 @@ export interface CatalogStart {
   prefix: string;
   /** The store-reported product count (F2), or null. */
   reported: number | null;
+  /** A fallback's reader (F5-FB); absent for `products.json`. */
+  reader?: FallbackReader;
+  /** GraphQL, viewing prefix only: the visit's country and language (§6.3). */
+  market?: GraphqlMarket;
 }
 
 /**
@@ -471,6 +267,10 @@ export class CatalogJobs {
       prefix: input.prefix,
       reported: input.reported,
     };
+    if (input.reader !== undefined) scope.reader = input.reader;
+    if (input.reader === 'storefront-graphql' && input.market !== undefined) {
+      scope.market = input.market;
+    }
     const { result } = await this.engine.start(
       {
         type: 'catalog',

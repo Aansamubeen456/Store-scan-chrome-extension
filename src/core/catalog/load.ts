@@ -5,7 +5,11 @@
 // resume as in an uninterrupted run (§13.6).
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
+import type { GraphqlMarket } from '../shopify/graphql';
 import type { ProductWarning, ProductsPage } from '../shopify/products';
+
+/** F5's fallbacks (F5-FB): the readers a load can use when `products.json` doesn't serve. */
+export type FallbackReader = 'storefront-graphql' | 'sitemap';
 
 /** What a catalog job loads: fixed when it starts (P8). */
 export interface CatalogScope {
@@ -14,6 +18,13 @@ export interface CatalogScope {
   prefix: string;
   /** The store-reported product count at the start (F2), or null if unknown. */
   reported: number | null;
+  /** A fallback load's reader (F5-FB); absent for `products.json`. */
+  reader?: FallbackReader;
+  /**
+   * GraphQL only: the visit's country and language, named with `@inContext` when the job's prefix
+   * is the one the user is viewing (§6.3).
+   */
+  market?: GraphqlMarket;
 }
 
 /** Why reading stopped. */
@@ -29,7 +40,9 @@ export type CatalogStop =
   /** A password page, a challenge, a 430 or a 403 (S5, S6). */
   | 'stopped-by-store'
   /** Records listed but none usable: Shopify's format changed (§6.7, D41). */
-  | 'format-changed';
+  | 'format-changed'
+  /** GraphQL: one product alone was over the complexity limit, so the cursor can't pass it (§6.3). */
+  | 'product-too-large';
 
 /** Why one page failed, after the limiter's retries (§5.4). */
 export type PageFailure =
@@ -201,6 +214,14 @@ export interface CatalogReport {
   stop: CatalogStop | null;
   /** The first page was empty although the store reports products (F5-FB, R204). */
   emptyButReported: boolean;
+  /** Fallbacks: products that couldn't be read, one by one (`.js`) or listed as null (GraphQL). */
+  failedProducts?: number;
+  /** GraphQL: products priced in another currency than the load's, left out (§6.3). */
+  otherCurrency?: number;
+  /** GraphQL: products with more variants than could be read (F5-FB). */
+  variantsUnread?: string[];
+  /** Sitemap: the products it listed (F5-FB (b)). */
+  listed?: number;
 }
 
 export function catalogReport(scope: CatalogScope, cursor: CatalogCursor): CatalogReport {
@@ -227,7 +248,10 @@ export function isComplete(report: CatalogReport): boolean {
     report.stop === 'last-page' &&
     report.failedPages.length === 0 &&
     report.variantsMayBeCut.length === 0 &&
-    !report.emptyButReported
+    !report.emptyButReported &&
+    (report.failedProducts ?? 0) === 0 &&
+    (report.otherCurrency ?? 0) === 0 &&
+    (report.variantsUnread?.length ?? 0) === 0
   );
 }
 

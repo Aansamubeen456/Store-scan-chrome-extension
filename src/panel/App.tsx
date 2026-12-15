@@ -10,6 +10,7 @@ import { extensionVersion } from '../platform/storage';
 import { STRINGS } from '../shared/strings';
 import { CatalogContext, type CatalogTools } from './catalog';
 import { inlineScripts } from './dom/scripts';
+import { readSitemapXml } from './dom/xml';
 import { FingerprintsContext } from './fingerprints';
 import { HistoryView } from './views/HistoryView';
 import { Message } from './views/Message';
@@ -83,7 +84,13 @@ function jobToolsFor(db: StoreScanDb): JobTools {
     const version = extensionVersion();
     const access = new ClickAccess();
     const engine = new JobEngine({ db, extensionVersion: version });
-    const catalog = new CatalogJobs(engine, { db, access, extensionVersion: version });
+    // Sitemaps are XML, parsed here: only the panel has a DOM (§6.5).
+    const catalog = new CatalogJobs(engine, {
+      db,
+      access,
+      extensionVersion: version,
+      parseSitemap: readSitemapXml,
+    });
     made = { access, tools: { db, engine, catalog } };
     jobTools.set(db, made);
   }

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { resolve } from 'node:path';
+import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 
 const PAGES = resolve('tests/e2e/pages');
 
@@ -74,6 +75,108 @@ function answerCatalog(path: string, page: number, response: ServerResponse): vo
   });
 }
 
+/**
+ * A store whose `products.json` comes back empty although it reports products (store matrix, R204):
+ * its Storefront API, sitemap and each product's `.js` still answer (F5-FB).
+ */
+export const HIDDEN_COUNT = 60;
+
+const SITEMAP_NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+
+function hiddenProduct(n: number) {
+  return {
+    id: `gid://shopify/Product/${9_000 + n}`,
+    handle: `hidden-product-${n}`,
+    title: `Hidden product ${n}`,
+    tags: [],
+    options: [{ name: 'Size', optionValues: [{ name: 'M' }] }],
+    images: { nodes: [] },
+    variants: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        {
+          id: `gid://shopify/ProductVariant/${19_000 + n}`,
+          title: 'M',
+          barcode: `00000000${n}`,
+          price: { amount: '15.0', currencyCode: 'CAD' },
+          compareAtPrice: null,
+          selectedOptions: [{ name: 'Size', value: 'M' }],
+        },
+      ],
+    },
+  };
+}
+
+/** The hidden store's catalog, by path; `body` is a POST's JSON. */
+function answerHidden(path: string, port: number, body: string, response: ServerResponse): void {
+  const origin = `http://${STORES.hidden}:${port}`;
+  switch (path) {
+    case '/cart.js':
+      return send(response, 'text/javascript; charset=utf-8', JSON.stringify({ currency: 'PKR' }));
+    case '/products.json':
+      return send(response, 'application/json; charset=utf-8', JSON.stringify({ products: [] }));
+    case `/api/${STOREFRONT_API_VERSION}/graphql.json`: {
+      const variables = (JSON.parse(body) as { variables: { first: number; after: string | null } })
+        .variables;
+      const from = variables.after === null ? 0 : Number(variables.after);
+      const count = Math.max(0, Math.min(variables.first, HIDDEN_COUNT - from));
+      const nodes = Array.from({ length: count }, (_, i) => hiddenProduct(from + i + 1));
+      return send(
+        response,
+        'application/json; charset=utf-8',
+        JSON.stringify({
+          data: {
+            products: {
+              pageInfo: {
+                hasNextPage: from + count < HIDDEN_COUNT,
+                endCursor: String(from + count),
+              },
+              nodes,
+            },
+          },
+          extensions: { cost: { requestedQueryCost: variables.first * 10 } },
+        }),
+        200,
+        { 'x-shopify-api-version': STOREFRONT_API_VERSION },
+      );
+    }
+    case '/sitemap.xml':
+      return send(
+        response,
+        'application/xml; charset=utf-8',
+        `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${SITEMAP_NS}><sitemap><loc>${origin}/sitemap_products_1.xml?from=1&amp;to=60</loc></sitemap></sitemapindex>`,
+      );
+    case '/sitemap_products_1.xml': {
+      const urls = Array.from(
+        { length: HIDDEN_COUNT },
+        (_, n) => `<url><loc>${origin}/products/hidden-product-${n + 1}</loc></url>`,
+      ).join('');
+      return send(
+        response,
+        'application/xml; charset=utf-8',
+        `<?xml version="1.0" encoding="UTF-8"?><urlset ${SITEMAP_NS}><url><loc>${origin}/</loc></url>${urls}</urlset>`,
+      );
+    }
+  }
+  const n = Number(/^\/products\/hidden-product-(\d+)\.js$/.exec(path)?.[1] ?? NaN);
+  if (Number.isInteger(n) && n >= 1 && n <= HIDDEN_COUNT) {
+    return send(
+      response,
+      'text/javascript; charset=utf-8',
+      JSON.stringify({
+        id: 9_000 + n,
+        handle: `hidden-product-${n}`,
+        title: `Hidden product ${n}`,
+        tags: [],
+        options: [{ name: 'Size', position: 1, values: ['M'] }],
+        images: [],
+        variants: [{ id: 19_000 + n, title: 'M', option1: 'M', price: 1500, available: true }],
+      }),
+    );
+  }
+  return send(response, 'text/plain', 'Not found', 404);
+}
+
 /** The password template's form, as Shopify's Liquid `form` tag documents its output. */
 const PASSWORD_FORM =
   '<form method="post" action="/password" id="login_form" accept-charset="UTF-8" ' +
@@ -84,6 +187,8 @@ const PASSWORD_FORM =
 /** One store host per answer (store matrix and §5.4). Any other host: 404, as on a plain site. */
 export const STORES = {
   online: 'shop.test',
+  /** Reports products, lists none in `products.json` (R204). */
+  hidden: 'hidden.test',
   hydrogen: 'hydrogen.test',
   password: 'password.test',
   locked: 'locked.test',
@@ -133,6 +238,19 @@ function answerMeta(host: string, port: number, response: ServerResponse): void 
         'powered-by': 'Shopify',
         'access-control-allow-origin': '*',
       });
+    case STORES.hidden:
+      return send(
+        response,
+        'application/json; charset=utf-8',
+        JSON.stringify({
+          ...FIXTURE_META,
+          domain: STORES.hidden,
+          url: `https://${STORES.hidden}`,
+          published_products_count: HIDDEN_COUNT,
+        }),
+        200,
+        { 'powered-by': 'Shopify' },
+      );
     case STORES.hydrogen:
       return send(response, 'text/html', '<h1>Not found</h1>', 404, {
         'powered-by': 'Shopify, Oxygen, Hydrogen',
@@ -172,8 +290,15 @@ export async function startPageServer(): Promise<PageServer> {
     const path = address.pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
     const catalog = host === STORES.online && (path === '/products.json' || path === '/cart.js');
-    if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog) {
+    const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
+    if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog || hidden) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
+    }
+    if (hidden && path !== '/') {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      request.on('end', () => answerHidden(path, port, body, response));
+      return;
     }
     if (catalog) {
       const page = Number(address.searchParams.get('page'));

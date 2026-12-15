@@ -191,6 +191,8 @@ export const STRINGS = {
       'stopped-by-store':
         'The store stopped the load (a password page or bot protection). What was loaded is kept.',
       'format-changed': 'Shopify’s answer for the product list changed; loading stopped.',
+      'product-too-large':
+        'One product was too large for Shopify’s Storefront API to send; loading stopped there.',
     },
     duplicates: (n: number): string =>
       `${n.toLocaleString()} products appeared twice because the store changed during the load; each is kept once.`,
@@ -200,10 +202,63 @@ export const STRINGS = {
         : `${n.toLocaleString()} products list exactly 250 variants; Shopify may have cut the rest.`,
     warnings: (n: number): string =>
       `${n.toLocaleString()} values were left out because they weren’t in the expected format.`,
+    failedProducts: (n: number): string =>
+      n === 1 ? '1 product couldn’t be read.' : `${n.toLocaleString()} products couldn’t be read.`,
+    otherCurrency: (n: number, currency: string | null): string =>
+      `${n.toLocaleString()} ${n === 1 ? 'product was' : 'products were'} priced in another currency${
+        currency === null ? '' : ` than this load’s (${currency})`
+      } and left out, so one load never mixes currencies.`,
+    variantsUnread: (n: number): string =>
+      n === 1
+        ? '1 product has more variants than could be read.'
+        : `${n.toLocaleString()} products have more variants than could be read.`,
+    listed: (n: number): string => `The sitemap lists ${n.toLocaleString()} products.`,
+    source: {
+      'products.json': 'Read from the store’s product list.',
+      'product.js': 'Read one by one from the store’s sitemap. Prices with two decimals.',
+      'storefront-graphql': 'Read through Shopify’s Storefront API. Not in the store’s own order.',
+    },
+    fallback: {
+      heading: 'Other ways to load',
+      why: 'The store’s product list didn’t work here. Shopify offers two other ways in:',
+      graphql: 'Load through the Storefront API',
+      graphqlHint: 'Shopify’s public API: many products a request, with barcodes.',
+      sitemap: 'Load from the sitemap',
+      sitemapHint: 'The products the store’s sitemap lists, one request each.',
+      askRule: 'Each asks you first before it makes more than 50 requests.',
+      readerOff: 'Shopify’s answer changed for this way — it’s off until the panel reopens.',
+    },
+    ask: {
+      pages: (
+        requests: number | null,
+        perRequest: number | null,
+        minutes: number | null,
+      ): string =>
+        requests === null
+          ? `The store doesn’t say how many products it has, so the number of requests can’t be told${
+              perRequest === null
+                ? ''
+                : `: each reads up to ${perRequest.toLocaleString()} products`
+            }.`
+          : `This needs about ${requests.toLocaleString()} more requests${
+              minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`
+            }.`,
+      files: (requests: number): string =>
+        `Reading the sitemap needs ${requests.toLocaleString()} more requests, then one for each product.`,
+      products: (requests: number, minutes: number | null): string =>
+        `This needs ${requests.toLocaleString()} more requests, one for each product${
+          minutes === null
+            ? ''
+            : ` — up to about ${minutes.toLocaleString()} min at the pace so far`
+        }.`,
+      continue: 'Continue',
+    },
   },
   jobs: {
     heading: 'Jobs',
     catalog: 'Product list',
+    catalogGraphql: 'Product list (Storefront API)',
+    catalogSitemap: 'Product list (sitemap)',
     progress: (done: number, total: number | undefined): string =>
       total === undefined
         ? `${done.toLocaleString()} products`
@@ -234,6 +289,9 @@ export const STRINGS = {
       'older-version': 'Made by an older Store Scan.',
       'data-deleted': 'Its data was deleted.',
       'catalog-unavailable': 'The store’s product list couldn’t be read.',
+      'needs-approval': 'Waiting for your OK before it makes more requests.',
+      'graphql-unavailable': 'Shopify’s Storefront API gave no product list for this store.',
+      'sitemap-unavailable': 'The store’s sitemap couldn’t be read.',
       'format-changed': 'Shopify’s answer changed.',
       finished: '',
       'finished-with-gaps': 'Something is missing — see the load’s report.',

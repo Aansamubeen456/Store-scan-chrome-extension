@@ -18,6 +18,8 @@ export interface VariantRecord {
   /** option1–option3, as many as the product has. */
   options: string[];
   sku?: string;
+  /** `products.json` has none: from a product's `.js` or Storefront GraphQL (§6.2). */
+  barcode?: string;
   /** Exact decimal strings, as the store wrote them (§6, D38). */
   price?: string;
   compareAtPrice?: string;
@@ -48,13 +50,18 @@ export interface ProductRecord {
   tags: string[];
   createdAt?: string;
   publishedAt?: string;
+  /**
+   * Only from a source that gives the product's own date — Storefront GraphQL — never from
+   * `products.json`, whose `updated_at` is the time of the answer (SRS F5, spike 12).
+   */
+  updatedAt?: string;
   options: OptionRecord[];
   variants: VariantRecord[];
   images: ImageRecord[];
 }
 
 /** Where a product came from (F5 "one converter per source"; P8). */
-export type ProductSource = 'products.json';
+export type ProductSource = 'products.json' | 'product.js' | 'storefront-graphql';
 
 /** Values a record may hold: what RFC 8785 canonical JSON is defined for. */
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };

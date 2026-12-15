@@ -5,18 +5,21 @@ import {
   REQUEST_STALL_MS,
   RESPONSE_HTML_MAX_BYTES,
   RESPONSE_JSON_MAX_BYTES,
+  RESPONSE_SITEMAP_MAX_BYTES,
 } from '../../shared/limits';
 
 /**
  * What the caller expects back; it sets the size limit (§5.4). `ajax`: Shopify's Ajax `.js`
- * endpoints (`/cart.js`, `/products/{handle}.js`), JSON served as `text/javascript`.
+ * endpoints (`/cart.js`, `/products/{handle}.js`), JSON served as `text/javascript`. `xml`: a
+ * sitemap (§6.6).
  */
-export type Expect = 'json' | 'ajax' | 'html';
+export type Expect = 'json' | 'ajax' | 'html' | 'xml';
 
 const MAX_BYTES: Record<Expect, number> = {
   json: RESPONSE_JSON_MAX_BYTES,
   ajax: RESPONSE_JSON_MAX_BYTES,
   html: RESPONSE_HTML_MAX_BYTES,
+  xml: RESPONSE_SITEMAP_MAX_BYTES,
 };
 
 /**
@@ -43,6 +46,12 @@ export type RawAnswer =
 
 export interface RequestOptions {
   expect: Expect;
+  /**
+   * A JSON body, sent with POST: the only request with a body is a Storefront GraphQL query (§6.3,
+   * V241).
+   * Without it the request is a GET.
+   */
+  jsonBody?: string;
   signal?: AbortSignal;
   /** Tests pass their own. */
   fetchFn?: typeof fetch;
@@ -75,7 +84,10 @@ export async function request(url: string, options: RequestOptions): Promise<Raw
   progress();
   try {
     const response = await fetchFn(url, {
-      method: 'GET',
+      method: options.jsonBody === undefined ? 'GET' : 'POST',
+      ...(options.jsonBody === undefined
+        ? {}
+        : { body: options.jsonBody, headers: { 'content-type': 'application/json' } }),
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
       cache: 'no-store',

@@ -1,10 +1,12 @@
 // The store's product list (SRS F5): the market choice, the Load button, this store's jobs with
-// Pause, Resume and Cancel (docs/DESIGN.md §5.6, §5.7), and the latest load's report (P2).
-// Store-supplied text is shown as plain text only (F2).
+// Pause, Resume and Cancel (docs/DESIGN.md §5.6, §5.7), and the latest load's report (P2). When the
+// product list doesn't work, the two other ways in (F5-FB), each asking first before it makes more
+// than 50 requests. Store-supplied text is shown as plain text only (F2).
 import { use, useCallback, useEffect, useState } from 'react';
-import { isProductsReaderOff } from '../../app/catalog';
+import { isProductsReaderOff, isReaderOff, readCatalogScope } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
-import { countDiffers, type CatalogReport } from '../../core/catalog/load';
+import { askOf, visitMarket, type FallbackAsk } from '../../core/catalog/fallback';
+import { countDiffers, type CatalogReport, type FallbackReader } from '../../core/catalog/load';
 import { madeByNewer, type JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
 import { jobsOfStore } from '../../db/jobs';
@@ -18,10 +20,13 @@ const JOBS_SHOWN = 5;
 const timeOf = (at: number): string =>
   new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+const minutesOf = (ms: number | null): number | null =>
+  ms === null ? null : Math.max(1, Math.ceil(ms / 60_000));
+
 /** This store's catalog jobs, newest first, followed through every window's changes (§5.7). */
 function useStoreData(tools: CatalogTools, storeKey: string) {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [latest, setLatest] = useState<CatalogSnapshotRow | null>(null);
+  const [snapshots, setSnapshots] = useState<CatalogSnapshotRow[]>([]);
 
   const refresh = useCallback(() => {
     void jobsOfStore(tools.db, storeKey).then(
@@ -34,10 +39,7 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
         ),
       () => undefined,
     );
-    void catalogSnapshotsOf(tools.db, storeKey).then(
-      (rows) => setLatest(rows[0] ?? null),
-      () => undefined,
-    );
+    void catalogSnapshotsOf(tools.db, storeKey).then(setSnapshots, () => undefined);
   }, [tools, storeKey]);
 
   useEffect(() => {
@@ -45,7 +47,34 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
     return tools.engine.follow(refresh);
   }, [tools, refresh]);
 
-  return { jobs, latest };
+  return { jobs, snapshots };
+}
+
+const readerOf = (job: JobRecord): FallbackReader | undefined =>
+  readCatalogScope(job.scope)?.reader;
+
+function jobLabel(job: JobRecord): string {
+  switch (readerOf(job)) {
+    case 'storefront-graphql':
+      return STRINGS.jobs.catalogGraphql;
+    case 'sitemap':
+      return STRINGS.jobs.catalogSitemap;
+    default:
+      return STRINGS.jobs.catalog;
+  }
+}
+
+/** What a load paused for the user's OK needs next (F5-FB, the fallback cost rule). */
+function askText(ask: FallbackAsk): string {
+  const minutes = minutesOf(ask.timeMs);
+  switch (ask.unit) {
+    case 'pages':
+      return STRINGS.catalog.ask.pages(ask.requests, ask.perRequest, minutes);
+    case 'sitemap-files':
+      return STRINGS.catalog.ask.files(ask.requests ?? 0);
+    case 'products':
+      return STRINGS.catalog.ask.products(ask.requests ?? 0, minutes);
+  }
 }
 
 function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
@@ -59,14 +88,17 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   const resumeAt = job.state === 'paused' ? tools.catalog.resumeTime(job.id) : null;
   const waiting = job.state === 'paused' || job.state === 'queued';
   const live = waiting || job.state === 'running';
+  const ask =
+    job.state === 'paused' && job.stateReason === 'needs-approval' ? askOf(job.cursor) : null;
 
   return (
     <li className="jobs__row">
       <p>
-        <strong>{STRINGS.jobs.catalog}</strong> — {STRINGS.jobs.state[job.state]} ·{' '}
+        <strong>{jobLabel(job)}</strong> — {STRINGS.jobs.state[job.state]} ·{' '}
         {STRINGS.jobs.progress(job.progress.done, job.progress.total)}
       </p>
       {reason ? <p className="panel__muted">{reason}</p> : null}
+      {ask !== null ? <p>{askText(ask)}</p> : null}
       {job.stateReason === 'access-ended' && job.state === 'paused' ? (
         <p className="panel__muted">{STRINGS.jobs.accessHint}</p>
       ) : null}
@@ -91,7 +123,11 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
               disabled={busy}
               onClick={() => act(() => tools.catalog.resume(job.id))}
             >
-              {job.state === 'queued' ? STRINGS.jobs.start : STRINGS.jobs.resume}
+              {job.state === 'queued'
+                ? STRINGS.jobs.start
+                : ask !== null
+                  ? STRINGS.catalog.ask.continue
+                  : STRINGS.jobs.resume}
             </button>
           ) : null}
           {newer ? null : (
@@ -109,8 +145,9 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   );
 }
 
-function ReportLines({ report }: { report: CatalogReport }) {
+function ReportLines({ report, currency }: { report: CatalogReport; currency: string | null }) {
   const lines: string[] = [];
+  if (report.listed !== undefined) lines.push(STRINGS.catalog.listed(report.listed));
   if (report.emptyButReported && report.reported !== null) {
     lines.push(STRINGS.catalog.emptyButReported(report.reported));
   } else if (report.received === 0 && report.stop === 'last-page') {
@@ -128,8 +165,21 @@ function ReportLines({ report }: { report: CatalogReport }) {
   if (report.variantsMayBeCut.length > 0) {
     lines.push(STRINGS.catalog.variantsCut(report.variantsMayBeCut.length));
   }
+  if ((report.failedProducts ?? 0) > 0) {
+    lines.push(STRINGS.catalog.failedProducts(report.failedProducts ?? 0));
+  }
+  if ((report.otherCurrency ?? 0) > 0) {
+    lines.push(STRINGS.catalog.otherCurrency(report.otherCurrency ?? 0, currency));
+  }
+  if ((report.variantsUnread?.length ?? 0) > 0) {
+    lines.push(STRINGS.catalog.variantsUnread(report.variantsUnread?.length ?? 0));
+  }
   if (report.duplicates > 0) lines.push(STRINGS.catalog.duplicates(report.duplicates));
-  const warnings = Object.values(report.warnings).reduce((sum, n) => sum + (n ?? 0), 0);
+  // Products left out for their currency have their own line above.
+  const warnings = Object.entries(report.warnings).reduce(
+    (sum, [kind, n]) => (kind === 'other-currency' ? sum : sum + (n ?? 0)),
+    0,
+  );
   if (warnings > 0) lines.push(STRINGS.catalog.warnings(warnings));
   if (lines.length === 0) return null;
   return (
@@ -138,6 +188,49 @@ function ReportLines({ report }: { report: CatalogReport }) {
         <li key={line}>{line}</li>
       ))}
     </ul>
+  );
+}
+
+/** F5-FB's two other ways in, in the SRS's order: (a) GraphQL, then (b) the sitemap. */
+function Fallbacks({
+  disabled,
+  onStart,
+}: {
+  disabled: boolean;
+  onStart(reader: FallbackReader): void;
+}) {
+  const ways: { reader: FallbackReader; label: string; hint: string }[] = [
+    {
+      reader: 'storefront-graphql',
+      label: STRINGS.catalog.fallback.graphql,
+      hint: STRINGS.catalog.fallback.graphqlHint,
+    },
+    {
+      reader: 'sitemap',
+      label: STRINGS.catalog.fallback.sitemap,
+      hint: STRINGS.catalog.fallback.sitemapHint,
+    },
+  ];
+  return (
+    <div className="catalog__fallbacks">
+      <h3 className="profile__subheading">{STRINGS.catalog.fallback.heading}</h3>
+      <p>{STRINGS.catalog.fallback.why}</p>
+      <ul className="panel__list">
+        {ways.map(({ reader, label, hint }) => (
+          <li key={reader}>
+            {isReaderOff(reader === 'sitemap' ? 'product.js' : 'storefront-graphql') ? (
+              <p className="panel__muted">{STRINGS.catalog.fallback.readerOff}</p>
+            ) : (
+              <button type="button" disabled={disabled} onClick={() => onStart(reader)}>
+                {label}
+              </button>
+            )}
+            <p className="panel__muted">{hint}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="panel__muted">{STRINGS.catalog.fallback.askRule}</p>
+    </div>
   );
 }
 
@@ -173,7 +266,12 @@ function LatestLoad({
         </p>
       ) : null}
       <p className="panel__muted">{STRINGS.catalog.market(snapshot.market)}</p>
-      <ReportLines report={report} />
+      {snapshot.source.map((source) => (
+        <p key={source} className="panel__muted">
+          {STRINGS.catalog.source[source]}
+        </p>
+      ))}
+      <ReportLines report={report} currency={snapshot.currency} />
       <p className="panel__muted">
         {STRINGS.catalog.times(timeOf(snapshot.startedAt), timeOf(snapshot.finishedAt))}
       </p>
@@ -188,6 +286,8 @@ export function CatalogSection({
   viewingPrefix,
   reported,
   viewingCurrency,
+  visitCountry,
+  visitLocale,
 }: {
   storeKey: string;
   origin: string;
@@ -195,6 +295,9 @@ export function CatalogSection({
   viewingPrefix: string;
   reported: number | null;
   viewingCurrency: string | null;
+  /** `Shopify.country` and `Shopify.locale` of this visit (F2): GraphQL's `@inContext` (§6.3). */
+  visitCountry: string | null;
+  visitLocale: string | null;
 }) {
   const tools = use(CatalogContext);
   if (tools === null) return null;
@@ -206,8 +309,27 @@ export function CatalogSection({
       viewingPrefix={viewingPrefix}
       reported={reported}
       viewingCurrency={viewingCurrency}
+      visitCountry={visitCountry}
+      visitLocale={visitLocale}
     />
   );
+}
+
+/**
+ * Whether the store's product list failed to serve: its newest `products.json` load found no list,
+ * or an empty one beside a count of products (F5-FB), or the reader is off (§6.7).
+ */
+function productsFailed(jobs: JobRecord[], snapshots: CatalogSnapshotRow[]): boolean {
+  if (isProductsReaderOff()) return true;
+  const lastJob = jobs.find((job) => readerOf(job) === undefined);
+  if (
+    lastJob?.state === 'failed' &&
+    (lastJob.stateReason === 'catalog-unavailable' || lastJob.stateReason === 'format-changed')
+  ) {
+    return true;
+  }
+  const lastLoad = snapshots.find((row) => row.source.includes('products.json'));
+  return lastLoad?.report.emptyButReported === true;
 }
 
 function CatalogPanel({
@@ -217,6 +339,8 @@ function CatalogPanel({
   viewingPrefix,
   reported,
   viewingCurrency,
+  visitCountry,
+  visitLocale,
 }: {
   tools: CatalogTools;
   storeKey: string;
@@ -224,8 +348,11 @@ function CatalogPanel({
   viewingPrefix: string;
   reported: number | null;
   viewingCurrency: string | null;
+  visitCountry: string | null;
+  visitLocale: string | null;
 }) {
-  const { jobs, latest } = useStoreData(tools, storeKey);
+  const { jobs, snapshots } = useStoreData(tools, storeKey);
+  const latest = snapshots[0] ?? null;
   const [useRoot, setUseRoot] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -233,17 +360,24 @@ function CatalogPanel({
   const busy = jobs.some((job) => job.state === 'running' || job.state === 'queued');
   const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
 
-  const start = (): void => {
+  const offerFallbacks = !busy && productsFailed(jobs, snapshots);
+
+  const start = (reader?: FallbackReader): void => {
     setStarting(true);
     setNote(null);
+    const prefix = viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/';
+    // GraphQL names the visit's market only for the prefix being viewed (§6.3).
+    const market = prefix !== '/' ? visitMarket(visitCountry, visitLocale) : null;
     void readSettings()
       .then((settings) =>
         tools.catalog.start(
           {
             storeKey,
             origin,
-            prefix: viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/',
+            prefix,
             reported,
+            ...(reader === undefined ? {} : { reader }),
+            ...(reader === 'storefront-graphql' && market !== null ? { market } : {}),
           },
           settings,
         ),
@@ -286,10 +420,13 @@ function CatalogPanel({
       {readerOff ? (
         <p>{STRINGS.catalog.readerOff}</p>
       ) : (
-        <button type="button" disabled={busy || starting} onClick={start}>
+        <button type="button" disabled={busy || starting} onClick={() => start()}>
           {busy ? STRINGS.catalog.loading : STRINGS.catalog.load}
         </button>
       )}
+      {offerFallbacks ? (
+        <Fallbacks disabled={starting} onStart={(reader) => start(reader)} />
+      ) : null}
       {note ? <p className="panel__muted">{note}</p> : null}
       {jobs.length > 0 ? (
         <>

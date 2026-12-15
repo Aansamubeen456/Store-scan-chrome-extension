@@ -55,6 +55,8 @@ export const REQUEST_STALL_MS = 30_000;
 /** §5.4: the most a response may hold, counted while it arrives. */
 export const RESPONSE_JSON_MAX_BYTES = 20_000_000;
 export const RESPONSE_HTML_MAX_BYTES = 10_000_000;
+/** §5.4, §6.6: a sitemap file — the Sitemaps protocol's own limit. */
+export const RESPONSE_SITEMAP_MAX_BYTES = 50_000_000;
 
 /** §5.4, F5, F14: requests in flight to one host — where each limiter starts, and its hard maximum. */
 export const STORE_REQUESTS_START = 2;
@@ -112,3 +114,24 @@ export const VARIANTS_CUT_AT = 250;
 
 /** SRS F5 "Fallback cost rule": a fallback needing more requests than this asks first. */
 export const FALLBACK_ASK_ABOVE = 50;
+
+/** §6.6: addresses read from one sitemap file — the Sitemaps protocol's own limit. */
+export const SITEMAP_URLS_MAX = 50_000;
+
+/** §6.3: Storefront API query cost without a token — Shopify's limit — and the share we plan to use. */
+export const GRAPHQL_COST_LIMIT = 1_000;
+export const GRAPHQL_COST_BUDGET = 900;
+
+/**
+ * §6.3, V237: products per query at first; later queries are sized from the cost the store reports.
+ * Measured on Shopify's Dawn demo store (2026-12-15): 25 products with 25 variants and 20 images
+ * cost 283; one product with 100 variants, 66; images are cheap (80 more cost 4).
+ */
+export const GRAPHQL_FIRST_START = 10;
+/** Storefront connections give at most 250 per query. */
+export const GRAPHQL_FIRST_MAX = 250;
+/** Variants and images asked for with each product; more variants come by the product's own cursor. */
+export const GRAPHQL_VARIANTS_PER_PRODUCT = 100;
+export const GRAPHQL_IMAGES_PER_PRODUCT = 250;
+/** Variants per query when one product's are read by its own cursor (F5-FB truncation fallback). */
+export const GRAPHQL_VARIANTS_PER_QUERY = 250;

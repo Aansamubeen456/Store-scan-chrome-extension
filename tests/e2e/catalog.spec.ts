@@ -1,10 +1,11 @@
 // The product list in the real extension (SRS F5; docs/DESIGN.md §5, §6.1, §12.3): a click, then
 // Load — the currency from `/cart.js`, then `products.json` pages until a short one, all without
 // cookies or referrer (P9), the job listed and the report shown.
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { clickIcon, heading, openTab, test, unique } from './page-fixture';
-import { FIXTURE_PRODUCTS, STORES } from './server';
+import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
+import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
 test('[F5] [D20] loads every product, labels the currency, and sends no cookies', async ({
   context,
@@ -146,4 +147,86 @@ test('[F5] a complete load whose count isn’t the store’s own says why', asyn
   await expect(panel.getByText(STRINGS.catalog.count(229, 331))).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.countDiffers)).toBeVisible();
+});
+
+/** Opens the hidden store, loads its product list, and waits for the empty answer (R204). */
+async function emptyList(
+  context: Parameters<typeof openTab>[0],
+  extensionId: string,
+  panel: Page,
+  url: string,
+): Promise<void> {
+  const page = await openTab(context, url);
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.catalog.emptyButReported(HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.fallback.why)).toBeVisible();
+}
+
+test('[F5] an empty product list beside a count offers the Storefront API, which loads every product', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.hidden, '/store.html'));
+  await emptyList(context, extensionId, panel, url);
+  const before = server.seen.length;
+
+  await panel.getByRole('button', { name: STRINGS.catalog.fallback.graphql }).click();
+  await expect(
+    panel.getByText(`${STRINGS.jobs.catalogGraphql} — ${STRINGS.jobs.state.completed}`),
+  ).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.count(HIDDEN_COUNT, HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  // The currency the API's own prices carry (§6.3).
+  await expect(panel.getByText(STRINGS.catalog.currency('CAD'))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.source['storefront-graphql'])).toBeVisible();
+
+  // 10 products, then 20, then 30: three POSTs, without cookies or referrer (P9).
+  const asked = server.seen.slice(before);
+  expect(asked.map((seen) => seen.path)).toEqual(
+    Array(3).fill(`/api/${STOREFRONT_API_VERSION}/graphql.json`),
+  );
+  for (const seen of asked) expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+});
+
+test('[F5] the sitemap way asks before going past 50 requests, and Continue loads every product', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.hidden, '/store.html'));
+  await emptyList(context, extensionId, panel, url);
+  const before = server.seen.length;
+
+  await panel.getByRole('button', { name: STRINGS.catalog.fallback.sitemap }).click();
+  await expect(panel.getByText(STRINGS.jobs.reason['needs-approval'])).toBeVisible();
+  // The exact count, from the sitemap: one request per product (F5-FB, the fallback cost rule).
+  await expect(
+    panel.getByText(STRINGS.catalog.ask.products(HIDDEN_COUNT, null).replace(/\.$/, '')),
+  ).toBeVisible();
+  expect(server.seen.slice(before).map((seen) => seen.path)).toEqual([
+    '/cart.js',
+    '/sitemap.xml',
+    '/sitemap_products_1.xml',
+  ]);
+
+  await panel.locator('.jobs').getByRole('button', { name: STRINGS.catalog.ask.continue }).click();
+  await expect(
+    panel.getByText(`${STRINGS.jobs.catalogSitemap} — ${STRINGS.jobs.state.completed}`),
+  ).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.count(HIDDEN_COUNT, HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.listed(HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.currency('PKR'))).toBeVisible();
+  const asked = server.seen.slice(before);
+  expect(
+    asked.filter((seen) => seen.path.endsWith('.js') && seen.path !== '/cart.js'),
+  ).toHaveLength(HIDDEN_COUNT);
+  for (const seen of asked) expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
 });

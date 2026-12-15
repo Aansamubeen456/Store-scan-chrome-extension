@@ -1,17 +1,17 @@
 # Store Scan — Technical Design
 
-**Version:** 1.19 · **Date:** 2026-12-15 · **Implements:** SRS v1.19
+**Version:** 1.21 · **Date:** 2026-12-15 · **Implements:** SRS v1.20
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D71 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70 and D71 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70, D71 and D72 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
-V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, and slice B's live check in V231–V233
-(`docs/qa/m2-catalog-live.md`).
+V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
+(`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, and its fallback load in V242–V251.
 
 ---
 
@@ -436,7 +436,7 @@ cancelled`. Every final state comes with a report (P2).
 | Type | Flow | Heavy | Resume | Needs the tab |
 |---|---|---|---|---|
 | `profile` | F2–F4 | no | re-run | probe at start only |
-| `catalog` | F5 | yes | yes, within 24 h | no |
+| `catalog` | F5, F5-FB | yes | yes, within 24 h | no |
 | `enrich` (barcodes) | F5 | yes | yes, within 24 h | no |
 | `verify` (sitemap check) | F5 step 7 | no | re-run | no |
 | `collections-list` / `collection` | F6 | no / yes | yes, within 24 h | no |
@@ -447,6 +447,13 @@ cancelled`. Every final state comes with a report (P2).
 | `screenshot` | F12 | yes | no | yes |
 | `compare` | F13 | yes (CPU) | restart | no |
 | `update-check` | F15 | no | no | no |
+
+- **A fallback load is a `catalog` job** (V242, SRS R261): its scope's `reader` names
+  `storefront-graphql` or `sitemap`; without one, the job reads `products.json`. Each fallback
+  writes its own snapshot, whose rows record their `source`, and has its own cursor format
+  (`core/catalog/fallback.ts`). The three loads share one runner, `app/snapshot-load.ts` —
+  checkpoints, pause, resume and the report's save — and differ only in what they ask for
+  (`app/catalog.ts`, `app/catalog-fallback.ts`).
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -511,6 +518,15 @@ timer throttling can break `[confirm in M2]`.
   `completed_with_gaps` (reason `older-version`): only "Start fresh" is offered and the partial
   data stays, labelled. Job types that start again anyway (exports, comparisons, screenshots, and
   the short jobs that re-run) ignore an older cursor (V210).
+- **A fallback asks as a pause** (V244, SRS R263): before its requests would pass 50 in all, the
+  job saves its question in the cursor — what is counted (pages, sitemap files or products), how
+  many requests, and the time they take at the average wait per request so far — and pauses with
+  `needs-approval`. The panel shows the question and a Continue button; Continue is a resume that
+  marks the cursor `approved`. GraphQL asks after its first page, whose cost sizes the estimate:
+  the pages left are worked out by doubling within 900 points to the store's count, so the
+  estimate errs high; with no count it asks anyway. Its variant queries ask too, before passing
+  50, and the page is then read again after the OK. The sitemap load asks before reading its
+  product files, then clears `approved` and asks again with the exact number of products.
 
 ### 5.4 Requests and limiters
 
@@ -522,6 +538,9 @@ these same limits (§9.8).
 - **Request options, always:** `credentials: "omit"` (P9), `referrerPolicy: "no-referrer"`,
   `cache: "no-store"`, `redirect: "manual"` (§5.5), and a signal that combines the job's cancel
   signal with the timeout below (`AbortSignal.any`).
+- **The one request with a body** (V241): a Storefront GraphQL query (§6.3) is sent with POST, a
+  JSON body and `content-type: application/json` (`jsonBody`). Every other request is a GET. The
+  options above apply to it as to any other.
 - **Timeout = 30 s without progress** (B7): no response within 30 s, or no new bytes for 30 s
   while a body arrives. It is **not** a limit on total time — a 100 MB image on a slow connection
   may take minutes and that's fine; the user can always cancel. For a small JSON page the two
@@ -568,10 +587,11 @@ these same limits (§9.8).
   | Response | Result |
   |---|---|
   | 200 + JSON of the expected shape | ok |
-  | 200 + JSON served as JavaScript (`text/javascript`, `application/javascript`), when a Shopify `.js` address was asked for (`expect: "ajax"`: `/cart.js`, later `/products/{handle}.js`) | ok, read as JSON. From any other address it is an "unexpected answer". Shopify's own Dawn demo store serves `/cart.js` this way (live check, 2026-12-15, V231) |
+  | 200 + JSON served as JavaScript (`text/javascript`, `application/javascript`), when a Shopify `.js` address was asked for (`expect: "ajax"`: `/cart.js`, `/products/{handle}.js`) | ok, read as JSON. From any other address it is an "unexpected answer". Shopify's own Dawn demo store serves `/cart.js` this way (live check, 2026-12-15, V231) |
   | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
   | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
   | 200 + HTML, when HTML was asked for (`expect: "html"`, §6.1 `pageHtml`) | ok — the page's text, with `powered-by`. A password page or a challenge still wins (V180). |
+  | 200 + XML (`application/xml`, `text/xml`), when a sitemap was asked for (`expect: "xml"`, §6.6) | ok — the text, parsed in the panel (§6.5). XML where JSON was asked for, or JSON where a sitemap was, is an "unexpected answer"; HTML is a password page or an "unexpected page", as above (V240) |
   | 401 | S5 (a redirect to `/password` can't be seen: §5.5) |
   | 403 with challenge markers | S6 |
   | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried |
@@ -639,7 +659,8 @@ these same limits (§9.8).
 | running → completed | All work done, nothing missing |
 | running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
 | paused → completed_with_gaps | Not resumed within its window (24 h from the last checkpoint for catalog-type jobs, F5 step 6): "Not resumed in time"; or saved in an older cursor format (§5.3, D70). Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
-| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229) |
+| running → paused (asking) | A fallback load about to pass 50 requests (`needs-approval`, §5.3, V245) |
+| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229); a Storefront API load whose first page fails or is too large (`graphql-unavailable`), a sitemap load whose sitemap or every product file can't be read (`sitemap-unavailable`), or whose first products all fail (`catalog-unavailable`, D72) (V245) |
 | queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7); a queued or paused job whose data "Delete all history" removed (§7.2) |
 
 - **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
@@ -702,7 +723,7 @@ these same limits (§9.8).
 | `productsPage` | `/[prefix]products.json?limit=250&page=N` | F5 | Decimal-string prices; variant `available`; flags products with exactly 250 variants |
 | `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | |
 | `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | Membership and collection order |
-| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared |
+| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared. Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
 | `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
 | `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
 | `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66). F2's home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`, never for S4 (SRS R233, V175) |
@@ -730,7 +751,8 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   |---|---|---|
   | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices: below. |
   | Barcode | `.js` (enrich) or GraphQL | `products.json` has none |
-  | Weight | `products.json` `grams` → `.js` | |
+  | Image alt text | `products.json` (only in a variant's `featured_image`) → `.js` `media` → GraphQL `altText` | Seen on Shopify's Dawn demo store, 2026-12-15 (V235) |
+  | Weight | `products.json` `grams` → `.js` → GraphQL | GraphQL gives a weight and its unit: grams and kilograms become grams by shifting the written digits; pounds and ounces stay blank, since Shopify's own rounding can't be repeated (P1, V238) |
   | Tags | `products.json` → GraphQL | Spike 9: GraphQL returned tags without a token; refused → blank, labelled (§6.3) |
   | Variants past 250 | GraphQL, only once its cursor paging finished for that product | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
   | Updated date | GraphQL `updatedAt` | Never `products.json`: its `updated_at` is the time of the response (spike 12). Whether GraphQL's is the product's own date `[confirm in M2]` |
@@ -740,7 +762,8 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   JPY included. It is divided by 100 on its digits — never in floating point — and written the
   way `products.json` writes that currency: two decimals (`46500` → `"465.00"`), none where the
   job's `products.json` prices have none (`150000` → `"1500"` in JPY); with no `products.json`
-  page to learn from, two decimals. In enrichment the `.js` price is only compared: a mismatch
+  page to learn from, two decimals — so the sitemap load always writes two (`"1500.00"` in JPY,
+  the same amount), and the panel says so (V251). In enrichment the `.js` price is only compared: a mismatch
   goes to the report, and the `products.json` price stays (SRS R213).
 - **Sources are recorded.** Every product keeps its main `source` (F5); a field filled from
   another source records that source too (P8).
@@ -758,24 +781,31 @@ From Shopify's Storefront API reference (checked 2026-12-10):
 
 What we do:
 
-- **Market:** the first query runs without a country; it answers in the store's default market
-  (spike 9: CAD on both online stores, for a requester in Pakistan). If its currency is the job's
-  pinned currency, the job goes on that way. If not, and the job's prefix is the one the user is
-  viewing, the queries name the visit's country and language with
-  `@inContext(country:, language:)` — `Shopify.country`, the market country of the visit (F2),
-  and `Shopify.locale`; spike 9 showed this works without a token (FR → EUR, GB → GBP). The
-  country isn't added blindly, because the visit's market can differ from the job's: our
-  requests carry no cookies (F2). Every price arrives with its currency code and is checked
-  against the job's pinned currency. **A product in another currency stays out of the dataset**
-  and is listed in the report ("answered in EUR; this scan is in GBP"), so one dataset never
-  mixes currencies (B7). `[confirm in M2 on the matrix stores]`
+- **Market** (V243, SRS R262): a query without a country answers in the store's default market
+  (spike 9: CAD on both online stores, for a requester in Pakistan). So when the load is for the
+  prefix the user is viewing, and that prefix isn't `/`, every query names the visit's country
+  and language with `@inContext(country:, language:)` — `Shopify.country`, the market country
+  of the visit (F2), and `Shopify.locale`; spike 9 showed this works without a token (FR → EUR,
+  GB → GBP). At the root, or under "Store default", no country is named: the visit's market can
+  differ from the job's, since our requests carry no cookies (F2). The language goes as its
+  base code (`fr-CA` → `FR`), except the four regional codes Storefront's `LanguageCode` lists
+  (`PT_BR`, `PT_PT`, `ZH_CN`, `ZH_TW`; `EN_US`, for one, isn't valid — checked with Shopify's
+  schema for 2026-10); a locale of another shape names no language.
+- **Currency** (V243): no `/cart.js` — every price arrives with its currency code. The job pins
+  the currency of its first priced answer. **A product in another currency stays out of the
+  dataset** and is counted in the report ("priced in another currency than this load's (CAD)
+  and left out"), so one dataset never mixes currencies (B7); so is a product whose variants
+  mix currencies. `[confirm in M2 on the matrix stores]`
+- **Order** (V250): cursor paging follows Shopify's id order, not the store's own order
+  (F5 step 4), so `fetchIndex` is id order here, and the panel says "Not in the store's own
+  order".
 - **Errors inside a 200 answer** are read before §5.4's table:
 
   | GraphQL answer | Result |
   |---|---|
   | `MAX_COMPLEXITY_EXCEEDED` | Halve the page size and retry, down to one product per page; then "this product is too large to read" |
   | `THROTTLED` | Treated like a 429 (§5.4) |
-  | A field refused because it needs a token `[code unknown: spike 9 saw no refusal; confirm in M2]` | That field is removed from the query for the rest of the job and left blank, labelled |
+  | A field refused because it needs a token `[code unknown: spike 9 saw no refusal; confirm in M2]` | Until a real refusal shows its code: an "unexpected answer", like errors only. Tags — the field Shopify's documentation says needs a token — can't come back blank on their own: the schema declares them always present, so a refused tag field blanks the whole answer (V239). Once the code is known, that field is removed from the query for the rest of the job and left blank, labelled |
   | `data` and `errors` together | The good records are kept; the rest count as failed |
   | `errors` only, any other code | "Unexpected answer" (§5.4) — never "0 results" |
 
@@ -784,6 +814,15 @@ What we do:
   `core/shopify/graphql.ts`), and complexity errors shrink it at run time. A product with
   more variants than one query can carry finishes them with its own cursor queries (F5's
   truncation fallback).
+  - **Measured** on Shopify's Dawn demo store with the real query, 2026-12-15 (V237): 25 products
+    with 25 variants and 20 images each cost 283; one product with 100 variants, 66; with 25
+    variants, 48; with 25 variants and 100 images, 52. Images are cheap, variants less so, and
+    the cost grows more slowly than the number of products.
+  - **So** (`shared/limits.ts`): each query asks for 100 variants and 250 images per product —
+    Shopify's most, so no product's images are cut — starting with 10 products. Each answer's
+    cost sizes the next query to fit 900 of the 1,000 points, at most doubling it (up to
+    Storefront's 250). `MAX_COMPLEXITY_EXCEEDED` halves it. A product with more than 100
+    variants reads the rest 250 at a time by its own cursor.
 - **Version:** each release pins **one** stable Storefront API version in
   `core/shopify/versions.ts`, reviewed at every release (§14.4); the recorded fixtures use that
   version (§13.3). No guessing among several versions — each guess would be another request to a
@@ -819,6 +858,16 @@ What we do:
   list"); so does a failed first page, which leaves nothing saved: the job ends `failed`,
   `catalog-unavailable`. A page that fails at page 100 ends the load at the cap. The rule is
   `settlePage` in `core/catalog/load.ts`.
+- **The fallbacks' failures** (V247, SRS R265, D72): a GraphQL page still failing after its
+  retries stops the load (`pages-failing`) — its cursor can't skip a page. A `.js` answering 404
+  is counted as a product that couldn't be read and the next is tried, without counting toward
+  a stop; two other failures in a row stop the load. The rules are `settleGraphqlPage` and
+  `settleItem` in `core/catalog/fallback.ts`.
+- **The fallbacks' report** (V246, SRS R264) adds four counts to every load's report:
+  `failedProducts`, `otherCurrency`, `variantsUnread` (products whose variants past 100 couldn't
+  all be read) and `listed` (the sitemap's own count). `isComplete` requires the first three to
+  be zero. A product still too complex for one query at one product per query stops the load
+  (`product-too-large`, §6.3).
 
 ### 6.5 Parsing HTML and XML
 
@@ -851,6 +900,12 @@ What we do:
 
 - `/sitemap.xml` is an index; it lists the `sitemap_products_N.xml` and
   `sitemap_collections_N.xml` files.
+- **Which product files** (V234): the root index also lists each market's own files
+  (`/en-fr/sitemap_products_1.xml` on Shopify's Dawn demo store, 2026-12-15). A load reads its
+  prefix's own files when the index lists them — a language can translate handles — and the
+  root's otherwise. Index entries that aren't product files are skipped; a product file's other
+  addresses (its first is the home page) are counted, not read. The XML is parsed by
+  `panel/dom/xml.ts`, which keeps each entry's `<loc>` and `<lastmod>` only.
 - **Only addresses on the connected origin are used.** A sitemap can list another domain — the
   store's primary domain, or a per-country domain. Those addresses are counted in the report ("the
   sitemap lists N addresses on another domain") and never requested (B8, §5.5).
@@ -860,6 +915,13 @@ What we do:
   `lastmod`.
 - At most **50,000 addresses per file** (the Sitemaps protocol's own limit) and 50 MB (§5.4).
   Addresses past the limit are counted in the report, not read.
+- **The sitemap load** (V248): `/cart.js` for the currency (F5 step 0), the index, then every
+  product file. Handles are taken once each, in the files' order, and written as the job's items
+  (§7.2) with the cursor; a file that fails is counted, and if every file fails the job ends
+  `sitemap-unavailable`. Then one `.js` per item, up to 4 asked at once (the store limiter
+  decides), each saved only after every item before it, like catalog pages (§5.3). A product's
+  `page` in the snapshot is its item number + 1, so the report and store order read as for
+  `products.json`.
 
 ### 6.7 When Shopify's answers change (D41)
 
@@ -898,7 +960,7 @@ What we do:
 | `collections` | `[snapshotId, collectionId]` | — | Collection (B10) |
 | `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
-| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6) |
+| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
 | `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; `lastCheck` comes with updates in M3 (F15, V187) |
 | `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
@@ -927,7 +989,9 @@ What we do:
   opens one transaction and only issues database requests until it finishes. A browser test
   guards this (§13.1).
 - **A catalog load writes as it goes:** its snapshot's id is chosen when the job starts, but the
-  snapshot is written with the first saved page, status "in progress"; each page's records,
+  snapshot is written with the first saved product — or when the load ends, if it ends with
+  none — status "in progress" (V249); until then a checkpoint holds only the cursor and the job's
+  items, and a fallback's cursor records whether the header exists (`saved`). Each page's records,
   membership rows, the store row and the job cursor are saved in one transaction (§5.3). While in
   progress, its `finishedAt` is the time of the last saved page. A load that ends before its first
   page is saved leaves no snapshot; its job record says why (`failed`, §5.6). If the snapshot it
@@ -1666,7 +1730,8 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
   name.
 - **The catalog** (`area: 'catalog'`, V229): `products.format-changed` — `products.json`
   answered records without the essential fields, and the reader is off until the panel reopens
-  (§6.7). `storeDomain` is the host only.
+  (§6.7). `storeDomain` is the host only. `graphql.format-changed` is the same for the
+  Storefront API, whose fallback is then not offered until the panel reopens (V245).
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -2286,6 +2351,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D69 | The store's password page decides S5 from the probe alone, before any request, and the result isn't kept for its origin | A closed store may still answer `/meta.json` with its details (our development store: 200 JSON while closed, 2026-12-14), so that answer can't tell S5 and must not be read from a closed store; the next page must be checked afresh once the store is unlocked | Asking `/meta.json` and reading S5 from its answer (it said S3); keeping the page's S5 for the origin (an unlocked store would still show S5) | Agreed 2026-12-14 (M1 acceptance, SRS R246) |
 | D70 | Each job type's cursor carries a format number. On resume, an older format ends the job with gaps ("Start fresh" only, partial data kept and labelled); a newer one is left untouched; job types that start again anyway ignore an older cursor | A release may change what a saved place means; reading an old cursor as a new one could skip or repeat pages without saying so (P2). A newer cursor belongs to a release the user went back from (D62) | Converting old cursors (code kept for every old format, each a new way to resume wrongly); deleting the job and its data (loses what was saved) | Agreed 2026-12-15 (M2 slice A, SRS R252) |
 | D71 | A catalog page still failing after its retries is reported and the next page is tried; two failed pages in a row stop the load, and so does a failed first page, which leaves nothing saved and ends the job `failed` | One failed page among many is worth going past — the report lists it (P2) — but failures in a row mean the store or the network is failing, and asking for the rest only adds load (P4); without page 1 there is nothing to plan from | Stopping at the first failed page (one glitch loses the rest of a large store); trying every page to the cap regardless (up to 99 useless requests to a failing store) | Agreed 2026-12-15 (M2 slice B, SRS R259) |
+| D72 | In the sitemap load, a product whose `.js` answers 404 is counted as unread and the next is tried, without counting toward a stop; two other failures in a row stop the load, and with nothing saved yet the job fails `catalog-unavailable` | A sitemap names products that may have gone since it was written, so a 404 says nothing about the store; other failures in a row mean the store or the network is failing (P4), as in D71 | Treating a 404 like any failure (two gone products in a row would end a healthy load); never stopping on failures (one request per product to a failing store) | Agreed 2026-12-15 (M2 slice C, SRS R265) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2626,3 +2692,21 @@ R numbers.
 | V231 | M2 slice B live check: Shopify serves `/cart.js` as `text/javascript`, which the response table read as an unexpected answer, so no load ever confirmed its currency | §5.4: JSON served as JavaScript is read from Shopify's `.js` addresses only (`expect: "ajax"`). The test store now answers the same way. |
 | V232 | M2 slice B live check: the first measurement against B8's 100 ms goal | §6.5: up to 122 ms on a 25,000-product load; a worker if M2's sign-off measurement agrees. |
 | V233 | M2 slice B live check: the catalog load's first run on live stores had no record | `docs/qa/m2-catalog-live.md`, and `npm run live:catalog` (`tests/live/m2-catalog.spec.ts`, §13.7). |
+| V234 | M2 slice C: the sitemap index also lists each market's own product files, and §6.6 didn't say which to read | §6.6: the load's prefix's own files, else the root's; other addresses counted, not read. |
+| V235 | M2 slice C: `.js` and GraphQL give image alt text, which the source table didn't list | §6.2: an "Image alt text" row — `products.json` (variant's `featured_image`) → `.js` `media` → GraphQL. |
+| V236 | M2 slice C: where `.js` gives each value wasn't written down | §6.1 `productJs`: `text/javascript`; `weight` in grams; images from `media` (images only) or plain addresses; image ids only from the variants' `featured_image`. |
+| V237 | M2 slice C: GraphQL's page size had no starting numbers | §6.3: the measured costs; 10 products with 100 variants and 250 images to start, then sized from each answer's cost to 900 points, at most doubling; more variants by the product's own cursor. |
+| V238 | M2 slice C: the weight row skipped GraphQL, which gives a weight and its unit | §6.2: grams and kilograms by shifting digits; pounds and ounces blank (P1). |
+| V239 | M2 slice C: a refused tag field can't come back blank on its own — the schema declares tags always present | §6.3: until a real refusal's code is seen, such an answer is "unexpected"; the open check stays. |
+| V240 | M2 slice C: §5.4's table had no row for XML | §5.4: XML only where a sitemap was asked for (`expect: "xml"`); otherwise "unexpected". |
+| V241 | M2 slice C: §5.4 described GET requests only | §5.4: the GraphQL query is the one POST, with a JSON body and the same options. |
+| V242 | M2 slice C: the job table had no way to say which reader a catalog job uses | §5.1: a fallback is a `catalog` job whose scope names its `reader`, with its own snapshot and cursor; one shared runner. |
+| V243 | M2 slice C: §6.3 named the visit's market only after a first answer in the wrong currency, and pinned the currency from `/cart.js` | §6.3: `@inContext` from the start for the viewed prefix (not `/`), the language mapping, and the currency of the first priced answer; other currencies left out and counted. |
+| V244 | M2 slice C: the fallback cost rule had no mechanism | §5.3: the question saved in the cursor, a `needs-approval` pause, Continue as a resume; how each load estimates and when it asks again. |
+| V245 | M2 slice C: the fallbacks' ends had no reasons, and the API's format change no code | §5.6: `needs-approval`, `graphql-unavailable`, `sitemap-unavailable`; §11.7: `graphql.format-changed`. |
+| V246 | M2 slice C: the report had no counts for what the fallbacks couldn't read | §6.4: `failedProducts`, `otherCurrency`, `variantsUnread`, `listed`; complete only when the first three are zero; the `product-too-large` stop. |
+| V247 | M2 slice C: D71's failed-page rule doesn't fit a cursor or one request per product | §6.4: GraphQL stops at its first failing page; `.js` 404s counted without stopping (D72). |
+| V248 | M2 slice C: §6.6 didn't say how a sitemap load runs or where its handles are kept | §6.6, §7.2: handles saved as job items; one `.js` each, up to 4 asked at once, saved in order; `page` = item number + 1. |
+| V249 | M2 slice C: a sitemap load saves nothing for many requests before its first product, so "written with the first page" would leave an empty snapshot in progress | §7.2: the header is written with the first saved product, or at the end; until then the cursor and items only. |
+| V250 | M2 slice C: GraphQL's cursor can't follow the store's own order | §6.3: id order, said in the panel. |
+| V251 | M2 slice C: the sitemap load never has a `products.json` page to learn decimals from | §6.2: it always writes two decimals, the same amount, and the panel says so. |

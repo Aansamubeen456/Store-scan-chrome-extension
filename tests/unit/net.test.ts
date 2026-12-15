@@ -37,6 +37,28 @@ describe('request', () => {
     });
   });
 
+  it('[D20] [D40] a GraphQL query is the one POST: a JSON body, still no cookies or referrer', async () => {
+    const fetchFn = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response('{"data":{}}', { headers: { 'content-type': 'application/json' } }),
+      ),
+    );
+    await request('https://shop.example/api/2026-10/graphql.json', {
+      expect: 'json',
+      jsonBody: '{"query":"{ shop { name } }"}',
+      fetchFn,
+    });
+    expect(fetchFn.mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: '{"query":"{ shop { name } }"}',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      redirect: 'manual',
+    });
+  });
+
   it('[D20] an opaque redirect is reported, never followed', async () => {
     const opaque = { type: 'opaqueredirect', status: 0, body: null } as unknown as Response;
     const got = await request('https://shop.example/meta.json', {
@@ -154,6 +176,25 @@ describe('readAnswer', () => {
     expect(readAnswer(answer(200, 'not json', js), now, 'ajax')).toEqual({
       kind: 'unexpected-answer',
     });
+  });
+
+  it('[F5] a sitemap is read as XML only where one was asked for; HTML is never a sitemap', () => {
+    const xml = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>';
+    expect(
+      readAnswer(answer(200, xml, { contentType: 'application/xml; charset=utf-8' }), now, 'xml'),
+    ).toEqual({ kind: 'xml', text: xml });
+    expect(readAnswer(answer(200, xml, { contentType: 'text/xml' }), now, 'xml')).toMatchObject({
+      kind: 'xml',
+    });
+    expect(readAnswer(answer(200, xml, { contentType: 'application/xml' }), now, 'json')).toEqual({
+      kind: 'unexpected-answer',
+    });
+    expect(readAnswer(answer(200, '{}', { contentType: 'application/json' }), now, 'xml')).toEqual({
+      kind: 'unexpected-answer',
+    });
+    expect(
+      readAnswer(answer(200, '<html></html>', { contentType: 'text/html' }), now, 'xml'),
+    ).toEqual({ kind: 'unexpected-page' });
   });
 
   it('[F5] reads each status as §5.4 says', () => {

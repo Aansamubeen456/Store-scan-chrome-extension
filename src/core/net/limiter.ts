@@ -13,6 +13,7 @@ import {
   OTHER_REQUESTS_MAX,
   OTHER_REQUESTS_START,
   RETRIES_MAX,
+  RETRY_AFTER_DEFAULT_MS,
   RETRY_AFTER_PAUSE_MS,
   STORE_REQUESTS_MAX,
   STORE_REQUESTS_START,
@@ -132,6 +133,8 @@ export interface LimitedRequestDeps {
   attempt(): Promise<Answer>;
   /** False for a JSON answer of the wrong shape: retried once, then "unexpected answer" (§5.4). */
   accept?(value: unknown): boolean;
+  /** True for a JSON answer that is the host's "slow down" inside a 200 (GraphQL `THROTTLED`, §6.3). */
+  throttled?(value: unknown): boolean;
   now(): number;
   /** Resolves false if the request was cancelled while waiting. */
   sleep(ms: number): Promise<boolean>;
@@ -157,7 +160,9 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
     }
 
     let answer = await deps.attempt();
-    if (answer.kind === 'json' && deps.accept !== undefined && !deps.accept(answer.value)) {
+    if (answer.kind === 'json' && deps.throttled?.(answer.value) === true) {
+      answer = { kind: 'rate-limited', retryAfterMs: RETRY_AFTER_DEFAULT_MS };
+    } else if (answer.kind === 'json' && deps.accept !== undefined && !deps.accept(answer.value)) {
       answer = { kind: 'unexpected-answer' };
     }
     switch (answer.kind) {
@@ -190,6 +195,7 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
         return answer;
       case 'json':
       case 'html':
+      case 'xml':
       case 'not-available':
         limiter.succeeded();
         return answer;

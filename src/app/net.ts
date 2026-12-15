@@ -93,9 +93,13 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
 
 export interface StoreRequestOptions {
   expect: Expect;
+  /** A Storefront GraphQL query, sent with POST (§6.3). */
+  jsonBody?: string;
   signal?: AbortSignal;
   /** The reader's shape check (§6.7). */
   accept?(value: unknown): boolean;
+  /** GraphQL's `THROTTLED` inside a 200: treated like a 429 (§6.3). */
+  throttled?(value: unknown): boolean;
   onWait?(reason: 'limited' | 'retry', until: number): void;
   /** A job's requests: whether the click's access to the store has ended (§12.3). */
   accessEnded?(): boolean;
@@ -116,7 +120,7 @@ export async function storeRequest(url: string, options: StoreRequestOptions): P
           limiter.target,
           async () =>
             readAnswer(
-              await request(url, { expect: options.expect, signal }),
+              await request(url, { expect: options.expect, jsonBody: options.jsonBody, signal }),
               Date.now(),
               options.expect,
             ),
@@ -128,6 +132,7 @@ export async function storeRequest(url: string, options: StoreRequestOptions): P
       }
     },
     accept: options.accept,
+    throttled: options.throttled,
     onWait: options.onWait,
     now: Date.now,
     sleep: (ms) => sleep(ms, signal),

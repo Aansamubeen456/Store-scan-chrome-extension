@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.19 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.20 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -13,7 +13,8 @@ found while building theme detection (R239–R243); v1.15 applies M1's live acce
 (R244–R247, `docs/qa/m1-acceptance.md`); v1.16 sets M2's scope (R248–R251); v1.17 applies what
 M2 slice A found while building the job engine (R252–R254); v1.18 applies what M2 slice B found
 while building the catalog load (R255–R259); v1.19 applies slice B's live check (R260,
-`docs/qa/m2-catalog-live.md`).
+`docs/qa/m2-catalog-live.md`); v1.20 applies what M2 slice C found while building the fallback
+load (R261–R266).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -21,7 +22,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -449,9 +450,29 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Every page read, but the store's own count is different (store matrix: a store reporting 331 listed 229, 2026-12-15) | Complete — and the panel says why the numbers differ, so "229 of 331" next to "Complete" doesn't read as a contradiction: the store's count may include products it doesn't list to visitors in the user's country (R260). |
   | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
   | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
+- **Running a fallback** (R261): when the product list failed, or came back empty beside a
+  count, the panel offers (a) and (b) side by side, (a) first, each with one line on what it
+  costs; the user picks one. Each runs as its own catalog load, with its own snapshot labelled
+  with its source, under the same market choice as the Load button. A way whose answer changed
+  (DESIGN §6.7) isn't offered again until the panel reopens.
+  - **(a)'s currency and order** (R262): the API's prices carry their own currency code, so (a)
+    asks for no `/cart.js` — its currency is that of its first priced answer, and a product
+    priced in another currency is left out and counted, so one dataset never mixes currencies.
+    Its products come in id order, not the store's own order, and the panel says so.
+  - **Failures** (R265): (a) stops at its first page that still fails after its retries — a
+    cursor can't skip a page; a failed first page ends the job with nothing saved ("Shopify's
+    Storefront API gave no product list for this store"). (b) goes past a product whose `.js`
+    answers 404 (gone since the sitemap was written) — it is counted, not a reason to stop; two
+    other failures in a row stop the load (as step 2, DESIGN D72), and with nothing saved yet the
+    job fails. A sitemap that can't be read ends (b) with nothing saved.
 - **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
   request count and time first, and runs only if the user agrees. The primary path never asks:
   `/cart.js` and at most 100 `products.json` pages, started by the user's own Load click (R258).
+  **How it asks** (R263): the job pauses, "Waiting for your OK before it makes more requests",
+  with the estimate; Continue resumes it. (a)'s estimate comes from its first page's cost and the
+  store's count and errs high; with no count, it always asks. (b) asks before reading its
+  product files if they would pass 50, and again with the exact number of products once the
+  files are read — an OK covers only what it showed.
 - **One converter per source:** `products.json`, `.js`, Storefront GraphQL and the sitemap return
   different shapes — prices as decimal strings / integer minor units / amount + currency code;
   images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
@@ -468,7 +489,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Acceptance:** for a store of N published products the report states "N of N" or lists exactly
   which pages/products failed and why. UI stays responsive at 25,000 products. Prices are never
   labelled with a currency that wasn't confirmed for the same request mode. A password or
-  challenge page never produces "0 products".
+  challenge page never produces "0 products". A fallback's report also counts the products that
+  couldn't be read, those left out for another currency and those whose variants couldn't all be
+  read, and (b) gives the number the sitemap lists; the load is complete only when the first
+  three are zero. A product too large for the Storefront API even alone stops (a) there, and
+  says so (R264).
 
 ### F6 — Collections and collection membership
 - **Request rules:** the same as F5 — no cookies (P9), the shared per-host limiter, the response
@@ -1531,6 +1556,12 @@ max 1 MB, 7 days.
 | R258 | M2 slice B: the fallback cost rule (ask above 50 requests) could be read as covering a normal 100-page load | F5: the primary path (`/cart.js` and at most 100 pages) never asks; only fallbacks do. |
 | R259 | M2 slice B: F5 had no rule for a page that fails after its retries | F5 step 2: it is reported and the next page tried; two failed pages in a row stop the load; a failed first page ends it with nothing saved (DESIGN D71). |
 | R260 | M2 slice B live check: Denim Tears read to its last page gave 229 of the 331 products it reports; the panel showed "Complete" beside "229 of 331" with no word on why | F5-FB: a complete load whose count differs from the store's own says the store may count products it doesn't list to the user's country (`docs/qa/m2-catalog-live.md`). |
+| R261 | M2 slice C: F5-FB said fallbacks are "tried in order", but not who starts them or what they produce | F5-FB "Running a fallback": the panel offers (a) and (b), (a) first; the user picks; each is its own load and snapshot, labelled with its source (DESIGN §5.1). |
+| R262 | M2 slice C: the Storefront API's prices carry their currency, so step 0's `/cart.js` adds nothing there; its cursor paging can't follow the store's own order | F5-FB (a): its currency is its first priced answer's; another currency is left out and counted; id order, said in the panel (DESIGN §6.3). |
+| R263 | M2 slice C: the fallback cost rule didn't say how the question is asked, nor what an OK covers when (b)'s count is known only after its files are read | F5 cost rule: a pause with the estimate and Continue; (a) errs high and always asks without a count; (b) asks again with the exact count (DESIGN §5.3). |
+| R264 | M2 slice C: the report had no place for products the fallbacks couldn't read, left out, or read only in part | F5 acceptance: those three counts, the sitemap's own count, and "complete" only when the three are zero; a product too large for the API stops (a) (DESIGN §6.4). |
+| R265 | M2 slice C: step 2's failed-page rule doesn't fit a cursor, which can't skip a page, nor `.js`, where a 404 only means one product is gone | F5-FB "Failures": (a) stops at its first failing page; (b) counts 404s without stopping, and two other failures in a row stop it (DESIGN D72). |
+| R266 | M2 slice C: headless stores (S4), the main reason for (a), have no fallback offer yet | B13 M2: S4's fallbacks follow the online-store ones. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1539,7 +1570,7 @@ max 1 MB, 7 days.
 | M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats; not made in M0, so made at the start of M2's export work, R251) | User approves |
 | M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
 | M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), a History section in the panel with the setting, the number of saved stores and "Delete all history" (deleting one store, the stores list, export and import come with M6's History screen, R238), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
-| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, with its barcode and weight enrichment; F6 collections; F7 browser (its stats panel and F7b bestsellers move to M6, R249); F8 CSV/JSON export to Downloads (a folder you choose comes with F11 in M4, R249) | The Shopify CSV passes the upload tool's validator (the copied `validateFile` and its own `validate` command) and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests (R248) |
+| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, with its barcode and weight enrichment (F5-FB on headless stores, S4, follows the online-store fallbacks, R266); F6 collections; F7 browser (its stats panel and F7b bestsellers move to M6, R249); F8 CSV/JSON export to Downloads (a folder you choose comes with F11 in M4, R249) | The Shopify CSV passes the upload tool's validator (the copied `validateFile` and its own `validate` command) and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests (R248) |
 | M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
 | M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |

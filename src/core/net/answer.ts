@@ -16,6 +16,8 @@ export type Answer =
   | { kind: 'json'; value: unknown; poweredBy: string | null }
   /** 200 HTML when a page was asked for (§6.1 `pageHtml`), and it isn't a password page. */
   | { kind: 'html'; text: string; poweredBy: string | null }
+  /** 200 XML when a sitemap was asked for (§6.6, V240); parsed by the panel (§6.5). */
+  | { kind: 'xml'; text: string }
   /** 200 that isn't JSON or HTML, or JSON that doesn't parse. */
   | { kind: 'unexpected-answer' }
   /** 200 HTML, when JSON was asked for, that is neither a password page nor a challenge. */
@@ -63,6 +65,7 @@ export function retryAfterMs(value: string | null, now: number): number {
 
 const isJson = (type: string): boolean => /^application\/([\w.+-]+\+)?json\b/.test(type);
 const isHtml = (type: string): boolean => /^(text\/html|application\/xhtml\+xml)\b/.test(type);
+const isXml = (type: string): boolean => /^(application|text)\/xml\b/.test(type);
 /** Shopify serves its Ajax `.js` endpoints' JSON as JavaScript (`/cart.js`: `text/javascript`). */
 const isJavaScript = (type: string): boolean => /^(text|application)\/(x-)?javascript\b/.test(type);
 
@@ -84,6 +87,9 @@ export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json')
     return expect === 'html'
       ? { kind: 'html', text: body, poweredBy: headers.poweredBy }
       : { kind: 'unexpected-page' };
+  }
+  if (expect === 'xml') {
+    return isXml(headers.contentType) ? { kind: 'xml', text: body } : { kind: 'unexpected-answer' };
   }
   const readable =
     isJson(headers.contentType) || (expect === 'ajax' && isJavaScript(headers.contentType));

@@ -24,11 +24,41 @@ export const CATALOG_PAGE_STORES = [
   'stores',
 ] as const;
 
+/** A checkpoint's transaction over at least the page's tables. */
 type PageTx = IDBPTransaction<
   StoreScanDB,
-  ('jobs' | (typeof CATALOG_PAGE_STORES)[number])[],
+  ('jobs' | 'jobItems' | (typeof CATALOG_PAGE_STORES)[number])[],
   'readwrite'
 >;
+
+/**
+ * A product the sitemap named, as a job item of a sitemap load (F5-FB (b), §6.6, §7.2, V248): the handles are
+ * written once, and each item's result is written with its product.
+ */
+export type SitemapItemRow = {
+  jobId: string;
+  seq: number;
+  handle: string;
+  lastmod?: string;
+  status: 'planned' | 'saved' | 'failed';
+  /** Why it failed, as the report counts it. */
+  reason?: string;
+};
+
+/** A sitemap load's items from `from` on, in order. */
+export async function sitemapItemsFrom(
+  db: StoreScanDb,
+  jobId: string,
+  from: number,
+): Promise<SitemapItemRow[]> {
+  const rows = await db.getAll(
+    'jobItems',
+    IDBKeyRange.bound([jobId, from], [jobId, Number.MAX_SAFE_INTEGER]),
+  );
+  return rows.filter(
+    (row): row is SitemapItemRow => typeof row.handle === 'string' && typeof row.seq === 'number',
+  );
+}
 
 /** The snapshot was deleted while its job was paused: the job can't carry on (§7.2). */
 export class SnapshotGone extends Error {

@@ -7,6 +7,8 @@
 /** One path segment of a Shopify market or language prefix: `en`, `de`, `en-ca`, `en-int`. */
 const SEGMENT = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i;
 
+export const isPrefixSegment = (segment: string): boolean => SEGMENT.test(segment);
+
 /** A prefix of the right shape: `/`, or one market or language segment between slashes. */
 export const isRoot = (value: string): boolean => {
   if (value === '/') return true;

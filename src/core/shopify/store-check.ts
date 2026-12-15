@@ -69,7 +69,8 @@ export function checkStore(reading: ShopifyReading, path: string, outcome: Outco
       return missing('refused');
     case 'unexpected-page':
     case 'html':
-      // `html` only answers a page request; `/meta.json` asks for JSON.
+    case 'xml':
+      // `html` and `xml` only answer page and sitemap requests; `/meta.json` asks for JSON.
       return missing('unexpected-page');
     case 'password':
       return { state: 'password' };

@@ -31,6 +31,8 @@ export const DIAGNOSTIC_CODES = [
   'jobs.finish-failed',
   // A `products.json` page listed products, none of them usable: Shopify's format changed (§6.7).
   'products.format-changed',
+  // The same for a Storefront GraphQL page (F5-FB (a)).
+  'graphql.format-changed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
