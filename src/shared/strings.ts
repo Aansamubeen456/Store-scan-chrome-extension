@@ -220,6 +220,7 @@ export const STRINGS = {
       'product.js': 'Read one by one from the store’s sitemap. Prices with two decimals.',
       'storefront-graphql':
         'Read through Shopify’s Storefront API. Not in the store’s own order. Prices with two decimals.',
+      'collection-products.json': 'Read from the collection’s product list, in its own order.',
     },
     fallback: {
       heading: 'Other ways to load',
@@ -257,15 +258,66 @@ export const STRINGS = {
       continue: 'Continue',
     },
   },
+  collections: {
+    heading: 'Collections',
+    load: 'Load the collection list',
+    loading: 'Loading collections…',
+    readerOff:
+      'Shopify’s answer for the collection list changed — loading collections is off for now. Close and reopen the panel to try again.',
+    latest: 'Latest list',
+    count: (received: number, reported: number | null): string =>
+      reported === null
+        ? `${received.toLocaleString()} collections listed.`
+        : `${received.toLocaleString()} of ${reported.toLocaleString()} collections listed (the count is the store’s own).`,
+    none: 'This store lists no collections to visitors.',
+    countDiffers:
+      'Every page was read. The store’s own count is different: it also counts collections it doesn’t list to visitors.',
+    onlyListed:
+      'Only the collections the store lists are here. Collections linked only from menus or the sitemap aren’t read yet.',
+    stop: {
+      'last-page': '',
+      'page-cap':
+        'Shopify lists at most 25,000 collections this way; any beyond that weren’t loaded.',
+      'ignored-paging': (received: number): string =>
+        `The store ignored paging — loaded ${received.toLocaleString()} collections.`,
+      'pages-failing': 'The store stopped serving its collection list; loading stopped.',
+      'stopped-by-store':
+        'The store stopped the load (a password page or bot protection). What was loaded is kept.',
+      'format-changed': 'Shopify’s answer for the collection list changed; loading stopped.',
+      'product-too-large': '',
+    },
+    filter: 'Find a collection',
+    shown: (shown: number, total: number): string =>
+      shown === total
+        ? `${total.toLocaleString()} shown.`
+        : `First ${shown.toLocaleString()} of ${total.toLocaleString()} matches shown; type to narrow them.`,
+    noMatch: 'No collection matches.',
+    storeSays: (n: number): string => `The store says ${n.toLocaleString()} products.`,
+    countHint:
+      'A collection’s product count is the store’s own and is often wrong; loading counts what the collection really lists.',
+    loadOne: (title: string): string => `Load products of ${title}`,
+    loadOneShort: 'Load products',
+    collectionReaderOff:
+      'Shopify’s answer for a collection’s products changed — loading collections’ products is off for now. Close and reopen the panel to try again.',
+    loaded: (received: number, complete: boolean): string =>
+      `${received.toLocaleString()} products loaded${complete ? ', every page read.' : ' — incomplete.'}`,
+    noProducts: 'This collection lists no products.',
+    allIsCatalog:
+      'On Shopify, “all” usually stands for every product: loading the product list above is the complete way to read it.',
+  },
   jobs: {
     heading: 'Jobs',
     catalog: 'Product list',
     catalogGraphql: 'Product list (Storefront API)',
     catalogSitemap: 'Product list (sitemap)',
-    progress: (done: number, total: number | undefined): string =>
-      total === undefined
-        ? `${done.toLocaleString()} products`
-        : `${done.toLocaleString()} of ${total.toLocaleString()} products`,
+    collectionsList: 'Collection list',
+    collection: (title: string): string => `Collection: ${title}`,
+    progress: (done: number, total: number | undefined, unit: string): string => {
+      const what = unit === 'collections' ? 'collections' : 'products';
+      return total === undefined
+        ? `${done.toLocaleString()} ${what}`
+        : `${done.toLocaleString()} of ${total.toLocaleString()} ${what}`;
+    },
     state: {
       queued: 'Waiting to start',
       running: 'Running',
@@ -295,6 +347,10 @@ export const STRINGS = {
       'needs-approval': 'Waiting for your OK before it makes more requests.',
       'graphql-unavailable': 'Shopify’s Storefront API gave no product list for this store.',
       'sitemap-unavailable': 'The store’s sitemap couldn’t be read.',
+      'collections-unavailable': 'The store’s collection list couldn’t be read.',
+      'collection-unavailable': 'This collection’s product list couldn’t be read.',
+      'collection-not-published':
+        'This collection isn’t published to the online store, so it has no public product list.',
       'format-changed': 'Shopify’s answer changed.',
       finished: '',
       'finished-with-gaps': 'Something is missing — see the load’s report.',

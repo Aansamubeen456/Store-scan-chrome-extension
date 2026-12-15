@@ -3,25 +3,21 @@
 // product list doesn't work, the two other ways in (F5-FB), each asking first before it makes more
 // than 50 requests. Store-supplied text is shown as plain text only (F2).
 import { use, useCallback, useEffect, useState } from 'react';
-import { isProductsReaderOff, isReaderOff, readCatalogScope } from '../../app/catalog';
+import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
-import { askOf, visitMarket, type FallbackAsk } from '../../core/catalog/fallback';
+import { visitMarket } from '../../core/catalog/fallback';
 import { countDiffers, type CatalogReport, type FallbackReader } from '../../core/catalog/load';
-import { madeByNewer, type JobRecord } from '../../core/jobs/job';
+import type { JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
 import { jobsOfStore } from '../../db/jobs';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { CatalogContext, type CatalogTools } from '../catalog';
+import { CollectionsBlock } from './CollectionsSection';
+import { JobRow, readerOf, timeOf } from './JobRow';
 
 const JOBS_SHOWN = 5;
-
-const timeOf = (at: number): string =>
-  new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-const minutesOf = (ms: number | null): number | null =>
-  ms === null ? null : Math.max(1, Math.ceil(ms / 60_000));
 
 /** This store's catalog jobs, newest first, followed through every window's changes (§5.7). */
 function useStoreData(tools: CatalogTools, storeKey: string) {
@@ -48,101 +44,6 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
   }, [tools, refresh]);
 
   return { jobs, snapshots };
-}
-
-const readerOf = (job: JobRecord): FallbackReader | undefined =>
-  readCatalogScope(job.scope)?.reader;
-
-function jobLabel(job: JobRecord): string {
-  switch (readerOf(job)) {
-    case 'storefront-graphql':
-      return STRINGS.jobs.catalogGraphql;
-    case 'sitemap':
-      return STRINGS.jobs.catalogSitemap;
-    default:
-      return STRINGS.jobs.catalog;
-  }
-}
-
-/** What a load paused for the user's OK needs next (F5-FB, the fallback cost rule). */
-function askText(ask: FallbackAsk): string {
-  const minutes = minutesOf(ask.timeMs);
-  switch (ask.unit) {
-    case 'pages':
-      return STRINGS.catalog.ask.pages(ask.requests, ask.perRequest, minutes);
-    case 'sitemap-files':
-      return STRINGS.catalog.ask.files(ask.requests ?? 0);
-    case 'products':
-      return STRINGS.catalog.ask.products(ask.requests ?? 0, minutes);
-  }
-}
-
-function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
-  const [busy, setBusy] = useState(false);
-  const act = (action: () => Promise<unknown>): void => {
-    setBusy(true);
-    void action().finally(() => setBusy(false));
-  };
-  const newer = madeByNewer(job);
-  const reason = job.stateReason === undefined ? '' : STRINGS.jobs.reason[job.stateReason];
-  const resumeAt = job.state === 'paused' ? tools.catalog.resumeTime(job.id) : null;
-  const waiting = job.state === 'paused' || job.state === 'queued';
-  const live = waiting || job.state === 'running';
-  const ask =
-    job.state === 'paused' && job.stateReason === 'needs-approval' ? askOf(job.cursor) : null;
-
-  return (
-    <li className="jobs__row">
-      <p>
-        <strong>{jobLabel(job)}</strong> — {STRINGS.jobs.state[job.state]} ·{' '}
-        {STRINGS.jobs.progress(job.progress.done, job.progress.total)}
-      </p>
-      {reason ? <p className="panel__muted">{reason}</p> : null}
-      {ask !== null ? <p>{askText(ask)}</p> : null}
-      {job.stateReason === 'access-ended' && job.state === 'paused' ? (
-        <p className="panel__muted">{STRINGS.jobs.accessHint}</p>
-      ) : null}
-      {resumeAt !== null ? (
-        <p className="panel__muted">{STRINGS.jobs.resumeAt(timeOf(resumeAt))}</p>
-      ) : null}
-      {newer ? <p className="panel__muted">{STRINGS.catalog.newerJob}</p> : null}
-      {live ? (
-        <div className="jobs__actions">
-          {job.state === 'running' ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => act(() => tools.catalog.pause(job.id))}
-            >
-              {STRINGS.jobs.pause}
-            </button>
-          ) : null}
-          {waiting && !newer ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => act(() => tools.catalog.resume(job.id))}
-            >
-              {job.state === 'queued'
-                ? STRINGS.jobs.start
-                : ask !== null
-                  ? STRINGS.catalog.ask.continue
-                  : STRINGS.jobs.resume}
-            </button>
-          ) : null}
-          {newer ? null : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => act(() => tools.catalog.cancel(job.id))}
-            >
-              {STRINGS.jobs.cancel}
-            </button>
-          )}
-        </div>
-      ) : null}
-    </li>
-  );
 }
 
 function ReportLines({ report, currency }: { report: CatalogReport; currency: string | null }) {
@@ -288,6 +189,7 @@ export function CatalogSection({
   origin,
   viewingPrefix,
   reported,
+  collectionsReported,
   viewingCurrency,
   visitCountry,
   visitLocale,
@@ -297,6 +199,8 @@ export function CatalogSection({
   /** The page's market prefix (`/` at the root). */
   viewingPrefix: string;
   reported: number | null;
+  /** The store-reported collection count (F2), or null: a hint only. */
+  collectionsReported: number | null;
   viewingCurrency: string | null;
   /** `Shopify.country` and `Shopify.locale` of this visit (F2): GraphQL's `@inContext` (§6.3). */
   visitCountry: string | null;
@@ -311,6 +215,7 @@ export function CatalogSection({
       origin={origin}
       viewingPrefix={viewingPrefix}
       reported={reported}
+      collectionsReported={collectionsReported}
       viewingCurrency={viewingCurrency}
       visitCountry={visitCountry}
       visitLocale={visitLocale}
@@ -341,6 +246,7 @@ function CatalogPanel({
   origin,
   viewingPrefix,
   reported,
+  collectionsReported,
   viewingCurrency,
   visitCountry,
   visitLocale,
@@ -350,6 +256,7 @@ function CatalogPanel({
   origin: string;
   viewingPrefix: string;
   reported: number | null;
+  collectionsReported: number | null;
   viewingCurrency: string | null;
   visitCountry: string | null;
   visitLocale: string | null;
@@ -364,11 +271,12 @@ function CatalogPanel({
   const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
 
   const offerFallbacks = !busy && productsFailed(jobs, snapshots);
+  // The market chosen here also applies to the collections below (P8).
+  const prefix = viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/';
 
   const start = (reader?: FallbackReader): void => {
     setStarting(true);
     setNote(null);
-    const prefix = viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/';
     // GraphQL names the visit's market only for the prefix being viewed (§6.3).
     const market = prefix !== '/' ? visitMarket(visitCountry, visitLocale) : null;
     void readSettings()
@@ -393,55 +301,66 @@ function CatalogPanel({
   };
 
   return (
-    <section className="catalog" aria-label={STRINGS.catalog.heading}>
-      <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
-      {viewingPrefix !== '/' ? (
-        <fieldset className="catalog__prefix">
-          <legend>{STRINGS.catalog.prefixLegend}</legend>
-          <label>
-            <input
-              type="radio"
-              name="catalog-prefix"
-              checked={!useRoot}
-              onChange={() => setUseRoot(false)}
-            />{' '}
-            {STRINGS.catalog.prefixViewing(viewingPrefix)}
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="catalog-prefix"
-              checked={useRoot}
-              onChange={() => setUseRoot(true)}
-            />{' '}
-            {STRINGS.catalog.prefixRoot}
-          </label>
-          <p className="panel__muted">{STRINGS.catalog.prefixRootHint}</p>
-        </fieldset>
-      ) : null}
-      {overCap ? <p className="panel__muted">{STRINGS.catalog.overCap}</p> : null}
-      {readerOff ? (
-        <p>{STRINGS.catalog.readerOff}</p>
-      ) : (
-        <button type="button" disabled={busy || starting} onClick={() => start()}>
-          {busy ? STRINGS.catalog.loading : STRINGS.catalog.load}
-        </button>
-      )}
-      {offerFallbacks ? (
-        <Fallbacks disabled={starting} onStart={(reader) => start(reader)} />
-      ) : null}
-      {note ? <p className="panel__muted">{note}</p> : null}
-      {jobs.length > 0 ? (
-        <>
-          <h3 className="profile__subheading">{STRINGS.jobs.heading}</h3>
-          <ul className="jobs">
-            {jobs.map((job) => (
-              <JobRow key={job.id} job={job} tools={tools} />
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {latest !== null ? <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} /> : null}
-    </section>
+    <>
+      <section className="catalog" aria-label={STRINGS.catalog.heading}>
+        <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
+        {viewingPrefix !== '/' ? (
+          <fieldset className="catalog__prefix">
+            <legend>{STRINGS.catalog.prefixLegend}</legend>
+            <label>
+              <input
+                type="radio"
+                name="catalog-prefix"
+                checked={!useRoot}
+                onChange={() => setUseRoot(false)}
+              />{' '}
+              {STRINGS.catalog.prefixViewing(viewingPrefix)}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="catalog-prefix"
+                checked={useRoot}
+                onChange={() => setUseRoot(true)}
+              />{' '}
+              {STRINGS.catalog.prefixRoot}
+            </label>
+            <p className="panel__muted">{STRINGS.catalog.prefixRootHint}</p>
+          </fieldset>
+        ) : null}
+        {overCap ? <p className="panel__muted">{STRINGS.catalog.overCap}</p> : null}
+        {readerOff ? (
+          <p>{STRINGS.catalog.readerOff}</p>
+        ) : (
+          <button type="button" disabled={busy || starting} onClick={() => start()}>
+            {busy ? STRINGS.catalog.loading : STRINGS.catalog.load}
+          </button>
+        )}
+        {offerFallbacks ? (
+          <Fallbacks disabled={starting} onStart={(reader) => start(reader)} />
+        ) : null}
+        {note ? <p className="panel__muted">{note}</p> : null}
+        {jobs.length > 0 ? (
+          <>
+            <h3 className="profile__subheading">{STRINGS.jobs.heading}</h3>
+            <ul className="jobs">
+              {jobs.map((job) => (
+                <JobRow key={job.id} job={job} tools={tools} />
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {latest !== null ? (
+          <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
+        ) : null}
+      </section>
+      <CollectionsBlock
+        tools={tools}
+        storeKey={storeKey}
+        origin={origin}
+        prefix={prefix}
+        reported={collectionsReported}
+      />
+    </>
   );
 }

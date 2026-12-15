@@ -21,6 +21,8 @@ export function setIf<T extends object, K extends keyof T>(
 /** Why a value was left out, counted for the job (§6). */
 export type ProductWarning =
   | 'product-without-id'
+  /** A collection listed without an id or a handle (F6): left out, counted. */
+  | 'collection-without-id'
   | 'variant-without-id'
   | 'price-not-decimal'
   | 'grams-out-of-range'

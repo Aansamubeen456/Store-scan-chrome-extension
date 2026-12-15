@@ -1,18 +1,18 @@
 # Store Scan — Technical Design
 
-**Version:** 1.22 · **Date:** 2026-12-15 · **Implements:** SRS v1.21
+**Version:** 1.23 · **Date:** 2026-12-15 · **Implements:** SRS v1.22
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D73 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D73 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D74 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D74 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
-check in V252–V258 (`docs/qa/m2-fallback-live.md`).
+check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265.
 
 ---
 
@@ -455,6 +455,14 @@ cancelled`. Every final state comes with a report (P2).
   (`core/catalog/fallback.ts`). The three loads share one runner, `app/snapshot-load.ts` —
   checkpoints, pause, resume and the report's save — and differ only in what they ask for
   (`app/catalog.ts`, `app/catalog-fallback.ts`).
+- **A `collection` job is read by the same page load** (V259): its scope names the collection
+  (`handle`, `id`, `title`, the store's `productsCountReported`), and its pages are the
+  collection's `products.json` (source `collection-products.json`). The store's count only plans
+  how many pages to ask for at once; the report trusts no count (SRS F6 step 1). A
+  **`collections-list` job** reads `collections.json` one page at a time with the same paging
+  rules (D71; `app/collections.ts`), since a list rarely needs a second page. The panel has one
+  runner for every type, which picks the load by `job.type`, so Resume, Pause and Cancel work
+  without knowing which kind of job it is.
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -661,14 +669,15 @@ these same limits (§9.8).
 | running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
 | paused → completed_with_gaps | Not resumed within its window (24 h from the last checkpoint for catalog-type jobs, F5 step 6): "Not resumed in time"; or saved in an older cursor format (§5.3, D70). Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
 | running → paused (asking) | A fallback load about to pass 50 requests (`needs-approval`, §5.3, V245) |
-| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229); a Storefront API load whose first page fails or is too large (`graphql-unavailable`), a sitemap load whose sitemap or every product file can't be read (`sitemap-unavailable`), or whose first products all fail (`catalog-unavailable`, D72) (V245) |
+| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229); a Storefront API load whose first page fails or is too large (`graphql-unavailable`), a sitemap load whose sitemap or every product file can't be read (`sitemap-unavailable`), or whose first products all fail (`catalog-unavailable`, D72) (V245); a collection list whose first page fails (`collections-unavailable`), a collection whose first page fails (`collection-unavailable`) or answers 404 — not published to the online store, after one request (`collection-not-published`) (V260) |
 | queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7); a queued or paused job whose data "Delete all history" removed (§7.2) |
 
 - **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
   stays, marked incomplete, and the export gate (F8 "Export anyway") applies. The user can delete
   it. **A job that ends without finishing its run** — cancelled, not resumed in time, an older
-  cursor, its data deleted — marks its catalog snapshot `incomplete` in the same transaction as
-  the move, so no snapshot stays "in progress" once its job has ended (V226).
+  cursor, its data deleted — marks its snapshot (a catalog, a collection or a collection list)
+  `incomplete` in the same transaction as the move, so no snapshot stays "in progress" once its
+  job has ended (V226, V260).
 - `stateReason` holds the cause in plain words; the report and the jobs list show it.
 - **An unexpected error** in a running job (a fault in our code, not a store's answer) never
   leaves it `running`: it ends `completed_with_gaps` ("Finished with gaps") if a checkpoint was
@@ -722,8 +731,8 @@ these same limits (§9.8).
 | `meta` | `/meta.json` (origin root) | F1, F2 | 16 known keys, all optional |
 | `cart` | `/[prefix]cart.js` | F5 step 0 | `currency` only |
 | `productsPage` | `/[prefix]products.json?limit=250&page=N` | F5 | Decimal-string prices; variant `available`; flags products with exactly 250 variants |
-| `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | |
-| `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | Membership and collection order |
+| `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | Essential fields `id` and `handle`; `products_count` kept as the store's hint; the image's `src` and `alt`; `updated_at` left out, as on products (V261) |
+| `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | The shape of `products.json`, read by its converter, source `collection-products.json`; collection order; a 404 means not published to the online store (V261) |
 | `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared. Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
 | `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
 | `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, `sitemap_collections_N.xml` | F5-FB, F5 step 7, F6 | Parsed as XML (§6.5); rules in §6.6 |
@@ -945,7 +954,9 @@ What we do:
   fields** means the format changed: the reader stops with "Shopify's answer for <feature>
   changed — this feature is off for now", the event goes to the diagnostics log (F14), and the
   reader stays off until the panel is reopened. Every other feature keeps working (B7: "a failing
-  adapter disables only its feature").
+  adapter disables only its feature"). Each reader is switched off on its own: a collection's
+  product page that changes turns off collection loads, never the store's product list, though
+  both use the same converter (V262).
 
 ## 7. Data layer
 
@@ -965,11 +976,11 @@ What we do:
 | Store | Key | Indexes | Holds |
 |---|---|---|---|
 | `stores` | `storeKey` | `lastUsedAt`, `myshopifyDomain` | Store (B10) and its history flag |
-| `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog and collection snapshot headers (B10), incl. the report |
+| `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog, collection and collection-list snapshot headers (B10), incl. the report (V263) |
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
 | `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
-| `collections` | `[snapshotId, collectionId]` | — | Collection (B10) |
-| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6) |
+| `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` and the record (V263) |
+| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6); written from M2 slice E, with its first user, the collection filter (F7) (V264) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
@@ -1008,6 +1019,14 @@ What we do:
   page is saved leaves no snapshot; its job record says why (`failed`, §5.6). If the snapshot it
   already wrote is gone or being deleted, the page writer aborts and the job fails `data-deleted`
   (V224).
+- **Collections write the same way** (V263, D74). A single collection's snapshot
+  (`kind: "collection"`) is written by the catalog's page writer; its header adds `collection`
+  (the scope's collection) and its report holds no store count. A collection list's snapshot
+  (`kind: "collection-list"`) holds `origin`, `market`, the times, its status and its report
+  (the store-reported collection count, collections received, pages read, failed pages,
+  duplicates, warnings and why it stopped); each page's `collections` rows, the header, the store
+  row and the job cursor are saved in one transaction. A resumed list reads back the ids it holds,
+  so each collection is saved once.
 - **A record is always written together with its reference** (V41): the writer `put`s the record
   (same content, same key — harmless if it exists) in the same transaction as its
   `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
@@ -1742,7 +1761,10 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 - **The catalog** (`area: 'catalog'`, V229): `products.format-changed` — `products.json`
   answered records without the essential fields, and the reader is off until the panel reopens
   (§6.7). `storeDomain` is the host only. `graphql.format-changed` is the same for the
-  Storefront API, whose fallback is then not offered until the panel reopens (V245).
+  Storefront API, whose fallback is then not offered until the panel reopens (V245), and
+  `collections.format-changed` for `collections.json`, whose list is then off until the panel
+  reopens (V260). A collection's product page records `products.format-changed`; only collection
+  loads go off (V262).
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -2101,6 +2123,18 @@ load's, plus:
   every letter as `a` (`"9999 → 9999.99"`) — enough to see what kind of difference it is, never
   a value. This goes past V197's "pass or fail": a shape names no product, price or weight.
 
+**The collections' check** (planned for M2 slice D, not built or run yet; V265). The same rules as
+the catalog load's, plus:
+- **Polite:** two matrix stores; each list loaded once, and at most three collections loaded per
+  store, the smallest by the store's count.
+- **Checks per store:** the list's requests (one or two pages, no cookies, origin, prefix); every
+  collection once, in list order; the list compared with the store's `sitemap_collections_N.xml`
+  (how many only the sitemap names — this decides whether menu and sitemap discovery are built,
+  SRS F6 edge cases); each loaded collection's count beside the store's `products_count`; how
+  many collections answer 404; the panel's lines.
+- **What it keeps:** counts, request paths and statuses — never a collection's title, handle or
+  description.
+
 ### 13.8 Performance (B8)
 
 - **A generated store:** `npm run fixtures:synthetic` writes 25,000 products from a fixed seed —
@@ -2383,6 +2417,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D71 | A catalog page still failing after its retries is reported and the next page is tried; two failed pages in a row stop the load, and so does a failed first page, which leaves nothing saved and ends the job `failed` | One failed page among many is worth going past — the report lists it (P2) — but failures in a row mean the store or the network is failing, and asking for the rest only adds load (P4); without page 1 there is nothing to plan from | Stopping at the first failed page (one glitch loses the rest of a large store); trying every page to the cap regardless (up to 99 useless requests to a failing store) | Agreed 2026-12-15 (M2 slice B, SRS R259) |
 | D72 | In the sitemap load, a product whose `.js` answers 404 is counted as unread and the next is tried, without counting toward a stop; two other failures in a row stop the load, and with nothing saved yet the job fails `catalog-unavailable` | A sitemap names products that may have gone since it was written, so a 404 says nothing about the store; other failures in a row mean the store or the network is failing (P4), as in D71 | Treating a 404 like any failure (two gone products in a row would end a healthy load); never stopping on failures (one request per product to a failing store) | Agreed 2026-12-15 (M2 slice C, SRS R265) |
 | D73 | The Storefront API load leaves a variant's link to the product's first image blank, and keeps every other link | Shopify's `ProductVariant.image` falls back to the first image when a variant has none, and the API has no other variant image field, so such a link can't be told from the fallback; keeping it invented links for 52 of 510 variants on one live store (P1). A shopper sees the first image either way | Keeping every link (invents links); blanking only when every variant of a product links to the first image (lost fewer real links live — 0 and 21 against 65 and 41 — but keeps invented links on a product whose variants mix their own images and none); one `.js` request per product to check (one more request per product, P4) | Agreed 2026-12-15 (M2 slice C live check, SRS R267) |
+| D74 | A single collection's load is a snapshot of its own (`kind: "collection"`), compared only with the same collection; it never adds to or changes a catalog snapshot. Its products share records with every other snapshot (D18) | A partial set added to a full catalog makes its "complete" untrue, and a collection's order belongs to the collection; shared records keep the cost to one row per product | Merging into the newest catalog snapshot (changes a finished snapshot, mixes times and sources); membership rows only (no product data without a full catalog load first, which F6 says isn't needed) | Agreed 2026-12-15 (M2 slice D, SRS R271) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2748,3 +2783,10 @@ R numbers.
 | V256 | M2 slice C live check: neither fallback gives a variant's position | §6.2: a variant position row, `products.json` only. |
 | V257 | M2 slice C live check: the pinned currency matched `products.json`'s on both stores; tags came without a token; no field was refused | §6.3: the currency's confirm tag closed; the tags row and the refused-field row say so. |
 | V258 | M2 slice C live check: §13.7 had no fallbacks' check, and the check keeps difference shapes, more than V197's "pass or fail" | §13.1, §13.7: `npm run live:fallback`, how it reaches the offer, its checks, and the shapes it keeps. |
+| V259 | M2 slice D: §5.1 didn't say how a single collection or the list is read | §5.1: a `collection` job is the page load with the collection in its scope; `collections-list` reads one page at a time with D71's rules; one runner picks the load by job type. |
+| V260 | M2 slice D: new job reasons and a diagnostic code weren't listed, and the end of a job marked only catalog snapshots incomplete | §5.6: `collections-unavailable`, `collection-unavailable`, `collection-not-published`; a collection's and a list's snapshots are marked incomplete when their job ends, as a catalog's; §11.7: `collections.format-changed`. |
+| V261 | M2 slice D: §6.1's collection readers had no converter notes | §6.1: essential fields, the store's count as a hint, `updated_at` left out; a collection's products read as `products.json`, and its 404. |
+| V262 | M2 slice D: one converter serves two readers, and §6.7 didn't say which goes off | §6.7, §11.7: each reader goes off on its own; a collection's page changing never turns off the product list. |
+| V263 | M2 slice D: §7.2 had no collection-list snapshot and no fields for a saved collection (D74) | §7.2: both snapshot kinds, the `collections` row's fields, and how they are written. |
+| V264 | M2 slice D: the membership map isn't built yet (SRS F6 step 4) | §7.2: `memberships` written from slice E, with the collection filter (F7). |
+| V265 | M2 slice D: no live check for collections, and menu and sitemap discovery had no evidence either way (the Dawn demo's sitemap named the same 14 collections as its list) | §13.7: the collections' check, planned; it measures what only the sitemap names before discovery is built. |

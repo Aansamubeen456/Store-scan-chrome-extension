@@ -29,7 +29,7 @@ async function endSnapshot(tx: MoveTx, job: JobRecord, now: number): Promise<voi
   if (!FINAL_STATES.has(job.state) || job.snapshotId === undefined) return;
   const snapshots = tx.objectStore('snapshots');
   const row = await snapshots.get(job.snapshotId);
-  if (row?.kind === 'catalog' && row.status === 'in-progress') {
+  if (row !== undefined && row.kind !== 'profile' && row.status === 'in-progress') {
     await snapshots.put({ ...row, status: 'incomplete', finishedAt: now });
   }
 }

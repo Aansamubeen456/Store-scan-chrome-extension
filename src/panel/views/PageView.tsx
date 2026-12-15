@@ -119,6 +119,7 @@ function CheckView({
             origin={state.probe.origin}
             viewingPrefix={viewingRoot(state.probe.path, state.probe.shopify?.routesRoot)}
             reported={check.meta?.publishedProductsCount ?? null}
+            collectionsReported={check.meta?.publishedCollectionsCount ?? null}
             viewingCurrency={profile?.viewingCurrency?.value ?? null}
             visitCountry={profile?.marketCountry?.value ?? null}
             visitLocale={profile?.locale?.value ?? null}

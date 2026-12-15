@@ -33,6 +33,8 @@ export const DIAGNOSTIC_CODES = [
   'products.format-changed',
   // The same for a Storefront GraphQL page (F5-FB (a)).
   'graphql.format-changed',
+  // The same for a `collections.json` page (F6 step 1).
+  'collections.format-changed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

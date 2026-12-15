@@ -17,7 +17,7 @@ import { cartCurrency, cartUrl, isCartAnswer } from '../core/shopify/products';
 import type { ParseSitemap } from '../core/shopify/sitemap';
 import {
   CATALOG_PAGE_STORES,
-  getCatalogSnapshot,
+  getProductsSnapshot,
   SnapshotGone,
   snapshotProductIds,
   writeCatalogPage,
@@ -25,7 +25,12 @@ import {
   type SitemapItemRow,
 } from '../db/catalog';
 import type { StoreScanDb } from '../db/open';
-import type { CatalogSnapshotRow, ProductRecordRow, SnapshotProductRow } from '../db/schema';
+import type {
+  CatalogSnapshotRow,
+  ProductRecordRow,
+  ProductsSnapshotRow,
+  SnapshotProductRow,
+} from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
 import type { DiagnosticCode } from '../shared/diagnostics';
 import { RESUME_WINDOW_MS } from '../shared/limits';
@@ -48,18 +53,21 @@ export interface CatalogDeps {
 }
 
 /** Readers turned off by a changed format stay off until the panel reopens (§6.7, D41). */
-const readersOff = new Set<ProductSource>();
+/** A reader: of products, or of the collection list (F6). */
+export type ReaderName = ProductSource | 'collections.json';
+
+const readersOff = new Set<ReaderName>();
 
 export function isProductsReaderOff(): boolean {
   return readersOff.has('products.json');
 }
 
-export function isReaderOff(source: ProductSource): boolean {
+export function isReaderOff(source: ReaderName): boolean {
   return readersOff.has(source);
 }
 
 /** A reader's answers changed shape: off for this panel, and noted in the diagnostics log. */
-export function turnReaderOff(source: ProductSource, origin: string, code: DiagnosticCode): void {
+export function turnReaderOff(source: ReaderName, origin: string, code: DiagnosticCode): void {
   readersOff.add(source);
   logDiagnostic({ area: 'catalog', code, storeDomain: new URL(origin).hostname });
 }
@@ -236,7 +244,7 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
    */
   protected async restore(cursor: C, headerExpected: boolean): Promise<JobOutcome | null> {
     if (headerExpected) {
-      const header = await getCatalogSnapshot(this.deps.db, this.snapshotId);
+      const header = await getProductsSnapshot(this.deps.db, this.snapshotId);
       if (header === null || header.status === 'deleting') {
         return { state: 'failed', reason: 'data-deleted' };
       }
@@ -326,13 +334,12 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
     return { state: 'failed', reason };
   }
 
-  private header(cursor: C): CatalogSnapshotRow {
+  private header(cursor: C): ProductsSnapshotRow {
     const now = this.now();
     const report = this.report(cursor);
-    const header: CatalogSnapshotRow = {
+    const fields: Omit<CatalogSnapshotRow, 'kind'> = {
       id: this.snapshotId,
       storeKey: this.ctx.job.storeKey,
-      kind: 'catalog',
       origin: this.scope.origin,
       market: this.scope.prefix,
       currency: cursor.currency,
@@ -348,6 +355,12 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
       pinned: 0,
       report,
     };
+    // A single collection's products are its own kind of snapshot (F6 step 2, F13).
+    const collection = this.scope.collection;
+    const header: ProductsSnapshotRow =
+      collection === undefined
+        ? { ...fields, kind: 'catalog' }
+        : { ...fields, kind: 'collection', collection };
     // History off: kept for 24 h after its last use, then gone (F13, D44).
     if (!this.ctx.job.settings.keepHistory) header.deleteAfter = now + RESUME_WINDOW_MS;
     return header;

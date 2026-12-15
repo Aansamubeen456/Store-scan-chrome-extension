@@ -6,6 +6,7 @@
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import type { GraphqlMarket } from '../shopify/graphql';
+import type { CollectionRef } from './collections';
 import type { ProductWarning, ProductsPage } from '../shopify/products';
 
 /** F5's fallbacks (F5-FB): the readers a load can use when `products.json` doesn't serve. */
@@ -25,6 +26,8 @@ export interface CatalogScope {
    * is the one the user is viewing (§6.3).
    */
   market?: GraphqlMarket;
+  /** A `collection` job (F6 step 2): this collection's `products.json`, in its own order. */
+  collection?: CollectionRef;
 }
 
 /** Why reading stopped. */

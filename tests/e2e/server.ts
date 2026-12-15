@@ -57,10 +57,46 @@ export const FIXTURE_PRODUCTS = Array.from(
 );
 
 /**
- * The store's product list and cart, as the store matrix saw them (DESIGN §12.3): `products.json`
- * lets any page read it, `/cart.js` doesn't (the Dawn demo store, V135).
+ * The made-up store's collections, as `collections.json` lists them: as many as `/meta.json`
+ * reports. The counts are the store's own and needn't match what a collection lists (F6 step 1).
  */
-function answerCatalog(path: string, page: number, response: ServerResponse): void {
+export const FIXTURE_COLLECTIONS = [
+  { handle: 'shirts', title: 'Shirts', products_count: 42, products: [5, 4, 3, 2, 1] },
+  { handle: 'all', title: 'All products', products_count: 0, products: [] },
+  { handle: 'gifts', title: 'Gifts', products_count: 7, products: [] },
+].map(({ products, ...collection }, n) => ({
+  id: 500_000_000_001 + n,
+  ...collection,
+  description: '',
+  image: null,
+  published_at: '2026-01-02T03:04:05-05:00',
+  // Fixture product numbers, in the collection's own order.
+  listed: products,
+}));
+
+const COLLECTION_PRODUCTS = /^\/collections\/([^/]+)\/products\.json$/;
+
+/** The paths of the made-up store's product list, cart and collections (F5, F6). */
+export function isCatalogPath(path: string): boolean {
+  return (
+    path === '/products.json' ||
+    path === '/cart.js' ||
+    path === '/collections.json' ||
+    COLLECTION_PRODUCTS.test(path)
+  );
+}
+
+/**
+ * The store's product list and cart, as the store matrix saw them (DESIGN §12.3): `products.json`
+ * lets any page read it, `/cart.js` doesn't (the Dawn demo store, V135). Its collections answer as
+ * the Dawn demo store's did (2026-12-15); a collection it doesn't have is a 404.
+ */
+function answerCatalog(
+  path: string,
+  page: number,
+  response: ServerResponse,
+  hidden: ReadonlySet<string>,
+): void {
   if (path === '/cart.js') {
     // As Shopify serves it: JSON with a JavaScript type (theme-dawn-demo, 2026-12-15).
     return send(
@@ -69,10 +105,34 @@ function answerCatalog(path: string, page: number, response: ServerResponse): vo
       JSON.stringify({ currency: 'PKR', items: [] }),
     );
   }
+  const cors = { 'access-control-allow-origin': '*' };
+  if (path === '/collections.json') {
+    const collections = page === 1 ? FIXTURE_COLLECTIONS.map(({ listed: _, ...c }) => c) : [];
+    return send(
+      response,
+      'application/json; charset=utf-8',
+      JSON.stringify({ collections }),
+      200,
+      cors,
+    );
+  }
+  const handle = COLLECTION_PRODUCTS.exec(path)?.[1];
+  if (handle !== undefined) {
+    const collection = FIXTURE_COLLECTIONS.find((c) => c.handle === handle);
+    if (collection === undefined || hidden.has(handle)) {
+      return send(response, 'text/html', 'Not found', 404);
+    }
+    const products = page === 1 ? collection.listed.map((n) => FIXTURE_PRODUCTS[n - 1]) : [];
+    return send(
+      response,
+      'application/json; charset=utf-8',
+      JSON.stringify({ products }),
+      200,
+      cors,
+    );
+  }
   const products = page === 1 ? FIXTURE_PRODUCTS : [];
-  return send(response, 'application/json; charset=utf-8', JSON.stringify({ products }), 200, {
-    'access-control-allow-origin': '*',
-  });
+  return send(response, 'application/json; charset=utf-8', JSON.stringify({ products }), 200, cors);
 }
 
 /**
@@ -214,11 +274,13 @@ export interface PageServer {
   url(host: string, path: string): string;
   /**
    * Requests for `/meta.json`, the home page, the address `moved.test` points to, and the online
-   * store's `/products.json` and `/cart.js`, oldest first.
+   * store's `/products.json`, `/cart.js` and collections, oldest first.
    */
   seen: SeenRequest[];
   /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
   hold(host: string, path?: string): () => void;
+  /** The online store stops publishing a collection: its products answer 404 from now on. */
+  hideCollection(handle: string): void;
   close(): Promise<void>;
 }
 
@@ -287,12 +349,13 @@ export async function startPageServer(): Promise<PageServer> {
   const sockets = new Set<Socket>();
   const seen: SeenRequest[] = [];
   const held = new Map<string, Promise<void>>();
+  const hiddenCollections = new Set<string>();
   let port = 0;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const address = new URL(request.url ?? '/', 'http://localhost');
     const path = address.pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
-    const catalog = host === STORES.online && (path === '/products.json' || path === '/cart.js');
+    const catalog = host === STORES.online && isCatalogPath(path);
     const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
     if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog || hidden) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
@@ -306,7 +369,7 @@ export async function startPageServer(): Promise<PageServer> {
     if (catalog) {
       const page = Number(address.searchParams.get('page'));
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
-        answerCatalog(path, page, response),
+        answerCatalog(path, page, response, hiddenCollections),
       );
       return;
     }
@@ -350,6 +413,9 @@ export async function startPageServer(): Promise<PageServer> {
   return {
     url: (host, path) => `http://${host}:${port}${path}`,
     seen,
+    hideCollection: (handle) => {
+      hiddenCollections.add(handle);
+    },
     hold: (host, path = '/meta.json') => {
       const key = `${host}${path}`;
       let release = (): void => undefined;

@@ -1,10 +1,12 @@
 // IndexedDB schema version 1 (docs/DESIGN.md §7.2). Only the panel's start-up creates or upgrades
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
+import type { CollectionRef, CollectionsListReport } from '../core/catalog/collections';
 import type { CatalogReport } from '../core/catalog/load';
 import type { ProductRecord, ProductSource } from '../core/catalog/record';
 import type { FingerprintList } from '../core/fingerprints/list';
 import type { JobRecord } from '../core/jobs/job';
+import type { CollectionRecord } from '../core/shopify/collections';
 import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
 import type { DiagnosticEntry } from '../shared/diagnostics';
 
@@ -64,11 +66,10 @@ export interface FingerprintRow {
   storedAt: number;
 }
 
-/** A catalog snapshot (SRS F5 output, F13; §7.2): written page by page while its job runs. */
-export interface CatalogSnapshotRow {
+/** What every snapshot of products has: a catalog's, or a single collection's (§7.2). */
+interface ProductsSnapshotFields {
   id: string;
   storeKey: string;
-  kind: 'catalog';
   origin: string;
   /** The market prefix pinned for the load (`/` or `/xx-yy/`). */
   market: string;
@@ -91,15 +92,50 @@ export interface CatalogSnapshotRow {
   report: CatalogReport;
 }
 
-/** Collection snapshots: their full shape comes with M2's collections (F6). */
-export interface CollectionSnapshotRow extends LaterRow {
+/** A catalog snapshot (SRS F5 output, F13; §7.2): written page by page while its job runs. */
+export interface CatalogSnapshotRow extends ProductsSnapshotFields {
+  kind: 'catalog';
+}
+
+/**
+ * One collection's products in its own order (SRS F6 step 2, F13): compared only with the same
+ * collection. Its report trusts no product count: the collection's `products_count` is a hint only
+ * and is kept with the collection (F6 step 1).
+ */
+export interface CollectionSnapshotRow extends ProductsSnapshotFields {
+  kind: 'collection';
+  collection: CollectionRef;
+}
+
+export type ProductsSnapshotRow = CatalogSnapshotRow | CollectionSnapshotRow;
+
+/** The store's collection list as one job read it (SRS F6 step 1, F13). */
+export interface CollectionListSnapshotRow {
   id: string;
   storeKey: string;
-  kind: 'collection';
-  status: 'in-progress' | 'complete' | 'incomplete' | 'deleting';
+  kind: 'collection-list';
+  origin: string;
+  /** The market prefix pinned for the load: titles are translated under a language prefix. */
+  market: string;
+  requestMode: 'public';
+  jobId: string;
+  extensionVersion: string;
+  startedAt: number;
   finishedAt: number;
+  status: 'in-progress' | 'complete' | 'incomplete' | 'deleting';
   pinned: 0 | 1;
   deleteAfter?: number;
+  report: CollectionsListReport;
+}
+
+/** A collection of a list snapshot (SRS B10 Collection), in the store's list order. */
+export interface CollectionRow {
+  snapshotId: string;
+  collectionId: string;
+  listIndex: number;
+  /** How it was found (F6): from `collections.json` here; menus and sitemaps aren't read yet. */
+  foundVia: 'list';
+  record: CollectionRecord;
 }
 
 /** One product's content, stored once however many snapshots hold it (D18, D43). */
@@ -123,7 +159,8 @@ export interface SnapshotProductRow {
   variantsMayBeCut?: true;
 }
 
-export type SnapshotRow = ProfileSnapshotRow | CatalogSnapshotRow | CollectionSnapshotRow;
+export type SnapshotRow =
+  ProfileSnapshotRow | CatalogSnapshotRow | CollectionSnapshotRow | CollectionListSnapshotRow;
 
 export interface StoreScanDB extends DBSchema {
   stores: {
@@ -143,7 +180,7 @@ export interface StoreScanDB extends DBSchema {
     value: SnapshotProductRow;
     indexes: { hash: string; snapshotFetchIndex: [string, number] };
   };
-  collections: { key: [string, string]; value: LaterRow };
+  collections: { key: [string, string]; value: CollectionRow };
   memberships: {
     key: [string, string, string];
     value: LaterRow;

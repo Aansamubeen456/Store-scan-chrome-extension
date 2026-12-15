@@ -109,6 +109,12 @@ export type JobReason =
   | 'graphql-unavailable'
   /** The store's sitemap gave no product addresses (F5-FB (b)). */
   | 'sitemap-unavailable'
+  /** The store's collection list couldn't be read at all (F6 step 1). */
+  | 'collections-unavailable'
+  /** A collection's product list couldn't be read at all (F6 step 2). */
+  | 'collection-unavailable'
+  /** A collection's product list answered 404: not published to the online store (F6). */
+  | 'collection-not-published'
   /** Shopify's answer changed: the reader is off until the panel reopens (§6.7, D41). */
   | 'format-changed'
   | 'finished'

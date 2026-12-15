@@ -61,7 +61,12 @@ export interface ProductRecord {
 }
 
 /** Where a product came from (F5 "one converter per source"; P8). */
-export type ProductSource = 'products.json' | 'product.js' | 'storefront-graphql';
+export type ProductSource =
+  | 'products.json'
+  | 'product.js'
+  | 'storefront-graphql'
+  /** A collection's `products.json` (F6 step 2): the same shape and converter as `products.json`. */
+  | 'collection-products.json';
 
 /** Values a record may hold: what RFC 8785 canonical JSON is defined for. */
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };

@@ -109,6 +109,12 @@ export const PRODUCTS_PAGE_SIZE = 250;
 /** SRS F5 step 2: Storefront paging stops at 25,000 objects, so 100 pages of 250. */
 export const PRODUCTS_PAGES_MAX = 100;
 
+/** SRS F6 step 1: collections asked for per `collections.json` page (§6.4). */
+export const COLLECTIONS_PAGE_SIZE = 250;
+
+/** §6.4: Storefront paging stops at 25,000 objects for collections too. */
+export const COLLECTIONS_PAGES_MAX = 100;
+
 /** SRS F5 step 2b: a product listed with exactly this many variants may have been cut short. */
 export const VARIANTS_CUT_AT = 250;
 

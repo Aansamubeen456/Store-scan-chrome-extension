@@ -134,8 +134,9 @@ body {
   margin: calc(var(--space) / 2) 0;
 }
 
-/* The product list (F5): its jobs and the latest load's report. */
-.catalog {
+/* The product list (F5) and the collections (F6): their jobs and latest loads. */
+.catalog,
+.collections {
   margin: var(--space) 0;
 }
 
@@ -151,6 +152,32 @@ body {
 
 .catalog__latest {
   margin-top: var(--space);
+}
+
+/* F6: the collection list, its filter and one Load button per collection. */
+.collections__latest,
+.collections__list {
+  margin-top: var(--space);
+}
+
+.collections__filter input {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.collections__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collections__item {
+  margin: 0 0 var(--space);
+  overflow-wrap: anywhere;
+}
+
+.collections__item p {
+  margin: 0 0 calc(var(--space) / 4);
 }
 
 .jobs {

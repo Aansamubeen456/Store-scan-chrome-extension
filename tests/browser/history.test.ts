@@ -78,7 +78,13 @@ async function seedSnapshot(id: string, from: number, count: number, extra = 0):
       .objectStore('memberships')
       .put({ snapshotId: id, collectionId: 'c1', productId: `p${n}` });
   }
-  void tx.objectStore('collections').put({ snapshotId: id, collectionId: 'c1' });
+  void tx.objectStore('collections').put({
+    snapshotId: id,
+    collectionId: 'c1',
+    listIndex: 0,
+    foundVia: 'list',
+    record: { id: 'c1', handle: 'c1' },
+  });
   await tx.done;
 }
 

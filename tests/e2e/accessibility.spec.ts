@@ -1,6 +1,7 @@
 // Accessibility (SRS B8; docs/DESIGN.md §13.9, D60): axe-core checks every view M1's panel can
 // show against the WCAG 2.1 A and AA rules — each page state S0–S6, the store profile and theme
-// (F2, F3), a loaded product list with its job and report (F5), the "Scan anyway" wait (F1), the
+// (F2, F3), a loaded product list with its job and report (F5), a loaded collection list and one
+// collection (F6), the "Scan anyway" wait (F1), the
 // history section with its confirm step open (F13) — and the welcome page (F0). Any violation fails the test. What axe can't check (keyboard-only
 // use, visible focus, what a screen reader announces) is for `docs/qa/keyboard.md`.
 import AxeBuilder from '@axe-core/playwright';
@@ -75,7 +76,7 @@ test('[D60] S1 before a click and S0 on Chrome’s own pages: no WCAG 2.1 A or A
   expect(await violations(panel)).toEqual([]);
 });
 
-test('[D60] S3 with its profile and theme, a loaded product list, then history with its confirm step open: no WCAG 2.1 A or AA violations', async ({
+test('[D60] S3 with its profile and theme, a loaded product list and collections, then history with its confirm step open: no WCAG 2.1 A or AA violations', async ({
   context,
   extensionId,
   panel,
@@ -91,6 +92,14 @@ test('[D60] S3 with its profile and theme, a loaded product list, then history w
 
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  // The collection list with its filter, and one collection loaded (F6).
+  const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await collections.getByRole('button', { name: STRINGS.collections.load }).click();
+  await expect(collections.getByText(STRINGS.catalog.complete)).toBeVisible();
+  await collections.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
+  await expect(collections.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
   expect(await violations(panel)).toEqual([]);
 
   await panel.locator('summary', { hasText: STRINGS.history.heading }).click();

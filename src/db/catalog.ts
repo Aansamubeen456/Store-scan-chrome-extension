@@ -8,6 +8,7 @@ import type { StoreScanDb } from './open';
 import type {
   CatalogSnapshotRow,
   ProductRecordRow,
+  ProductsSnapshotRow,
   SnapshotProductRow,
   StoreRow,
   StoreScanDB,
@@ -66,7 +67,8 @@ export class SnapshotGone extends Error {
 }
 
 export interface CatalogPageWrite {
-  header: CatalogSnapshotRow;
+  /** A catalog's header, or a single collection's (F6 step 2). */
+  header: ProductsSnapshotRow;
   /** False for the first save: the header doesn't exist yet. */
   headerSaved: boolean;
   records: ProductRecordRow[];
@@ -95,21 +97,26 @@ export async function writeCatalogPage(tx: PageTx, write: CatalogPageWrite): Pro
   ]);
   // Keep a pin the user set while the load was paused.
   await snapshots.put(
-    existing?.kind === 'catalog' ? { ...write.header, pinned: existing.pinned } : write.header,
+    existing?.kind === write.header.kind
+      ? { ...write.header, pinned: existing.pinned }
+      : write.header,
   );
-  if (write.store !== null) {
-    const stores = tx.objectStore('stores');
-    const known = await stores.get(write.store.storeKey);
-    const row: StoreRow = known
-      ? { ...known, origin: write.store.origin, lastUsedAt: write.store.at }
-      : {
-          storeKey: write.store.storeKey,
-          origin: write.store.origin,
-          firstSeen: write.store.at,
-          lastUsedAt: write.store.at,
-        };
-    await stores.put(row);
-  }
+  if (write.store !== null) await touchStore(tx.objectStore('stores'), write.store);
+}
+
+/** History on: the store's entry in the stores list, created or moved to now (F13). */
+export async function touchStore(
+  stores: {
+    get(key: string): Promise<StoreRow | undefined>;
+    put(row: StoreRow): Promise<unknown>;
+  },
+  store: { storeKey: string; origin: string; at: number },
+): Promise<void> {
+  const known = await stores.get(store.storeKey);
+  const row: StoreRow = known
+    ? { ...known, origin: store.origin, lastUsedAt: store.at }
+    : { storeKey: store.storeKey, origin: store.origin, firstSeen: store.at, lastUsedAt: store.at };
+  await stores.put(row);
 }
 
 export async function getCatalogSnapshot(
@@ -118,6 +125,15 @@ export async function getCatalogSnapshot(
 ): Promise<CatalogSnapshotRow | null> {
   const row = await db.get('snapshots', id);
   return row?.kind === 'catalog' ? row : null;
+}
+
+/** A snapshot of products: a catalog's or a single collection's. */
+export async function getProductsSnapshot(
+  db: StoreScanDb,
+  id: string,
+): Promise<ProductsSnapshotRow | null> {
+  const row = await db.get('snapshots', id);
+  return row?.kind === 'catalog' || row?.kind === 'collection' ? row : null;
 }
 
 /** The product ids a snapshot holds so far: a resumed load's dedupe starts from them. */

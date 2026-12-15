@@ -17,14 +17,17 @@ import {
   type SettledPage,
 } from '../core/catalog/load';
 import type { ProductSource } from '../core/catalog/record';
-import { addError, type JobReason } from '../core/jobs/job';
+import { addError, type JobProgress, type JobReason } from '../core/jobs/job';
 import { storeConcurrency, type Settings } from '../core/settings/schema';
 import type { GraphqlMarket } from '../core/shopify/graphql';
+import { readCollectionRef, type CollectionRef } from '../core/catalog/collections';
+import { collectionProductsUrl } from '../core/shopify/collections';
 import { isRoot } from '../core/shopify/prefix';
 import { isProductsPage, productsPageUrl, readProductsPage } from '../core/shopify/products';
 import { whenOnline } from '../platform/online';
 import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
+import { collectionsListRun } from './collections';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
 import { pinStoreCeiling } from './net';
 import { PAUSED, SnapshotLoad, turnReaderOff, type CatalogDeps, type Step } from './snapshot-load';
@@ -51,7 +54,7 @@ function readMarket(value: unknown): GraphqlMarket | null {
 /** A job's scope as saved, checked before use: it comes back from the database. */
 export function readCatalogScope(value: unknown): CatalogScope | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { origin, prefix, reported, reader, market } = value as Record<string, unknown>;
+  const { origin, prefix, reported, reader, market, collection } = value as Record<string, unknown>;
   if (typeof origin !== 'string' || typeof prefix !== 'string' || !isRoot(prefix)) return null;
   try {
     const url = new URL(origin);
@@ -73,6 +76,12 @@ export function readCatalogScope(value: unknown): CatalogScope | null {
     const checked = readMarket(market);
     if (checked === null || scope.reader !== 'storefront-graphql') return null;
     scope.market = checked;
+  }
+  if (collection !== undefined) {
+    const checked = readCollectionRef(collection);
+    // A collection is read from its own `products.json` only (F6 step 2).
+    if (checked === null || scope.reader !== undefined) return null;
+    scope.collection = checked;
   }
   return scope;
 }
@@ -103,9 +112,14 @@ export function catalogRun(deps: CatalogDeps): JobRun {
   };
 }
 
-/** F5's primary path: `products.json` page by page. */
+/**
+ * F5's primary path: `products.json` page by page; or, for a `collection` job, the collection's own
+ * `products.json` in its order (F6 step 2) — the same pages, rules and converter.
+ */
 class PagesLoad extends SnapshotLoad<CatalogCursor> {
-  protected readonly sources: ProductSource[] = ['products.json'];
+  protected readonly sources: ProductSource[];
+  private readonly source: ProductSource;
+  private readonly collection: CollectionRef | undefined;
 
   constructor(
     deps: CatalogDeps,
@@ -115,10 +129,30 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
     own: AbortSignal,
   ) {
     super(deps, ctx, scope, snapshotId, own, firstCursor(null));
+    this.collection = scope.collection;
+    this.source = this.collection === undefined ? 'products.json' : 'collection-products.json';
+    this.sources = [this.source];
   }
 
   protected report(cursor: CatalogCursor): CatalogReport {
-    return catalogReport(this.scope, cursor);
+    // A collection's `products_count` is a hint only (F6 step 1): its report trusts no count, and
+    // the hint stays with the collection on the snapshot.
+    return catalogReport(
+      this.collection === undefined ? this.scope : { ...this.scope, reported: null },
+      cursor,
+    );
+  }
+
+  protected override progress(cursor: CatalogCursor): JobProgress {
+    if (this.collection === undefined) return super.progress(cursor);
+    return { done: cursor.received, unit: 'products' };
+  }
+
+  private pageUrl(page: number): string {
+    const { origin, prefix } = this.scope;
+    return this.collection === undefined
+      ? productsPageUrl(origin, prefix, page)
+      : collectionProductsUrl(origin, prefix, this.collection.handle, page);
   }
 
   protected complete(report: CatalogReport): boolean {
@@ -141,7 +175,8 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
   }
 
   private async readPages(): Promise<JobOutcome> {
-    const planned = plannedPages(this.scope.reported);
+    // A collection's hint only plans how many pages to ask for at once, never when to stop.
+    const planned = plannedPages(this.collection?.productsCountReported ?? this.scope.reported);
     // Page 1 first, alone: it shows results fast and tells whether the list exists (F5 step 1).
     let limit = this.cursor.nextPage === 1 ? 1 : Math.max(this.cursor.nextPage, planned);
     let issued = this.cursor.nextPage - 1;
@@ -152,7 +187,7 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
         issued += 1;
         out.set(
           issued,
-          this.ask(productsPageUrl(this.scope.origin, this.scope.prefix, issued), {
+          this.ask(this.pageUrl(issued), {
             expect: 'json',
             accept: isProductsPage,
           }),
@@ -185,8 +220,9 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
     if (settled.kind === 'failed') {
       this.errors = addError(this.errors, settled.reason, `page ${page}`);
     }
+    // A collection's page changing turns off collections only: the product list may still work.
     if (next.stop === 'format-changed') {
-      turnReaderOff('products.json', this.scope.origin, 'products.format-changed');
+      turnReaderOff(this.source, this.scope.origin, 'products.format-changed');
     }
 
     // Nothing usable from the first page: no snapshot is made (§5.6 "failed").
@@ -196,10 +232,7 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
       next.stop !== null &&
       next.stop !== 'last-page'
     ) {
-      return this.fail(
-        next,
-        next.stop === 'format-changed' ? 'format-changed' : 'catalog-unavailable',
-      );
+      return this.fail(next, this.unavailable(next, settled));
     }
 
     const products =
@@ -218,9 +251,19 @@ class PagesLoad extends SnapshotLoad<CatalogCursor> {
                 ];
           })
         : [];
-    const { records, rows } = await this.rowsFor(products, 'products.json');
+    const { records, rows } = await this.rowsFor(products, this.source);
     await this.save(next, records, rows);
     return null;
+  }
+
+  /** Why a load ended with nothing saved. */
+  private unavailable(next: CatalogCursor, settled: SettledPage): JobReason {
+    if (next.stop === 'format-changed') return 'format-changed';
+    if (this.collection === undefined) return 'catalog-unavailable';
+    // A 404 for a collection: it isn't published to the online store (F6), not a fault.
+    return settled.kind === 'failed' && settled.reason === 'not-available'
+      ? 'collection-not-published'
+      : 'collection-unavailable';
   }
 }
 
@@ -238,10 +281,20 @@ export interface CatalogStart {
   market?: GraphqlMarket;
 }
 
+/** What the panel knows when the user loads the collection list (F6 step 1, P8). */
+export interface CollectionsStart {
+  storeKey: string;
+  origin: string;
+  prefix: string;
+  /** The store-reported collection count (F2), or null: a hint only. */
+  reported: number | null;
+}
+
 /**
- * The panel's catalog jobs: start, resume, pause, cancel. A job that paused itself resumes by
- * itself while this panel stays open: on the `online` event, or once when the store's wait is
- * over (§5.4, §5.6). A Resume, Pause or Cancel click cancels that.
+ * The panel's catalog jobs — the product list, its fallbacks, the collection list and a single
+ * collection's products: start, resume, pause, cancel. A job that paused itself resumes by itself
+ * while this panel stays open: on the `online` event, or once when the store's wait is over (§5.4,
+ * §5.6). A Resume, Pause or Cancel click cancels that.
  */
 export class CatalogJobs {
   private readonly run: JobRun;
@@ -255,10 +308,14 @@ export class CatalogJobs {
     private readonly engine: JobEngine,
     deps: Omit<CatalogDeps, 'onSelfPause'>,
   ) {
-    this.run = catalogRun({
+    const withPause: CatalogDeps = {
       ...deps,
       onSelfPause: (jobId, reason, until) => this.resumeLater(jobId, reason, until),
-    });
+    };
+    const catalog = catalogRun(withPause);
+    const list = collectionsListRun(withPause);
+    // One run for every type, so Resume works without knowing which kind of job it is.
+    this.run = (ctx) => (ctx.job.type === 'collections-list' ? list(ctx) : catalog(ctx));
   }
 
   async start(input: CatalogStart, settings: Settings): Promise<StartResult> {
@@ -274,6 +331,49 @@ export class CatalogJobs {
     const { result } = await this.engine.start(
       {
         type: 'catalog',
+        storeKey: input.storeKey,
+        scope,
+        settings,
+        unit: 'products',
+        snapshotId: crypto.randomUUID(),
+      },
+      this.run,
+      'write',
+    );
+    return result;
+  }
+
+  /** Loads the store's collection list (F6 step 1). */
+  async startCollections(input: CollectionsStart, settings: Settings): Promise<StartResult> {
+    const { result } = await this.engine.start(
+      {
+        type: 'collections-list',
+        storeKey: input.storeKey,
+        scope: { origin: input.origin, prefix: input.prefix, reported: input.reported },
+        settings,
+        unit: 'collections',
+        snapshotId: crypto.randomUUID(),
+      },
+      this.run,
+      'write',
+    );
+    return result;
+  }
+
+  /** Loads one collection's products, in its own order (F6 step 2). */
+  async startCollection(
+    input: Omit<CollectionsStart, 'reported'> & { collection: CollectionRef },
+    settings: Settings,
+  ): Promise<StartResult> {
+    const scope: CatalogScope = {
+      origin: input.origin,
+      prefix: input.prefix,
+      reported: null,
+      collection: input.collection,
+    };
+    const { result } = await this.engine.start(
+      {
+        type: 'collection',
         storeKey: input.storeKey,
         scope,
         settings,

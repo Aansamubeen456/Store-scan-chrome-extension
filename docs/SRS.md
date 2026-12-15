@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.21 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.22 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -14,7 +14,8 @@ found while building theme detection (R239–R243); v1.15 applies M1's live acce
 M2 slice A found while building the job engine (R252–R254); v1.18 applies what M2 slice B found
 while building the catalog load (R255–R259); v1.19 applies slice B's live check (R260,
 `docs/qa/m2-catalog-live.md`); v1.20 applies what M2 slice C found while building the fallback
-load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`).
+load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`);
+v1.22 applies what M2 slice D found while building collections (R271–R274).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -22,7 +23,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -505,7 +506,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 
 ### F6 — Collections and collection membership
 - **Request rules:** the same as F5 — no cookies (P9), the shared per-host limiter, the response
-  check (200 OK HTML → S5/S6, never "empty"), the 24 h resume window, the 50-request consent rule.
+  check (200 OK HTML → S5/S6, never "empty"), the 24 h resume window, and the 50-request consent
+  rule for work across many collections (step 4). One collection's load is read like F5's own
+  product list, which doesn't ask first (R273).
 - **Steps:**
   1. `/collections.json?limit=250&page=N` until a short page → collection list. Each collection's
      `products_count` is **store-reported: a hint only** (as R48); differences from what we load are
@@ -513,10 +516,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   2. For a chosen collection: `/collections/{handle}/products.json` paged. The order received is
      kept as **"Collection order"** (often the merchant's hand-picked featured order) and offered
      as a sort inside that collection.
-  3. **Merge into the catalog:** collection loads return full product data, so those products go
-     into the catalog (converter per source, F5). Loading one collection does **not** require a
-     full catalog load first. A product found through a collection but missing from a completed
-     catalog scan is reported as a completeness gap in F5's report.
+  3. **A snapshot of its own** (DESIGN D74, R271): a collection load saves that collection's
+     products in collection order as a collection snapshot, compared only with the same collection
+     (F13). It never changes a catalog snapshot: a partial set added to a full catalog would make
+     its "complete" untrue. The products are read with F5's converter, and a product whose content
+     matches one already saved is stored once (F13). Loading one collection does **not** require
+     a full catalog load first. A product found through a collection but missing from a completed
+     catalog scan is reported by F5 step 7.
   4. **Product → collections map** only when a feature needs it (export by collection, "Collection"
      CSV column, collection filter). It costs one request per 250 products in **every** collection
      (a store with 300 collections → 300+ requests), so the cost estimate and consent rule apply.
@@ -536,7 +542,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   language in the export dialog.
 - **Edge cases:** collections found only through menu links or `sitemap_collections_N.xml` (seen
   live) are labelled with how they were found; a 404 there means "not published to the online
-  store", not an error; `all` is virtual (= catalog); collection with 0 products; automated
+  store", not an error; `all` is Shopify's built-in "every product" collection (= catalog) — a
+  listed `all` is labelled so, with the product list named as the complete way to read it, and can
+  still be loaded (R274); collection with 0 products; automated
   collections whose membership changes during the scan (report shows scan time).
 - **Acceptance:** a collection export's count equals the products loaded for it, and the report
   shows the store-reported count beside it with any gap explained; the "Collection" column is
@@ -1262,7 +1270,7 @@ collections[]) · Variant(id, productId, title, options[], sku, barcode?, price,
 available, grams, requiresShipping, taxable, imageId) · Image(id, src, width, height, alt, position,
 variantIds[], origin: catalog|page) · SavedFile(imageId, localPath (name actually used), status, reason, contentType,
 bytes, width, height, sha256, sourceUrl, rewrittenUrl?, ruleId?, jobId, part) ·
-HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, productsCountReported, productsLoaded, foundVia: list|menu|sitemap, locale) ·
+HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, description, image (src, alt), publishedAt, productsCountReported, foundVia: list|menu|sitemap) — its language is its list's (P8), and the products loaded are its collection snapshot's (R272) ·
 Job(id, type, scope, state, progress, cursor, errors[]) · AppMatch(appId, confidence, evidence[]) ·
 Fingerprint(version, publishedAt, compatibleExtensionVersions, signature, source: bundled|updated,
 lastCheck {time, result}, apps[], themes[]) · ProfileSnapshot adds (rawSignals[], fingerprintVersion) ·
@@ -1578,6 +1586,10 @@ max 1 MB, 7 days.
 | R268 | M2 slice C live check: (a)'s prices came as `"120.0"` and `"1500.0"`, shorter than `products.json` writes them | F5-FB (a): two decimals, only adding zeros, said in the panel — as (b) does (DESIGN §6.2). |
 | R269 | M2 slice C live check: 450 of 510 weights on one store came in part grams and were left blank without a word | F5-FB (a): weights that can't be converted exactly are counted on their own report line. |
 | R270 | M2 slice C live check: snapshots from different sources write the same price and date differently, and leave different fields blank by rule | F13: prices compared as amounts, dates as moments; fields a source leaves blank by rule aren't compared across sources. |
+| R271 | M2 slice D: F6 step 3's "merge into the catalog" contradicted F13's collection snapshot, and would add a partial set to a full catalog and make its "complete" untrue | F6 step 3: a collection load is a snapshot of its own, as F13 says (DESIGN D74); the missing-from-catalog line stays with F5 step 7. |
+| R272 | M2 slice D: B10's Collection lacked what `collections.json` gives, and held the products loaded and the language, which belong elsewhere | B10: description, image and publish date added; products loaded live on the collection's snapshot, the language on its list. |
+| R273 | M2 slice D: F6's request rules named the 50-request consent rule without saying what it covers | F6 request rules: it covers work across many collections (step 4); one collection's load is read like F5's own product list, which doesn't ask. |
+| R274 | M2 slice D: "`all` is virtual" didn't say what happens when a store lists a collection with that handle | F6 edge cases: a listed `all` is labelled as every product, with the product list named as the complete way; it can still be loaded. |
 
 ## B13. Milestones (after SRS sign-off)
 
