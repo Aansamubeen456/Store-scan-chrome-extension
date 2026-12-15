@@ -127,6 +127,10 @@ sites in a browser — rows 1, 1b, 2, 2b, 3, 6, 7, 9, 10, 12, 13, the Chrome Web
 (`kith.com`), 4 and 10 (`store.yuimanakazato.com/en`) and Denim Tears (Finding 4). Results:
 `docs/qa/m2-catalog-live.md`.
 
+**Live check, 2026-12-15:** M2 slice C's fallback loads (`npm run live:fallback`) on rows 1 and
+4/10 — the Storefront API way on both, the sitemap way in full on row 1 and to its question on
+row 4/10. Results: `docs/qa/m2-fallback-live.md`.
+
 ## Not covered by this run
 
 - **Gaps 5, 14** (250+ variants, zero products): no public store found. Each can be made on a

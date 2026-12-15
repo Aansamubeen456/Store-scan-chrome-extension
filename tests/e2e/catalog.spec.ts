@@ -186,6 +186,9 @@ test('[F5] an empty product list beside a count offers the Storefront API, which
   // The currency the API's own prices carry (§6.3).
   await expect(panel.getByText(STRINGS.catalog.currency('CAD'))).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.source['storefront-graphql'])).toBeVisible();
+  // Weights in part grams are left blank, and said so on their own line (P1, §6.2).
+  await expect(panel.getByText(STRINGS.catalog.weightsNotGrams(HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.warnings(HIDDEN_COUNT))).toHaveCount(0);
 
   // 10 products, then 20, then 30: three POSTs, without cookies or referrer (P9).
   const asked = server.seen.slice(before);

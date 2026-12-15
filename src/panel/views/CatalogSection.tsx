@@ -175,9 +175,12 @@ function ReportLines({ report, currency }: { report: CatalogReport; currency: st
     lines.push(STRINGS.catalog.variantsUnread(report.variantsUnread?.length ?? 0));
   }
   if (report.duplicates > 0) lines.push(STRINGS.catalog.duplicates(report.duplicates));
-  // Products left out for their currency have their own line above.
+  const weights = report.warnings['weight-not-grams'] ?? 0;
+  if (weights > 0) lines.push(STRINGS.catalog.weightsNotGrams(weights));
+  // Products left out for their currency, and weights, have their own lines.
   const warnings = Object.entries(report.warnings).reduce(
-    (sum, [kind, n]) => (kind === 'other-currency' ? sum : sum + (n ?? 0)),
+    (sum, [kind, n]) =>
+      kind === 'other-currency' || kind === 'weight-not-grams' ? sum : sum + (n ?? 0),
     0,
   );
   if (warnings > 0) lines.push(STRINGS.catalog.warnings(warnings));

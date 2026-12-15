@@ -99,6 +99,9 @@ function hiddenProduct(n: number) {
           title: 'M',
           barcode: `00000000${n}`,
           price: { amount: '15.0', currencyCode: 'CAD' },
+          // Part grams, as a live store gave them (docs/qa/m2-fallback-live.md): left blank.
+          weight: 35.27,
+          weightUnit: 'GRAMS',
           compareAtPrice: null,
           selectedOptions: [{ name: 'Size', value: 'M' }],
         },

@@ -18,6 +18,7 @@ import {
   smallerPageSize,
   variantsQueryBody,
 } from '../../src/core/shopify/graphql';
+import { withTwoDecimals } from '../../src/core/shopify/convert';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 
 const money = (amount: string, currencyCode = 'CAD') => ({ amount, currencyCode });
@@ -39,7 +40,7 @@ function rawVariant(id: number, size: string, extra: Record<string, unknown> = {
       { name: 'Colour', value: 'Blue' },
       { name: 'Size', value: size },
     ],
-    image: { id: 'gid://shopify/ProductImage/501' },
+    image: { id: 'gid://shopify/ProductImage/502' },
     ...extra,
   };
 }
@@ -154,7 +155,7 @@ describe('storefrontGraphql', () => {
           grams: 250,
           requiresShipping: true,
           taxable: true,
-          imageId: '501',
+          imageId: '502',
         },
         {
           id: '9002',
@@ -167,7 +168,7 @@ describe('storefrontGraphql', () => {
           grams: 250,
           requiresShipping: true,
           taxable: true,
-          imageId: '501',
+          imageId: '502',
         },
       ],
       images: [
@@ -175,7 +176,7 @@ describe('storefrontGraphql', () => {
           id: '501',
           src: 'https://cdn.shopify.com/s/files/1/p1.jpg?v=1',
           position: 1,
-          variantIds: ['9001', '9002'],
+          variantIds: [],
           width: 800,
           height: 600,
           alt: 'Front view',
@@ -184,12 +185,34 @@ describe('storefrontGraphql', () => {
           id: '502',
           src: 'https://cdn.shopify.com/s/files/1/p2.jpg?v=1',
           position: 2,
-          variantIds: [],
+          variantIds: ['9001', '9002'],
           width: 800,
           height: 600,
         },
       ],
     });
+  });
+
+  it('[F5] [D73] a link to the first image is left blank: Shopify’s fallback looks the same (§6.2)', () => {
+    const raw = rawProduct();
+    raw.variants.nodes[0] = rawVariant(9001, 'S', {
+      image: { id: 'gid://shopify/ProductImage/501' },
+    });
+    const [product] = readGraphqlProductsPage(page([raw])).products;
+    expect(product?.record.variants.map((variant) => variant.imageId)).toEqual([undefined, '502']);
+    expect(product?.record.images.map((image) => image.variantIds)).toEqual([[], ['9002']]);
+  });
+
+  it('[F5] a weight that isn’t whole grams is counted when left blank; 0 is 0 g in any unit (V254)', () => {
+    const raw = rawProduct();
+    raw.variants.nodes[0] = rawVariant(9001, 'S', { weight: 35.27, weightUnit: 'GRAMS' });
+    raw.variants.nodes[1] = rawVariant(9002, 'L', { weight: 0, weightUnit: 'POUNDS' });
+    const read = readGraphqlProductsPage(page([raw]));
+    expect(read.products[0]?.record.variants.map((variant) => variant.grams)).toEqual([
+      undefined,
+      0,
+    ]);
+    expect(read.warnings).toEqual({ 'weight-not-grams': 1 });
   });
 
   it('[F5] [D39] ids past 2^53 stay exact; only the expected type is read', () => {
@@ -208,6 +231,21 @@ describe('storefrontGraphql', () => {
     expect(gramsOf(1, 'POUNDS')).toBeUndefined();
     expect(gramsOf(1, 'OUNCES')).toBeUndefined();
     expect(gramsOf(-1, 'GRAMS')).toBeUndefined();
+  });
+
+  it('[F5] [D39] writes each amount with two decimals, only ever adding zeros (§6.2, V253)', () => {
+    const raw = rawProduct();
+    raw.variants.nodes[0] = rawVariant(9001, 'M', {
+      price: money('120.0'),
+      compareAtPrice: money('129.955'),
+    });
+    // A zero-decimal currency's amounts too, as `.js` writes them without a `products.json` page.
+    raw.variants.nodes[1] = rawVariant(9002, 'L', { price: money('1500.0') });
+    const [product] = readGraphqlProductsPage(page([raw])).products;
+    expect(product?.record.variants.map((variant) => variant.price)).toEqual(['120.00', '1500.00']);
+    expect(product?.record.variants[0]?.compareAtPrice).toBe('129.955');
+    expect(withTwoDecimals('7')).toBe('7.00');
+    expect(withTwoDecimals('64.80')).toBe('64.80');
   });
 
   it('[F5] a product priced in two currencies is marked, not mixed (§6.3)', () => {

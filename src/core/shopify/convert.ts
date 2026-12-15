@@ -24,6 +24,11 @@ export type ProductWarning =
   | 'variant-without-id'
   | 'price-not-decimal'
   | 'grams-out-of-range'
+  /**
+   * GraphQL: a weight in pounds or ounces, or in grams with decimals. Shopify's own rounding to
+   * whole grams can't be repeated, so it stays blank — counted, so the report says so (V238).
+   */
+  | 'weight-not-grams'
   | 'wrong-type'
   /** GraphQL: a price in another currency than the job's; the product stays out (§6.3). */
   | 'other-currency';
@@ -53,6 +58,16 @@ export function fromMinorUnits(value: number, style: PriceStyle): string | undef
   // A price that isn't whole keeps its cents, whatever the style: nothing is rounded away.
   if (style === 'whole' && cents === '00') return whole;
   return `${whole}.${cents}`;
+}
+
+/**
+ * A Storefront API amount (V253) — a decimal written as short as it can be (`"120.0"`, `"1500.0"`
+ * in JPY) — with two decimals, as a `.js` price is when no `products.json` page says otherwise (§6.2):
+ * zeros are only added, never a digit taken away, so the amount stays the same.
+ */
+export function withTwoDecimals(amount: string): string {
+  const [whole, fraction = ''] = amount.split('.');
+  return fraction.length >= 2 ? amount : `${whole ?? ''}.${fraction.padEnd(2, '0')}`;
 }
 
 export class Reader {

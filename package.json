@@ -20,7 +20,8 @@
     "e2e": "vite build && playwright test",
     "spikes": "playwright test -c spikes",
     "live:m1": "vite build && playwright test -c tests/live/playwright.config.ts m1-acceptance",
-    "live:catalog": "vite build && playwright test -c tests/live/playwright.config.ts m2-catalog"
+    "live:catalog": "vite build && playwright test -c tests/live/playwright.config.ts m2-catalog",
+    "live:fallback": "vite build && playwright test -c tests/live/playwright.config.ts m2-fallback"
   },
   "dependencies": {
     "@zip.js/zip.js": "2.25.1",

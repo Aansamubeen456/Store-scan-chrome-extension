@@ -174,19 +174,31 @@ describe('a GraphQL page (§6.3)', () => {
     });
   });
 
-  it('[F5] a product’s further variants join it, and each image lists its variants', () => {
+  it('[F5] [D73] a product’s further variants join it, and each image lists its variants', () => {
     const base: GraphqlProduct = {
       record: record('9', {
-        variants: [{ id: '91', options: [], imageId: '501' }],
-        images: [{ id: '501', src: 'https://cdn.example/a.jpg', variantIds: ['91'] }],
+        variants: [{ id: '91', options: [], imageId: '502' }],
+        images: [
+          { id: '501', src: 'https://cdn.example/a.jpg', variantIds: [] },
+          { id: '502', src: 'https://cdn.example/b.jpg', variantIds: ['91'] },
+        ],
       }),
       currency: 'CAD',
       mixedCurrency: false,
       moreVariants: 'cursor',
     };
-    const joined = withMoreVariants(base, [{ id: '92', options: [], imageId: '501' }], ['CAD']);
-    expect(joined.record.variants.map((variant) => variant.id)).toEqual(['91', '92']);
-    expect(joined.record.images[0]?.variantIds).toEqual(['91', '92']);
+    const joined = withMoreVariants(
+      base,
+      [
+        { id: '92', options: [], imageId: '502' },
+        // A link to the first image may be Shopify's fallback: left blank (§6.2).
+        { id: '93', options: [], imageId: '501' },
+      ],
+      ['CAD'],
+    );
+    expect(joined.record.variants.map((variant) => variant.id)).toEqual(['91', '92', '93']);
+    expect(joined.record.variants[2]?.imageId).toBeUndefined();
+    expect(joined.record.images.map((image) => image.variantIds)).toEqual([[], ['91', '92']]);
     expect(joined.mixedCurrency).toBe(false);
     // A further variant in another currency: the whole product stays out.
     expect(withMoreVariants(base, [], ['EUR']).mixedCurrency).toBe(true);

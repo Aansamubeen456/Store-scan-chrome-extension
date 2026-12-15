@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.20 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.21 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -14,7 +14,7 @@ found while building theme detection (R239–R243); v1.15 applies M1's live acce
 M2 slice A found while building the job engine (R252–R254); v1.18 applies what M2 slice B found
 while building the catalog load (R255–R259); v1.19 applies slice B's live check (R260,
 `docs/qa/m2-catalog-live.md`); v1.20 applies what M2 slice C found while building the fallback
-load (R261–R266).
+load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -22,7 +22,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -458,7 +458,15 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - **(a)'s currency and order** (R262): the API's prices carry their own currency code, so (a)
     asks for no `/cart.js` — its currency is that of its first priced answer, and a product
     priced in another currency is left out and counted, so one dataset never mixes currencies.
-    Its products come in id order, not the store's own order, and the panel says so.
+    Its products come in id order, not the store's own order, and the panel says so. Its prices
+    are written with two decimals, only ever adding zeros (`"1500.0"` → `"1500.00"`, the same
+    amount), as (b)'s are, and the panel says so (R268).
+  - **(a)'s image links and weights** (R267, R269): the API links a variant without an image of
+    its own to the product's first image — Shopify's documented fallback — and gives no way to
+    tell that from a real link, so (a) leaves every link to the first image blank (P1, DESIGN
+    D73); a shopper sees that image either way. A weight in pounds, ounces or part grams is left
+    blank, since Shopify's rounding to whole grams isn't published; the report counts these
+    weights on their own line.
   - **Failures** (R265): (a) stops at its first page that still fails after its retries — a
     cursor can't skip a page; a failed first page ends the job with nothing saved ("Shopify's
     Storefront API gave no product list for this store"). (b) goes past a product whose `.js`
@@ -1004,6 +1012,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Different currency → not compared (R8). Different market, language, data source or extension
     version → compared on **the fields both have only**, and the comparison lists what differs.
     Either currency unconfirmed → price changes labelled "currency not confirmed".
+  - **Values a source never gives aren't changes** (R270): a field one source leaves blank by
+    rule — a variant's position in both fallbacks, a link to the first image in (a) — is not
+    compared between snapshots of different sources. Dates are compared as moments in time, not
+    as text (the Storefront API writes them in UTC, `products.json` in the store's time zone).
   - **"No longer public" needs two complete scans.** If either scan finished with gaps, a product
     missing from the newer one shows as **"not seen (scan had gaps)"**, never as gone.
 - **Matching:** products and variants by **id**. A changed handle → **"handle renamed"**, not
@@ -1013,7 +1025,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Change | Rule |
   |---|---|
   | Newly public / No longer public | Product id appears / disappears (complete scans only). Shows created and published dates where known. Wording never says "new" or "removed": we only see the public store, and a product may have been unpublished, archived or restricted to wholesale buyers. |
-  | Price / compare-at price | Exact text comparison of the decimal strings — never floating point. |
+  | Price / compare-at price | Compared as exact decimal amounts, digit by digit — never floating point; zeros a source adds after the point don't count (`"1500"` = `"1500.00"`, R270). |
   | Sale starts / ends | F7 definition of "on sale", per variant. |
   | Not available to buy ↔ available again | F7 definition, per variant. |
   | Images, title, description, tags | Shown as "changed" (no text comparison in v1). Images matched by image id, then URL. |
@@ -1562,6 +1574,10 @@ max 1 MB, 7 days.
 | R264 | M2 slice C: the report had no place for products the fallbacks couldn't read, left out, or read only in part | F5 acceptance: those three counts, the sitemap's own count, and "complete" only when the three are zero; a product too large for the API stops (a) (DESIGN §6.4). |
 | R265 | M2 slice C: step 2's failed-page rule doesn't fit a cursor, which can't skip a page, nor `.js`, where a 404 only means one product is gone | F5-FB "Failures": (a) stops at its first failing page; (b) counts 404s without stopping, and two other failures in a row stop it (DESIGN D72). |
 | R266 | M2 slice C: headless stores (S4), the main reason for (a), have no fallback offer yet | B13 M2: S4's fallbacks follow the online-store ones. |
+| R267 | M2 slice C live check: (a) linked 52 of 510 variants on one store to the product's first image, which `products.json` gives them no link to; Storefront's variant image falls back to the first image, and the API has no other variant image field | F5-FB (a): every link to the first image is left blank (P1, DESIGN D73). Measured cost: 65 of 265 and 41 of 451 real links lost, no wrong one kept (`docs/qa/m2-fallback-live.md`). |
+| R268 | M2 slice C live check: (a)'s prices came as `"120.0"` and `"1500.0"`, shorter than `products.json` writes them | F5-FB (a): two decimals, only adding zeros, said in the panel — as (b) does (DESIGN §6.2). |
+| R269 | M2 slice C live check: 450 of 510 weights on one store came in part grams and were left blank without a word | F5-FB (a): weights that can't be converted exactly are counted on their own report line. |
+| R270 | M2 slice C live check: snapshots from different sources write the same price and date differently, and leave different fields blank by rule | F13: prices compared as amounts, dates as moments; fields a source leaves blank by rule aren't compared across sources. |
 
 ## B13. Milestones (after SRS sign-off)
 

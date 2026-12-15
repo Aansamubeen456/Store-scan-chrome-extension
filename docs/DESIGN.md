@@ -1,17 +1,18 @@
 # Store Scan — Technical Design
 
-**Version:** 1.21 · **Date:** 2026-12-15 · **Implements:** SRS v1.20
+**Version:** 1.22 · **Date:** 2026-12-15 · **Implements:** SRS v1.21
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D71 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70, D71 and D72 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D73 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D73 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
-(`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, and its fallback load in V242–V251.
+(`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
+check in V252–V258 (`docs/qa/m2-fallback-live.md`).
 
 ---
 
@@ -752,8 +753,10 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices: below. |
   | Barcode | `.js` (enrich) or GraphQL | `products.json` has none |
   | Image alt text | `products.json` (only in a variant's `featured_image`) → `.js` `media` → GraphQL `altText` | Seen on Shopify's Dawn demo store, 2026-12-15 (V235) |
-  | Weight | `products.json` `grams` → `.js` → GraphQL | GraphQL gives a weight and its unit: grams and kilograms become grams by shifting the written digits; pounds and ounces stay blank, since Shopify's own rounding can't be repeated (P1, V238) |
-  | Tags | `products.json` → GraphQL | Spike 9: GraphQL returned tags without a token; refused → blank, labelled (§6.3) |
+  | Weight | `products.json` `grams` → `.js` → GraphQL | GraphQL gives a weight and its unit: grams and kilograms become grams by shifting the written digits; pounds, ounces and part grams stay blank, since Shopify's own rounding to whole grams isn't published (P1, V238). Each is counted (`weight-not-grams`) and has its own line in the panel's report, never among values "not in the expected format"; 0 is 0 g in any unit (V254) |
+  | Variant image (the variant's own) | `products.json` → `.js` → GraphQL | GraphQL's `ProductVariant.image` "falls back to the product image if no image is available", and its schema has no other variant image field (no `media`; checked for 2026-10): a link to the product's first image is left blank, every other link kept (P1, D73, V252). `products.json` and `.js` give `null` for no image of its own |
+  | Variant position | `products.json` | Neither fallback gives it: blank, never worked out from the order (V256) |
+  | Tags | `products.json` → GraphQL | Spike 9, and both stores in the fallbacks' live check (V257): GraphQL returned tags without a token; refused → blank, labelled (§6.3) |
   | Variants past 250 | GraphQL, only once its cursor paging finished for that product | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
   | Updated date | GraphQL `updatedAt` | Never `products.json`: its `updated_at` is the time of the response (spike 12). Whether GraphQL's is the product's own date `[confirm in M2]` |
   | Everything else | The product's main source | |
@@ -765,6 +768,10 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   page to learn from, two decimals — so the sitemap load always writes two (`"1500.00"` in JPY,
   the same amount), and the panel says so (V251). In enrichment the `.js` price is only compared: a mismatch
   goes to the report, and the `products.json` price stays (SRS R213).
+- **Storefront API amounts** (V253, SRS R268): written as short as they can be (`"120.0"`, and
+  `"1500.0"` in JPY, seen live). They are written with two decimals by adding zeros only
+  (`"1500.00"`, the same amount), as the sitemap load does; an amount with more decimals stays
+  as it is, and the panel says "Prices with two decimals".
 - **Sources are recorded.** Every product keeps its main `source` (F5); a field filled from
   another source records that source too (P8).
 - **A handle that points to two ids** (a product renamed or replaced during the scan): both are
@@ -795,17 +802,21 @@ What we do:
   the currency of its first priced answer. **A product in another currency stays out of the
   dataset** and is counted in the report ("priced in another currency than this load's (CAD)
   and left out"), so one dataset never mixes currencies (B7); so is a product whose variants
-  mix currencies. `[confirm in M2 on the matrix stores]`
+  mix currencies. Confirmed live on matrix rows 1 and 4/10 (2026-12-15): the pinned currency
+  matched the same store's `products.json` load (V257).
 - **Order** (V250): cursor paging follows Shopify's id order, not the store's own order
   (F5 step 4), so `fetchIndex` is id order here, and the panel says "Not in the store's own
   order".
+- **Dates** (V255): `createdAt` and `publishedAt` come in UTC (`…Z`), where `products.json`
+  gives the store's own offset. They are kept as received — the same moment in all 108 products
+  of the live check — and compared as moments, never as text (SRS R270).
 - **Errors inside a 200 answer** are read before §5.4's table:
 
   | GraphQL answer | Result |
   |---|---|
   | `MAX_COMPLEXITY_EXCEEDED` | Halve the page size and retry, down to one product per page; then "this product is too large to read" |
   | `THROTTLED` | Treated like a 429 (§5.4) |
-  | A field refused because it needs a token `[code unknown: spike 9 saw no refusal; confirm in M2]` | Until a real refusal shows its code: an "unexpected answer", like errors only. Tags — the field Shopify's documentation says needs a token — can't come back blank on their own: the schema declares them always present, so a refused tag field blanks the whole answer (V239). Once the code is known, that field is removed from the query for the rest of the job and left blank, labelled |
+  | A field refused because it needs a token `[code unknown: neither spike 9 nor the fallbacks' live check saw a refusal (V257); confirm in M2]` | Until a real refusal shows its code: an "unexpected answer", like errors only. Tags — the field Shopify's documentation says needs a token — can't come back blank on their own: the schema declares them always present, so a refused tag field blanks the whole answer (V239). Once the code is known, that field is removed from the query for the rest of the job and left blank, labelled |
   | `data` and `errors` together | The good records are kept; the rest count as failed |
   | `errors` only, any other code | "Unexpected answer" (§5.4) — never "0 results" |
 
@@ -1869,7 +1880,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 | End-to-end | Playwright, bundled Chromium, persistent context, headless with `channel: "chromium"` | The unpacked extension against a local fixture store, including the interruption tests (§13.6) |
 | Privacy | Chrome's net-log during end-to-end runs | §13.5 |
 | Export | Copied validator + the upload tool's CLI | §13.4 |
-| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance; `npm run live:catalog`, by hand, for the catalog load | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
+| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance; `npm run live:catalog`, by hand, for the catalog load; `npm run live:fallback`, by hand, for the fallback loads | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
 | Performance | A generated 25,000-product store | B8's goals, measured at each milestone (§13.8) |
 | Accessibility | `@axe-core/playwright` in end-to-end runs, plus a keyboard-only QA script | B8's accessibility rules (§13.9) |
 | Manual | QA scripts (`docs/qa/`), clean Chrome profile | What automation can't reach (§13.10) |
@@ -2070,6 +2081,25 @@ on 2026-12-15 for M2 slice B (`docs/qa/m2-catalog-live.md`). The same rules as M
 - **What it keeps:** counts, request paths and statuses, timings and pass or fail — never a
   product, price or currency code. The browser profile is a temporary one, deleted with the
   products it loaded when the run ends.
+
+**The fallbacks' check** (`npm run live:fallback`, `tests/live/m2-fallback.spec.ts`; V258), run
+on 2026-12-15 for M2 slice C (`docs/qa/m2-fallback-live.md`). The same rules as the catalog
+load's, plus:
+- **How the offer is reached:** no matrix store's `products.json` fails, so after a reference
+  load the check loads again with `products.json` answered by the check itself with an empty
+  list — the store is never asked for it — and the panel offers its fallbacks.
+- **Polite:** two stores. The Storefront API way runs in full on both; the sitemap way runs in
+  full on the small store and is cancelled at its question on the other (one request per
+  product it would make).
+- **Checks per store:** both ways' requests (kinds, statuses, cookies, origin, prefix, at most 4
+  at once); a country and language named only under a prefix, and the visit's; the cost rule's
+  question with the exact count; each load compared field by field with the reference, inside
+  the panel: products and variants, every field, amounts as numbers, dates as moments, and the
+  variant image links against D73 (none to the first image, none wrong); every blank weight
+  counted.
+- **What it keeps:** besides counts, each difference's shape with every digit written as `9` and
+  every letter as `a` (`"9999 → 9999.99"`) — enough to see what kind of difference it is, never
+  a value. This goes past V197's "pass or fail": a shape names no product, price or weight.
 
 ### 13.8 Performance (B8)
 
@@ -2352,6 +2382,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D70 | Each job type's cursor carries a format number. On resume, an older format ends the job with gaps ("Start fresh" only, partial data kept and labelled); a newer one is left untouched; job types that start again anyway ignore an older cursor | A release may change what a saved place means; reading an old cursor as a new one could skip or repeat pages without saying so (P2). A newer cursor belongs to a release the user went back from (D62) | Converting old cursors (code kept for every old format, each a new way to resume wrongly); deleting the job and its data (loses what was saved) | Agreed 2026-12-15 (M2 slice A, SRS R252) |
 | D71 | A catalog page still failing after its retries is reported and the next page is tried; two failed pages in a row stop the load, and so does a failed first page, which leaves nothing saved and ends the job `failed` | One failed page among many is worth going past — the report lists it (P2) — but failures in a row mean the store or the network is failing, and asking for the rest only adds load (P4); without page 1 there is nothing to plan from | Stopping at the first failed page (one glitch loses the rest of a large store); trying every page to the cap regardless (up to 99 useless requests to a failing store) | Agreed 2026-12-15 (M2 slice B, SRS R259) |
 | D72 | In the sitemap load, a product whose `.js` answers 404 is counted as unread and the next is tried, without counting toward a stop; two other failures in a row stop the load, and with nothing saved yet the job fails `catalog-unavailable` | A sitemap names products that may have gone since it was written, so a 404 says nothing about the store; other failures in a row mean the store or the network is failing (P4), as in D71 | Treating a 404 like any failure (two gone products in a row would end a healthy load); never stopping on failures (one request per product to a failing store) | Agreed 2026-12-15 (M2 slice C, SRS R265) |
+| D73 | The Storefront API load leaves a variant's link to the product's first image blank, and keeps every other link | Shopify's `ProductVariant.image` falls back to the first image when a variant has none, and the API has no other variant image field, so such a link can't be told from the fallback; keeping it invented links for 52 of 510 variants on one live store (P1). A shopper sees the first image either way | Keeping every link (invents links); blanking only when every variant of a product links to the first image (lost fewer real links live — 0 and 21 against 65 and 41 — but keeps invented links on a product whose variants mix their own images and none); one `.js` request per product to check (one more request per product, P4) | Agreed 2026-12-15 (M2 slice C live check, SRS R267) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2710,3 +2741,10 @@ R numbers.
 | V249 | M2 slice C: a sitemap load saves nothing for many requests before its first product, so "written with the first page" would leave an empty snapshot in progress | §7.2: the header is written with the first saved product, or at the end; until then the cursor and items only. |
 | V250 | M2 slice C: GraphQL's cursor can't follow the store's own order | §6.3: id order, said in the panel. |
 | V251 | M2 slice C: the sitemap load never has a `products.json` page to learn decimals from | §6.2: it always writes two decimals, the same amount, and the panel says so. |
+| V252 | M2 slice C live check: GraphQL linked variants without an image of their own to the first image (52 of 510 on one store) | §6.2: a variant image row; a link to the first image is left blank (D73). |
+| V253 | M2 slice C live check: GraphQL amounts come as `"120.0"`, `"1500.0"` | §6.2: two decimals, zeros only added; the panel says so. |
+| V254 | M2 slice C live check: 450 of 510 weights on one store came in part grams and were left blank without a word, or would have been counted as "not in the expected format" | §6.2 weight row: part grams blank too; counted `weight-not-grams` on its own panel line; 0 is 0 g in any unit. |
+| V255 | M2 slice C live check: GraphQL dates are in UTC where `products.json` gives the store's offset | §6.3: kept as received, compared as moments. |
+| V256 | M2 slice C live check: neither fallback gives a variant's position | §6.2: a variant position row, `products.json` only. |
+| V257 | M2 slice C live check: the pinned currency matched `products.json`'s on both stores; tags came without a token; no field was refused | §6.3: the currency's confirm tag closed; the tags row and the refused-field row say so. |
+| V258 | M2 slice C live check: §13.7 had no fallbacks' check, and the check keeps difference shapes, more than V197's "pass or fail" | §13.1, §13.7: `npm run live:fallback`, how it reaches the offer, its checks, and the shapes it keeps. |

@@ -11,7 +11,13 @@ import {
 } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import type { ConvertedProduct, ProductWarning, Warnings } from '../shopify/convert';
-import { nextPageSize, type GraphqlMarket, type GraphqlProduct } from '../shopify/graphql';
+import {
+  linkImages,
+  nextPageSize,
+  withoutFallbackImage,
+  type GraphqlMarket,
+  type GraphqlProduct,
+} from '../shopify/graphql';
 import type {
   CatalogReport,
   CatalogScope,
@@ -21,7 +27,7 @@ import type {
   NewProduct,
   PageFailure,
 } from './load';
-import type { ImageRecord, VariantRecord } from './record';
+import type { VariantRecord } from './record';
 
 /** What the next requests read, for the question the panel asks (F5-FB, the fallback cost rule). */
 export type AskUnit =
@@ -289,13 +295,13 @@ export function withMoreVariants(
   variants: VariantRecord[],
   currencies: string[],
 ): GraphqlProduct {
-  const all = [...product.record.variants, ...variants];
+  const first = product.record.images[0]?.id;
+  const all = [
+    ...product.record.variants,
+    ...variants.map((variant) => withoutFallbackImage(variant, first)),
+  ];
   const known = new Set([...(product.currency === null ? [] : [product.currency]), ...currencies]);
-  const images: ImageRecord[] = product.record.images.map((image) => {
-    if (image.id === undefined) return image;
-    const shown = all.filter((variant) => variant.imageId === image.id).map((v) => v.id);
-    return { ...image, variantIds: shown };
-  });
+  const images = linkImages(product.record.images, all);
   const [currency = null] = known;
   return {
     ...product,

@@ -202,6 +202,8 @@ export const STRINGS = {
         : `${n.toLocaleString()} products list exactly 250 variants; Shopify may have cut the rest.`,
     warnings: (n: number): string =>
       `${n.toLocaleString()} values were left out because they weren’t in the expected format.`,
+    weightsNotGrams: (n: number): string =>
+      `${n.toLocaleString()} ${n === 1 ? 'weight was' : 'weights were'} left blank: given in pounds, ounces or part grams, which Shopify rounds to whole grams in a way we can’t repeat exactly.`,
     failedProducts: (n: number): string =>
       n === 1 ? '1 product couldn’t be read.' : `${n.toLocaleString()} products couldn’t be read.`,
     otherCurrency: (n: number, currency: string | null): string =>
@@ -216,7 +218,8 @@ export const STRINGS = {
     source: {
       'products.json': 'Read from the store’s product list.',
       'product.js': 'Read one by one from the store’s sitemap. Prices with two decimals.',
-      'storefront-graphql': 'Read through Shopify’s Storefront API. Not in the store’s own order.',
+      'storefront-graphql':
+        'Read through Shopify’s Storefront API. Not in the store’s own order. Prices with two decimals.',
     },
     fallback: {
       heading: 'Other ways to load',

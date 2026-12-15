@@ -13,7 +13,7 @@ import {
   GRAPHQL_VARIANTS_PER_QUERY,
 } from '../../shared/limits';
 import type { ImageRecord, OptionRecord, ProductRecord, VariantRecord } from '../catalog/record';
-import { isRecord, list, own, Reader, setIf, type Warnings } from './convert';
+import { isRecord, list, own, Reader, setIf, withTwoDecimals, type Warnings } from './convert';
 import { STOREFRONT_API_VERSION } from './versions';
 
 /** The endpoint sits at the origin's root: the market is set with `@inContext`, not a prefix (§6.3). */
@@ -151,11 +151,13 @@ export function gidNumber(value: unknown, type: string): string | undefined {
 
 /**
  * Grams from a weight and its unit, shifting the written digits — never multiplying a float. Grams
- * and kilograms only: pounds and ounces would need Shopify's own rounding, so they stay blank (P1,
- * V238).
+ * and kilograms only, and only when whole grams come out: pounds, ounces and part grams would need
+ * Shopify's own rounding, so they stay blank (P1, V238) and are counted (V254).
  */
 export function gramsOf(weight: unknown, unit: unknown): number | undefined {
   if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0) return undefined;
+  // Nothing weighs nothing in every unit: no rounding to repeat.
+  if (weight === 0 && WEIGHT_UNITS.includes(unit as string)) return 0;
   const shift = unit === 'GRAMS' ? 0 : unit === 'KILOGRAMS' ? 3 : null;
   if (shift === null) return undefined;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(String(weight));
@@ -164,6 +166,39 @@ export function gramsOf(weight: unknown, unit: unknown): number | undefined {
   if (fraction.slice(shift).replace(/0/g, '') !== '') return undefined;
   const grams = Number(`${match[1] ?? '0'}${fraction.slice(0, shift)}`);
   return Number.isSafeInteger(grams) ? grams : undefined;
+}
+
+const WEIGHT_UNITS = ['GRAMS', 'KILOGRAMS', 'POUNDS', 'OUNCES'];
+
+/**
+ * Storefront's `ProductVariant.image` "falls back to the product image if no image is available",
+ * so a link to the product's first image can't be told from that fallback: it is left blank (P1,
+ * D73, V252). Nothing a shopper sees is lost — a variant without its own image shows the first
+ * image anyway. Measured live on 2026-12-15: 52 of 510 variants on one store got a link they
+ * don't have (`docs/qa/m2-fallback-live.md`).
+ */
+export function withoutFallbackImage(
+  variant: VariantRecord,
+  firstImageId: string | undefined,
+): VariantRecord {
+  if (firstImageId === undefined || variant.imageId !== firstImageId) return variant;
+  const copy = { ...variant };
+  delete copy.imageId;
+  return copy;
+}
+
+/** Each image's variants, from the variants' own links. */
+export function linkImages(images: ImageRecord[], variants: VariantRecord[]): ImageRecord[] {
+  return images.map((image) =>
+    image.id === undefined
+      ? image
+      : {
+          ...image,
+          variantIds: variants
+            .filter((variant) => variant.imageId === image.id)
+            .map((variant) => variant.id),
+        },
+  );
 }
 
 /** A `MoneyV2`: its amount as the exact decimal string, and its currency code. */
@@ -181,7 +216,7 @@ function readMoney(reader: Reader, raw: unknown): Money | undefined {
   const amount = reader.money(own(raw, 'amount'));
   const currency = own(raw, 'currencyCode');
   if (amount === undefined || typeof currency !== 'string') return undefined;
-  return { amount, currency };
+  return { amount: withTwoDecimals(amount), currency };
 }
 
 interface ReadVariant {
@@ -221,7 +256,12 @@ function readVariant(reader: Reader, raw: unknown, optionNames: string[]): ReadV
     currencies.push(compareAt.currency);
   }
   setIf(variant, 'available', reader.bool(own(raw, 'availableForSale')));
-  setIf(variant, 'grams', gramsOf(own(raw, 'weight'), own(raw, 'weightUnit')));
+  const weight = own(raw, 'weight');
+  const grams = gramsOf(weight, own(raw, 'weightUnit'));
+  if (grams === undefined && weight !== null && weight !== undefined) {
+    reader.warn('weight-not-grams');
+  }
+  setIf(variant, 'grams', grams);
   setIf(variant, 'requiresShipping', reader.bool(own(raw, 'requiresShipping')));
   setIf(variant, 'taxable', reader.bool(own(raw, 'taxable')));
   const image = own(raw, 'image');
@@ -273,32 +313,21 @@ function readProduct(reader: Reader, raw: unknown): GraphqlProduct | null {
   const read = nodes(own(raw, 'variants')).flatMap(
     (node) => readVariant(reader, node, optionNames) ?? [],
   );
-  const variants = read.map((item) => item.variant);
   const currencies = new Set(read.flatMap((item) => item.currencies));
 
-  const variantsOfImage = new Map<string, string[]>();
-  for (const variant of variants) {
-    if (variant.imageId === undefined) continue;
-    variantsOfImage.set(variant.imageId, [
-      ...(variantsOfImage.get(variant.imageId) ?? []),
-      variant.id,
-    ]);
-  }
-  const images: ImageRecord[] = nodes(own(raw, 'images')).flatMap((node, index) => {
+  const unlinked: ImageRecord[] = nodes(own(raw, 'images')).flatMap((node, index) => {
     if (!isRecord(node)) return [];
     const src = reader.text(own(node, 'url'));
     if (src === undefined || src === '') return [];
     const image: ImageRecord = { src, position: index + 1, variantIds: [] };
-    const imageId = gidNumber(own(node, 'id'), 'ProductImage');
-    if (imageId !== undefined) {
-      image.id = imageId;
-      image.variantIds = variantsOfImage.get(imageId) ?? [];
-    }
+    setIf(image, 'id', gidNumber(own(node, 'id'), 'ProductImage'));
     setIf(image, 'width', reader.count(own(node, 'width')));
     setIf(image, 'height', reader.count(own(node, 'height')));
     setIf(image, 'alt', reader.text(own(node, 'altText')));
     return [image];
   });
+  const variants = read.map((item) => withoutFallbackImage(item.variant, unlinked[0]?.id));
+  const images = linkImages(unlinked, variants);
 
   const record: ProductRecord = {
     id,
