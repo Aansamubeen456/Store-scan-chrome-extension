@@ -59,10 +59,19 @@ async function seedSnapshot(id: string, from: number, count: number, extra = 0):
   );
   void tx.objectStore('snapshots').put(catalogSnapshot(id));
   for (let n = from; n < from + count; n += 1) {
-    void tx.objectStore('productRecords').put({ hash: `hash-${n}` });
-    void tx
-      .objectStore('snapshotProducts')
-      .put({ snapshotId: id, productId: `p${n}`, hash: `hash-${n}`, fetchIndex: n });
+    void tx.objectStore('productRecords').put({
+      hash: `hash-${n}`,
+      product: { id: `${n}`, handle: `p${n}`, tags: [], options: [], variants: [], images: [] },
+    });
+    void tx.objectStore('snapshotProducts').put({
+      snapshotId: id,
+      productId: `p${n}`,
+      hash: `hash-${n}`,
+      fetchIndex: n,
+      page: 1,
+      source: 'products.json',
+      fetchedAt: 1,
+    });
   }
   for (let n = 0; n < extra; n += 1) {
     void tx

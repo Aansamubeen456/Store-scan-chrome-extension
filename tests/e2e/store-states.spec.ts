@@ -29,7 +29,7 @@ test('[F1] [D20] S3: one /meta.json request, without cookies or referrer, reused
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   await expect(panel.getByText(STRINGS.shopifyShop('fixture-store.myshopify.com'))).toBeVisible();
-  await expect(panel.getByText(STRINGS.storeNext)).toBeVisible();
+  await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toBeVisible();
   const asked = metaRequests(server, STORES.online).slice(before);
   expect(asked).toEqual([
     { host: STORES.online, path: '/meta.json', cookie: undefined, referer: undefined },

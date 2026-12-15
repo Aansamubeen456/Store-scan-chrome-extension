@@ -4,7 +4,9 @@ import type { PageState, SavedProfile, StoreStatus } from '../../app/page';
 import { SHOPIFY_SIGNALS, type PageReading } from '../../core/page/classify';
 import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
+import { viewingRoot } from '../../core/shopify/prefix';
 import { STRINGS } from '../../shared/strings';
+import { CatalogSection } from './CatalogSection';
 import { Message } from './Message';
 import { ProfileCard, ThemeSection } from './ProfileCard';
 
@@ -112,8 +114,14 @@ function CheckView({
             />
           ) : null}
           <Profile profile={profile} saved={state.saved} />
+          <CatalogSection
+            storeKey={new URL(state.probe.origin).host}
+            origin={state.probe.origin}
+            viewingPrefix={viewingRoot(state.probe.path, state.probe.shopify?.routesRoot)}
+            reported={check.meta?.publishedProductsCount ?? null}
+            viewingCurrency={profile?.viewingCurrency?.value ?? null}
+          />
           <Evidence reading={state.reading} />
-          <p className="panel__muted">{STRINGS.storeNext}</p>
         </>
       );
     case 'headless':

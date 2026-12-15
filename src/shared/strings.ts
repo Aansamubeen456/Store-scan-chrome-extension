@@ -42,7 +42,6 @@ export const STRINGS = {
     moved: 'The store sent the request for its details to another address.',
   },
   storeDetailsFromPage: 'Its profile will use what the page shows.',
-  storeNext: 'The catalog comes in a later build.',
   storeHeadless: {
     confirmed: 'Shopify store without Shopify’s online store pages (headless)',
     possible: 'Possibly a Shopify store without Shopify’s online store pages',
@@ -141,6 +140,111 @@ export const STRINGS = {
     'cdn-files': 'Store files on Shopify’s CDN',
     'myshopify-address': 'A myshopify.com address in the page’s links or scripts',
     'buy-button': 'Shopify’s Buy Button script',
+  },
+
+  // Catalog load (SRS F5; docs/DESIGN.md §6.4, §12.3).
+  catalog: {
+    heading: 'Products',
+    load: 'Load all products',
+    loading: 'Loading products…',
+    prefixLegend: 'Which prices and language',
+    prefixViewing: (prefix: string): string => `As you’re viewing (${prefix})`,
+    prefixRoot: 'Store default (root)',
+    prefixRootHint: 'The store default is recommended when moving a store.',
+    requestMode: 'Loaded as a public visitor: no cookies, no sign-in.',
+    overCap:
+      'The store reports more products than Shopify lists this way (25,000). Loading stops at 25,000; the other ways to list the rest come in a later build.',
+    readerOff:
+      'Shopify’s answer for the product list changed — loading products is off for now. Close and reopen the panel to try again.',
+    queued: 'Waiting for another scan to finish first.',
+    startFailed: 'The load couldn’t start. Try again.',
+    newerJob: 'Made by a newer Store Scan. Update Store Scan to resume it.',
+    latest: 'Latest load',
+    count: (received: number, reported: number | null): string =>
+      reported === null
+        ? `${received.toLocaleString()} products loaded.`
+        : `${received.toLocaleString()} of ${reported.toLocaleString()} products loaded (the count is the store’s own).`,
+    complete: 'Complete: every page was read.',
+    incomplete: 'Incomplete — see below.',
+    inProgress: 'Not finished yet.',
+    currency: (code: string): string => `Public prices in ${code}.`,
+    currencyUnconfirmed: 'Currency not confirmed.',
+    browsingIn: (viewing: string, prices: string): string =>
+      `You’re browsing in ${viewing}; public prices are in ${prices}.`,
+    market: (prefix: string): string =>
+      prefix === '/' ? 'Store default (root).' : `Market or language: ${prefix}`,
+    times: (started: string, finished: string): string =>
+      `Started ${started}, last saved ${finished}.`,
+    noProducts: 'This store publishes no products to its online store.',
+    countDiffers:
+      'Every page was read. The store’s own count is different: it may count products it doesn’t list to visitors in your country.',
+    emptyButReported: (reported: number): string =>
+      `The store reports ${reported.toLocaleString()} products, but its product list came back empty. It may not sell to your country.`,
+    failedPages: (pages: readonly number[]): string =>
+      `Pages that couldn’t be read: ${pages.join(', ')}.`,
+    stop: {
+      'last-page': '',
+      'page-cap': 'Shopify lists at most 25,000 products this way; any beyond that weren’t loaded.',
+      'ignored-paging': (received: number): string =>
+        `The store ignored paging — loaded ${received.toLocaleString()} products.`,
+      'pages-failing': 'The store stopped serving its product list; loading stopped.',
+      'stopped-by-store':
+        'The store stopped the load (a password page or bot protection). What was loaded is kept.',
+      'format-changed': 'Shopify’s answer for the product list changed; loading stopped.',
+    },
+    duplicates: (n: number): string =>
+      `${n.toLocaleString()} products appeared twice because the store changed during the load; each is kept once.`,
+    variantsCut: (n: number): string =>
+      n === 1
+        ? '1 product lists exactly 250 variants; Shopify may have cut the rest.'
+        : `${n.toLocaleString()} products list exactly 250 variants; Shopify may have cut the rest.`,
+    warnings: (n: number): string =>
+      `${n.toLocaleString()} values were left out because they weren’t in the expected format.`,
+  },
+  jobs: {
+    heading: 'Jobs',
+    catalog: 'Product list',
+    progress: (done: number, total: number | undefined): string =>
+      total === undefined
+        ? `${done.toLocaleString()} products`
+        : `${done.toLocaleString()} of ${total.toLocaleString()} products`,
+    state: {
+      queued: 'Waiting to start',
+      running: 'Running',
+      paused: 'Paused',
+      completed: 'Finished',
+      completed_with_gaps: 'Finished with gaps',
+      failed: 'Didn’t finish',
+      cancelled: 'Cancelled',
+    },
+    reason: {
+      'user-paused': 'You paused it.',
+      'user-cancelled': 'You cancelled it.',
+      'panel-closed': 'The panel was closed.',
+      'store-limiting': 'The store is limiting us.',
+      offline: 'You’re offline.',
+      'disk-full': 'Not enough disk space for Store Scan’s data.',
+      'db-upgrade': 'Store Scan is updating its data in another window.',
+      'worker-crashed': 'A background task stopped.',
+      'tab-hidden': 'Its tab is hidden.',
+      'tab-closed': 'Its tab was closed.',
+      'access-ended': 'Store Scan lost access to the store when the tab left it.',
+      'stopped-by-store': 'The store stopped it (a password page or bot protection).',
+      'not-resumed-in-time': 'Not resumed in time.',
+      'older-version': 'Made by an older Store Scan.',
+      'data-deleted': 'Its data was deleted.',
+      'catalog-unavailable': 'The store’s product list couldn’t be read.',
+      'format-changed': 'Shopify’s answer changed.',
+      finished: '',
+      'finished-with-gaps': 'Something is missing — see the load’s report.',
+      'nothing-saved': 'Nothing was saved.',
+    },
+    resumeAt: (time: string): string => `Resumes by itself at ${time} if the panel stays open.`,
+    accessHint: 'Go back to the store and click the Store Scan icon, then Resume.',
+    pause: 'Pause',
+    resume: 'Resume',
+    start: 'Start',
+    cancel: 'Cancel',
   },
 
   // Start-up (docs/DESIGN.md §4.6, §7.3; SRS F0).

@@ -38,6 +38,42 @@ export const FIXTURE_META = {
   offers_shop_pay_installments: false,
 };
 
+/** The made-up store's products, as `products.json` lists them: as many as `/meta.json` reports. */
+export const FIXTURE_PRODUCTS = Array.from(
+  { length: FIXTURE_META.published_products_count },
+  (_, n) => ({
+    id: 7_000_000_000_001 + n,
+    title: `Fixture product ${n + 1}`,
+    handle: `fixture-product-${n + 1}`,
+    body_html: '<p>Made up for tests.</p>',
+    vendor: 'Fixture Store',
+    product_type: 'Shirt',
+    tags: ['fixture'],
+    options: [{ name: 'Size', position: 1, values: ['M'] }],
+    images: [],
+    variants: [{ id: 8_000_000_000_001 + n, option1: 'M', price: '1500.00', available: true }],
+  }),
+);
+
+/**
+ * The store's product list and cart, as the store matrix saw them (DESIGN §12.3): `products.json`
+ * lets any page read it, `/cart.js` doesn't (the Dawn demo store, V135).
+ */
+function answerCatalog(path: string, page: number, response: ServerResponse): void {
+  if (path === '/cart.js') {
+    // As Shopify serves it: JSON with a JavaScript type (theme-dawn-demo, 2026-12-15).
+    return send(
+      response,
+      'text/javascript; charset=utf-8',
+      JSON.stringify({ currency: 'PKR', items: [] }),
+    );
+  }
+  const products = page === 1 ? FIXTURE_PRODUCTS : [];
+  return send(response, 'application/json; charset=utf-8', JSON.stringify({ products }), 200, {
+    'access-control-allow-origin': '*',
+  });
+}
+
 /** The password template's form, as Shopify's Liquid `form` tag documents its output. */
 const PASSWORD_FORM =
   '<form method="post" action="/password" id="login_form" accept-charset="UTF-8" ' +
@@ -68,10 +104,13 @@ export interface SeenRequest {
 
 export interface PageServer {
   url(host: string, path: string): string;
-  /** Requests for `/meta.json`, the home page and the address `moved.test` points to, oldest first. */
+  /**
+   * Requests for `/meta.json`, the home page, the address `moved.test` points to, and the online
+   * store's `/products.json` and `/cart.js`, oldest first.
+   */
   seen: SeenRequest[];
-  /** Holds the host's `/meta.json` answers until the returned function is called. */
-  hold(host: string): () => void;
+  /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
+  hold(host: string, path?: string): () => void;
   close(): Promise<void>;
 }
 
@@ -129,14 +168,25 @@ export async function startPageServer(): Promise<PageServer> {
   const held = new Map<string, Promise<void>>();
   let port = 0;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    const address = new URL(request.url ?? '/', 'http://localhost');
+    const path = address.pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
-    if (path === '/meta.json' || path === '/meta-target' || path === '/') {
+    const catalog = host === STORES.online && (path === '/products.json' || path === '/cart.js');
+    if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
+    }
+    if (catalog) {
+      const page = Number(address.searchParams.get('page'));
+      void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
+        answerCatalog(path, page, response),
+      );
+      return;
     }
     if (path === '/meta-target') return send(response, 'application/json', '{}');
     if (path === '/meta.json') {
-      void (held.get(host) ?? Promise.resolve()).then(() => answerMeta(host, port, response));
+      void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
+        answerMeta(host, port, response),
+      );
       return;
     }
     // Never answered: the page that loads it stays "loading" (closed with the server).
@@ -172,11 +222,12 @@ export async function startPageServer(): Promise<PageServer> {
   return {
     url: (host, path) => `http://${host}:${port}${path}`,
     seen,
-    hold: (host) => {
+    hold: (host, path = '/meta.json') => {
+      const key = `${host}${path}`;
       let release = (): void => undefined;
-      held.set(host, new Promise<void>((done) => (release = done)));
+      held.set(key, new Promise<void>((done) => (release = done)));
       return () => {
-        held.delete(host);
+        held.delete(key);
         release();
       };
     },

@@ -91,7 +91,9 @@ export function checkStore(reading: ShopifyReading, path: string, outcome: Outco
       return { state: 'unchecked', reason: 'too-large' };
     case 'cancelled':
       return { state: 'unchecked', reason: 'cancelled' };
+    // Only a job's requests watch the click's access (§12.3); the check never gets `access-ended`.
     case 'failed':
+    case 'access-ended':
     case 'server-error':
     case 'network-error':
     case 'timeout':

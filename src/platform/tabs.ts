@@ -29,6 +29,8 @@ export interface TabEvents {
   status(tabId: number, status: 'loading' | 'complete'): void;
   /** A tab closed or moved to another window. */
   left(tabId: number): void;
+  /** A tab closed (moving to another window keeps a click's access). */
+  closed?(tabId: number): void;
 }
 
 /** Follows the tabs of one window; returns a function that stops. */
@@ -41,7 +43,10 @@ export function followTabs(windowId: number, events: TabEvents): () => void {
       events.status(tabId, change.status);
     }
   };
-  const onRemoved = (tabId: number): void => events.left(tabId);
+  const onRemoved = (tabId: number): void => {
+    events.left(tabId);
+    events.closed?.(tabId);
+  };
   const onDetached = (tabId: number, info: chrome.tabs.OnDetachedInfo): void => {
     if (info.oldWindowId === windowId) events.left(tabId);
   };

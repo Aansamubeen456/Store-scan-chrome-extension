@@ -100,3 +100,15 @@ export const JOB_ERRORS_KEPT = 50;
 
 /** §7.2: rows removed per transaction when a snapshot is deleted. */
 export const DELETE_CHUNK_ROWS = 500;
+
+/** SRS F5: products asked for per `products.json` page — Shopify's own maximum. */
+export const PRODUCTS_PAGE_SIZE = 250;
+
+/** SRS F5 step 2: Storefront paging stops at 25,000 objects, so 100 pages of 250. */
+export const PRODUCTS_PAGES_MAX = 100;
+
+/** SRS F5 step 2b: a product listed with exactly this many variants may have been cut short. */
+export const VARIANTS_CUT_AT = 250;
+
+/** SRS F5 "Fallback cost rule": a fallback needing more requests than this asks first. */
+export const FALLBACK_ASK_ABOVE = 50;

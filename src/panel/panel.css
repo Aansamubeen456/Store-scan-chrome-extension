@@ -133,3 +133,38 @@ body {
   display: block;
   margin: calc(var(--space) / 2) 0;
 }
+
+/* The product list (F5): its jobs and the latest load's report. */
+.catalog {
+  margin: var(--space) 0;
+}
+
+.catalog__prefix {
+  margin: 0 0 var(--space);
+  border: 1px solid var(--text-muted);
+  border-radius: 4px;
+}
+
+.catalog__prefix label {
+  display: block;
+}
+
+.catalog__latest {
+  margin-top: var(--space);
+}
+
+.jobs {
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.jobs__row {
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.jobs__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--space) / 2);
+}

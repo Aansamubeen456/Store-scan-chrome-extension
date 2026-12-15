@@ -8,6 +8,7 @@
 // Both are still to be seen on a real page: a development store we own (store matrix row 6) and
 // the first real challenge page met (§5.4).
 import { RETRY_AFTER_DEFAULT_MS } from '../../shared/limits';
+import { parseJson } from './json';
 import type { Expect, RawAnswer } from './request';
 
 export type Answer =
@@ -62,6 +63,8 @@ export function retryAfterMs(value: string | null, now: number): number {
 
 const isJson = (type: string): boolean => /^application\/([\w.+-]+\+)?json\b/.test(type);
 const isHtml = (type: string): boolean => /^(text\/html|application\/xhtml\+xml)\b/.test(type);
+/** Shopify serves its Ajax `.js` endpoints' JSON as JavaScript (`/cart.js`: `text/javascript`). */
+const isJavaScript = (type: string): boolean => /^(text|application)\/(x-)?javascript\b/.test(type);
 
 /** `expect`: what the request asked for. An HTML page is the answer only when a page was asked for. */
 export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json'): Answer {
@@ -82,9 +85,12 @@ export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json')
       ? { kind: 'html', text: body, poweredBy: headers.poweredBy }
       : { kind: 'unexpected-page' };
   }
-  if (expect === 'html' || !isJson(headers.contentType)) return { kind: 'unexpected-answer' };
+  const readable =
+    isJson(headers.contentType) || (expect === 'ajax' && isJavaScript(headers.contentType));
+  if (expect === 'html' || !readable) return { kind: 'unexpected-answer' };
   try {
-    return { kind: 'json', value: JSON.parse(body) as unknown, poweredBy: headers.poweredBy };
+    // Ids past 2^53 stay exact (§6.2).
+    return { kind: 'json', value: parseJson(body), poweredBy: headers.poweredBy };
   } catch {
     return { kind: 'unexpected-answer' };
   }

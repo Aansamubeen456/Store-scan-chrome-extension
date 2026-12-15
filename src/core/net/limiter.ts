@@ -33,6 +33,9 @@ export const HARD_MAX: Record<LimiterKind, number> = {
   other: OTHER_REQUESTS_MAX,
 };
 
+const clampCeiling = (kind: LimiterKind, ceiling: number): number =>
+  Math.max(1, Math.min(HARD_MAX[kind], Math.floor(ceiling)));
+
 /** What every window must respect for a host after a 429: shared between panels (§5.2). */
 export interface SharedHostLimits {
   target: number;
@@ -42,7 +45,8 @@ export interface SharedHostLimits {
 export type LimitedDecision = { kind: 'wait'; until: number } | { kind: 'pause'; until: number };
 
 export class HostLimiter {
-  readonly ceiling: number;
+  private readonly kind: LimiterKind;
+  private max: number;
   target: number;
   waitUntil = 0;
   private successes = 0;
@@ -50,8 +54,22 @@ export class HostLimiter {
 
   /** `ceiling`: the user's setting (F14), never above the hard maximum. */
   constructor(kind: LimiterKind, ceiling: number = HARD_MAX[kind]) {
-    this.ceiling = Math.max(1, Math.min(HARD_MAX[kind], Math.floor(ceiling)));
-    this.target = Math.min(START[kind], this.ceiling);
+    this.kind = kind;
+    this.max = clampCeiling(kind, ceiling);
+    this.target = Math.min(START[kind], this.max);
+  }
+
+  get ceiling(): number {
+    return this.max;
+  }
+
+  /**
+   * A changed ceiling (F14, R254): a lower one applies at once, to requests already waiting too; a
+   * higher one only lets the target grow again with successes.
+   */
+  setCeiling(ceiling: number): void {
+    this.max = clampCeiling(this.kind, ceiling);
+    this.target = Math.min(this.target, this.max);
   }
 
   /** +1 after 20 successes in a row, up to the ceiling. */
@@ -60,7 +78,7 @@ export class HostLimiter {
     this.successes += 1;
     if (this.successes >= LIMITER_GROWTH_AFTER) {
       this.successes = 0;
-      this.target = Math.min(this.target + 1, this.ceiling);
+      this.target = Math.min(this.target + 1, this.max);
     }
   }
 
@@ -103,6 +121,8 @@ export type Outcome =
   | { kind: 'paused'; until: number }
   /** Chrome says the computer is offline: retries aren't used up (§5.4). */
   | { kind: 'offline' }
+  /** The click's access to the store has ended: a failed request means that, not a network fault (§12.3). */
+  | { kind: 'access-ended' }
   /** Server errors, network errors or timeouts, five retries later. */
   | { kind: 'failed'; last: 'server-error' | 'network-error' | 'timeout' };
 
@@ -117,6 +137,8 @@ export interface LimitedRequestDeps {
   sleep(ms: number): Promise<boolean>;
   random(): number;
   online(): boolean;
+  /** Whether the click's access to this store has ended (§12.3); absent → never. */
+  accessEnded?(): boolean;
   /** Tells every window about a 429 (§5.2). */
   share?(limits: SharedHostLimits): void;
   /** Before each wait: the host asked us to wait, or a failed request is about to be retried. */
@@ -149,6 +171,9 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
       case 'network-error':
       case 'timeout': {
         if (!deps.online()) return { kind: 'offline' };
+        if (answer.kind === 'network-error' && deps.accessEnded?.() === true) {
+          return { kind: 'access-ended' };
+        }
         retries += 1;
         if (retries > RETRIES_MAX) return { kind: 'failed', last: answer.kind };
         const delay = backoffMs(retries, deps.random);

@@ -138,6 +138,24 @@ describe('readAnswer', () => {
   const now = Date.UTC(2026, 11, 11, 12, 0, 0);
   const read = (raw: RawAnswer): Answer => readAnswer(raw, now);
 
+  it('[F5] /cart.js: JSON served as JavaScript is read only where a `.js` endpoint was asked', () => {
+    // Shopify's own Dawn demo store answered `/cart.js` with this type (live check, 2026-12-15).
+    const js = { contentType: 'text/javascript; charset=utf-8' };
+    const body = '{"token":"t","currency":"CAD","items":[]}';
+    expect(readAnswer(answer(200, body, js), now, 'ajax')).toEqual({
+      kind: 'json',
+      value: { token: 't', currency: 'CAD', items: [] },
+      poweredBy: null,
+    });
+    expect(
+      readAnswer(answer(200, body, { contentType: 'application/javascript' }), now, 'ajax'),
+    ).toMatchObject({ kind: 'json' });
+    expect(readAnswer(answer(200, body, js), now, 'json')).toEqual({ kind: 'unexpected-answer' });
+    expect(readAnswer(answer(200, 'not json', js), now, 'ajax')).toEqual({
+      kind: 'unexpected-answer',
+    });
+  });
+
   it('[F5] reads each status as §5.4 says', () => {
     const json = { contentType: 'application/json; charset=utf-8' };
     expect(read(answer(200, '{"name":"A"}', json))).toEqual({
@@ -235,6 +253,18 @@ describe('HostLimiter', () => {
     expect(new HostLimiter('store', 1).target).toBe(1);
   });
 
+  it('[F14] a lowered ceiling applies at once; a raised one lets the target grow again (V220)', () => {
+    const limiter = new HostLimiter('store', 4);
+    for (let i = 0; i < 40; i += 1) limiter.succeeded();
+    expect(limiter.target).toBe(4);
+    limiter.setCeiling(1);
+    expect(limiter).toMatchObject({ ceiling: 1, target: 1 });
+    limiter.setCeiling(9);
+    expect(limiter).toMatchObject({ ceiling: 4, target: 1 });
+    for (let i = 0; i < 20; i += 1) limiter.succeeded();
+    expect(limiter.target).toBe(2);
+  });
+
   it('[F5] a 429 halves and waits; a long wait or three at one request pauses', () => {
     const limiter = new HostLimiter('store');
     expect(limiter.limited(10_000, 1_000)).toEqual({ kind: 'wait', until: 11_000 });
@@ -327,6 +357,17 @@ describe('limitedRequest', () => {
     const { result, attempt } = run([{ kind: 'network-error' }], { online: () => false });
     expect(await result).toEqual({ kind: 'offline' });
     expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('[D56] once the click’s access has ended, a failed request means that, not a network fault', async () => {
+    const ended = run([{ kind: 'network-error' }], { accessEnded: () => true });
+    expect(await ended.result).toEqual({ kind: 'access-ended' });
+    expect(ended.attempt).toHaveBeenCalledTimes(1);
+    // A server error is the store's answer, whatever the access: retried as before.
+    const server = run([{ kind: 'server-error' }, { kind: 'json', value: {}, poweredBy: null }], {
+      accessEnded: () => true,
+    });
+    expect((await server.result).kind).toBe('json');
   });
 
   it('[D41] an answer of the wrong shape is retried once, then reported', async () => {

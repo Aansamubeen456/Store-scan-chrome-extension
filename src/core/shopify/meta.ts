@@ -2,6 +2,7 @@
 // Undocumented by Shopify; the same 16 keys were seen on every online store in the store matrix
 // (docs/MATRIX.md). Every key is optional and checked by type; unknown keys are ignored. The
 // answer is store data: never logged, shown as text only (F2).
+import { exactId } from '../net/json';
 
 /** The 16 keys of SRS F2 step 2, converted. Absent or of the wrong type → left out. */
 export interface MetaRecord {
@@ -77,11 +78,7 @@ export function isMetaAnswer(value: unknown): boolean {
 }
 
 /** Ids are kept as exact decimal strings (§6.2); a number past 2^53 has already lost digits. */
-function idOf(value: unknown): string | undefined {
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value);
-  if (typeof value === 'string' && /^\d{1,20}$/.test(value)) return value;
-  return undefined;
-}
+const idOf = exactId;
 
 export function readMeta(value: unknown): MetaReading | null {
   if (!isMetaAnswer(value) || !isRecord(value)) return null;

@@ -26,6 +26,7 @@ import {
   PROBE_TIMEOUT_MS,
   STORE_CHECKS_KEPT,
 } from '../shared/limits';
+import type { ClickAccess } from './access';
 import { readHomeShopify } from './home';
 import { storeRequest } from './net';
 import { readSettings } from './settings';
@@ -87,6 +88,8 @@ export interface PageDeps {
   inlineScripts(html: string): string[];
   /** The theme list in use, recorded with each saved profile (F15). */
   fingerprintVersion: number;
+  /** The panel's record of the click's store access (§12.3); jobs read it. */
+  access?: ClickAccess;
 }
 
 export interface PageWatch {
@@ -315,6 +318,28 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
     return { kind: 'read', tabId, reading };
   };
 
+  /**
+   * What a reading says about the click's access (§12.3, D56): a page read means access to its
+   * origin (and, on another site, that the tab left its store); a refused page means the tab's
+   * access has ended.
+   */
+  function noteAccess(tabId: number, outcome: ProbeOutcome): void {
+    const access = deps.access;
+    if (access === undefined || outcome.kind === 'timeout') return;
+    if (outcome.kind === 'refused') {
+      void access.lost(tabId);
+      return;
+    }
+    const probe = parseProbeResult(outcome.value);
+    if (probe !== null) access.readable(tabId, probe.origin);
+  }
+
+  /** A store tab in the background finished a load: read it only to notice a store left. */
+  async function readQuietly(tabId: number): Promise<void> {
+    const outcome = await runProbe(tabId, PROBE_TIMEOUT_MS);
+    if (!stopped && tabId !== bound) noteAccess(tabId, outcome);
+  }
+
   async function read(tabId: number, mode: ReadMode): Promise<void> {
     generation += 1;
     const current = generation;
@@ -341,6 +366,7 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
     }
     show({ kind: 'reading', tabId });
     const outcome = await runProbe(tabId, PROBE_TIMEOUT_MS);
+    noteAccess(tabId, outcome);
     if (current !== generation) return;
     const state = outcomeState(tabId, outcome, clicked);
     if (state === 'gone') return followActiveTab();
@@ -378,12 +404,16 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
       activated: (tabId) => void bind(tabId),
       // Loading shows "Waiting for page…"; a finished load is read again. Same-site navigation
       // keeps the click's access; another site loses it (→ S1).
-      status: (tabId) => {
+      status: (tabId, status) => {
         if (tabId === bound) void read(tabId, 'follow');
+        else if (status === 'complete' && deps.access?.watches(tabId) === true) {
+          void readQuietly(tabId);
+        }
       },
       left: (tabId) => {
         if (tabId === bound) void followActiveTab();
       },
+      closed: (tabId) => void deps.access?.lost(tabId),
     });
     await followActiveTab();
   })();

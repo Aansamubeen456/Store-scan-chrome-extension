@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.17 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.19 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -11,7 +11,9 @@ applies what M1 slice C found while building the store check (R229–R232); v1.1
 slice D found while building the store profile (R233–R238); v1.14 applies what M1 slice E
 found while building theme detection (R239–R243); v1.15 applies M1's live acceptance check
 (R244–R247, `docs/qa/m1-acceptance.md`); v1.16 sets M2's scope (R248–R251); v1.17 applies what
-M2 slice A found while building the job engine (R252–R254).
+M2 slice A found while building the job engine (R252–R254); v1.18 applies what M2 slice B found
+while building the catalog load (R255–R259); v1.19 applies slice B's live check (R260,
+`docs/qa/m2-catalog-live.md`).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -19,7 +21,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -143,7 +145,7 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S3 Shopify online store | `Shopify.shop` on the page + `/meta.json` answers with the store's details. **Also S3** when, on such a page, `/meta.json` is missing, refused (a 403 without challenge markers), changed (JSON without any known key) or an unexpected page: the panel says which, and the profile comes from the page (F2 edge case "`/meta.json` 404"; R230). | All features. |
 | S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
 | S5 Shopify, password/closed | **The tab shows the store's password page**, decided by the probe alone, **with no request** (R244, R246): the page is at `/password` (also under a market prefix), holds a POST form to `/password` with a password field, and carries one of Shopify's marks — the theme form's hidden `form_type` input `storefront_password`, or the `shopify-s` / `shopify-y` meta tags of Shopify's own generic password page, which has no `window.Shopify` and no store scripts (our development store, matrix row 6, 2026-12-14). A closed store's `/meta.json` may still answer 200 JSON with its details (seen on that store), so it is never asked there, and no catalog load (F5) starts on S5. Otherwise, from the `/meta.json` answer: 401 **or a 200 OK password page**; or a redirect while the tab itself shows `/password` — Chrome hides where a redirect points, so the tab's own path tells (R231; not seen yet: the development store didn't redirect). B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
-| S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or 429 that doesn't clear | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
+| S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or — for the connect check's one request — a 429 that doesn't clear (inside a job it pauses instead: F5 "Repeated 429", R255) | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
 
 ---
 
@@ -194,7 +196,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Icon clicked in the first moments of a page load | Chrome drops access granted just as a page commits (measured 2026-12-11: a click about 100 ms after the page appeared lost it; one 1 s later kept it for 21 s while the page still loaded). The panel shows "Waiting for page…", then S1 once loaded: the user clicks again (R228). |
   | User switches to another tab while a job runs | Job continues (it fetches by URL, not by tab) unless the job needs the tab (F10 live scan, F12 screenshots) → pause with message. |
   | User navigates to another store in the same tab | Access lost (other origin) → keep the old store's data, show "Click the icon to scan this store". |
-  | Tab goes to another site or closes while a job on the store runs | The access from the click ends: the job pauses — "Store Scan lost access to <store> when the tab left it." Resume after clicking the icon on the store again, or give lasting access to that one store (F11 rules: exact site, removed after the job unless remembered). (R182) |
+  | Tab goes to another site or closes while a job on the store runs | The access from the click ends once no tab is still on the store and the store has no lasting access. Requests any page may make (`products.json`, `collections.json`) go on; a step that needs the click's access (the currency check `/cart.js`, page HTML), or any request that fails in that state, pauses the job — "Store Scan lost access to <store> when the tab left it." Resume after clicking the icon on the store again, or give lasting access to that one store (F11 rules: exact site, removed after the job unless remembered). (R182, R256; DESIGN D56) |
   | Multiple windows | One panel per window; each bound to its own active tab. |
   | Incognito | Not supported in v1 (manifest `incognito: "not_allowed"`) — avoids mixing private browsing into local history. |
   | Page is an iframe-heavy app (e.g. store inside a page builder preview) | Probe top frame only in v1; say so. |
@@ -394,12 +396,19 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      count of 25,001 means "more than 25,000" (R203): the panel says at the start that the store
      has more products than `products.json` can list, so the page-cap fallback will be offered.
   2. **Stop rule:** do not trust the store-reported count. Continue until a page returns fewer
-     than `limit` items or is empty, or page 100 is reached (→ fallback "page cap").
+     than `limit` items or is empty, or page 100 is reached (→ fallback "page cap"). **A failed
+     page** (after its retries) is listed in the report and the next page is tried; two failed
+     pages in a row stop the load ("The store stopped serving its product list"), and so does a
+     failed first page — nothing is saved then, and the job ends "The store's product list
+     couldn't be read" (R259, DESIGN D71).
   2b. **Truncation check:** any product with exactly 250 variants is flagged "variants may be
      cut off" and goes to the variant fallback below.
   3. **Response check:** every response must be JSON with a `products` array. A **200 OK HTML
      page** is classified: password page → S5, bot-challenge page → S6, anything else → the page
-     failed (retried, then reported). It is **never read as "0 products"**.
+     failed (retried, then reported). It is **never read as "0 products"**. A catalog load is
+     offered only on an online store (S3). A password page met partway through (a 401, or a
+     password page answered) stops the load like a challenge: what was saved stays, the job ends
+     with gaps (failed, if nothing was saved), and nothing is retried by itself (R257).
   4. Dedupe by product id (pages shift if the store changes during the scan). Keep the order
      received as **"Store order"** (`fetchIndex`) as well as sorting by id. Store order is newest
      published first, ties by id, highest first (spike 12, R212): a product published again moves
@@ -432,15 +441,17 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | products.json 404/401/blocked, or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes. From the panel it works on online stores, where tags came back without a token too (spike 9; Shopify's documentation says tags need one, so a refused tag field is left blank). On a headless store (S4) it failed on both stores tried (500; a redirect), so there it is tried once and any failure goes to (b) (R209). (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
   | Page cap reached (> 25,000 products) | Per-collection products.json (F6) merged by id, then sitemap URLs for the rest; report exactly what is still missing. |
   | Product with 250 variants (may be truncated) | Storefront GraphQL for that product (cursor paging past 250). If unavailable → keep 250, mark "truncated by Shopify" in the panel and in `report.txt` (F8). (`.js` has the same 250 cap, so it does not help.) |
-  | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". |
+  | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". If the panel is still open when the wait is over, the job resumes once by itself (R255). |
   | 430 or bot challenge (S6) | Stop immediately, keep partial data, no automatic retry. |
   | Store changes mid-scan | Dedupe + completeness report shows expected vs received; offer "rescan changed pages". |
   | Empty first page, and `/meta.json` reports 0 products or no count | Not an error: "This store publishes no products to its online store." |
   | Empty first page, but `/meta.json` reports products (store matrix: a store reporting 324 returned none, R204) | Not "no products": "The store reports N products, but its product list came back empty. It may not sell to your country." Offer fallbacks (a) and (b) above, under the fallback cost rule. Likely cause: the store doesn't sell to the requester's country — on the store seen, its own `/cart.js` answered in this PC's currency (PKR) (spikes 10–11, R211). |
+  | Every page read, but the store's own count is different (store matrix: a store reporting 331 listed 229, 2026-12-15) | Complete — and the panel says why the numbers differ, so "229 of 331" next to "Complete" doesn't read as a contradiction: the store's count may include products it doesn't list to visitors in the user's country (R260). |
   | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
   | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
 - **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
-  request count and time first, and runs only if the user agrees.
+  request count and time first, and runs only if the user agrees. The primary path never asks:
+  `/cart.js` and at most 100 `products.json` pages, started by the user's own Load click (R258).
 - **One converter per source:** `products.json`, `.js`, Storefront GraphQL and the sitemap return
   different shapes — prices as decimal strings / integer minor units / amount + currency code;
   images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
@@ -1144,7 +1155,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | Network | Slow store (>10 s per page) | Timeout: 30 s without progress (no answer, or no new data while downloading), then retry; show slow-store note (R176). |
 | Network | Redirects to another domain (store moved, or a domain per country) | Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (same rule as F2, R173). |
 | Shopify | Password page / B2B login wall | S5: stop, no bypass. |
-| Shopify | Bot challenge / repeated 429 | S6: stop politely, keep partial data. |
+| Shopify | Bot challenge; repeated 429 | Challenge: S6, stop politely, keep partial data. Repeated 429 inside a job: pause, keep partial data, resume once by itself when the store's wait is over (F5, R255). |
 | Shopify | Markets/currency changes mid-session | Pin market + currency at job start; never mix in one dataset. |
 | Shopify | Store returns HTML with 200 OK instead of JSON | Classified per F5 step 3 (password → S5, challenge → S6, else failed page); never read as an empty result. |
 | Shopify | Endpoint behaviour changes in future | Each endpoint behind an adapter with contract tests on recorded fixtures; a failing adapter disables only its feature. |
@@ -1514,6 +1525,12 @@ max 1 MB, 7 days.
 | R252 | M2 slice A: resuming a job paused under an older version had no rule (R220) | F5 step 6: a scan whose saved place is in an older format ends with gaps, "Start fresh" only, its pages kept and labelled; one saved by a newer version is left untouched (DESIGN D70). |
 | R253 | M2 slice A: "Delete all history" said nothing about jobs | F13: it deletes what existed when the user confirmed; a running scan or export finishes first and the panel says so; paused or queued jobs on that data are cancelled (DESIGN §7.2). |
 | R254 | M2 slice A: a lowered request limit waited for the next job, though lowering only makes a job gentler | F14: a lowered request limit applies to running jobs at once; a raised one waits for the next job. Its acceptance says so (DESIGN §5.4). |
+| R255 | M2 slice B: a 429 that doesn't clear was both S6 — stop (B5, B7) — and a pause (F5 "Repeated 429") | B5 S6 and B7: S6 for the connect check's one request, with "Try again"; inside a job it pauses, and the job resumes once by itself when the wait is over (DESIGN §5.4). |
+| R256 | M2 slice B: F1 said a job pauses as soon as the tab leaves the store, though the store matrix showed catalog lists outlive the click's access (R202) | F1 edge case: the access ends once no tab is on the store and it has no lasting access; `products.json` and `collections.json` go on; `/cart.js`, page HTML and any request that fails then pause the job (DESIGN §12.3, D56). |
+| R257 | M2 slice B: F5 said nothing of a password page met partway through a load | F5 step 3: loads are offered only on S3; a password page mid-load stops the load like a challenge — gaps, or failed if nothing was saved — with no automatic retry. |
+| R258 | M2 slice B: the fallback cost rule (ask above 50 requests) could be read as covering a normal 100-page load | F5: the primary path (`/cart.js` and at most 100 pages) never asks; only fallbacks do. |
+| R259 | M2 slice B: F5 had no rule for a page that fails after its retries | F5 step 2: it is reported and the next page tried; two failed pages in a row stop the load; a failed first page ends it with nothing saved (DESIGN D71). |
+| R260 | M2 slice B live check: Denim Tears read to its last page gave 229 of the 331 products it reports; the panel showed "Complete" beside "229 of 331" with no word on why | F5-FB: a complete load whose count differs from the store's own says the store may count products it doesn't list to the user's country (`docs/qa/m2-catalog-live.md`). |
 
 ## B13. Milestones (after SRS sign-off)
 

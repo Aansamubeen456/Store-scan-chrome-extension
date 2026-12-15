@@ -1,6 +1,6 @@
 # Store Scan — Store matrix
 
-**Version:** 1.3 · **Date:** 2026-12-14 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
+**Version:** 1.4 · **Date:** 2026-12-15 · **For:** SRS B11, the M0.5 spikes 8–14, and later the
 fixtures (DESIGN §13.3) and the live check (§13.7)
 
 Real public sites, one or more per kind of store the SRS must handle. Each entry says what was
@@ -89,6 +89,9 @@ this matrix: row 7 (SRS R209).
    likely cause is that its products aren't offered in the requester's market; spike 10 can
    check. SRS F5 called every empty first page "This store publishes no products to its online
    store", which would have been wrong here; R204 now tells the two cases apart.
+   **Changed by 2026-12-15:** from the panel, read to its last page, it reported 331 and listed
+   229 (`docs/qa/m2-catalog-live.md`). So the empty-but-reported case has no live example now;
+   the browser tests cover it. A count higher than the list is still seen here (SRS R260).
 5. **JPY prices have no decimal part in `products.json`** (`"1500"`, `"430000"`). This fits the
    SRS rule to keep prices as the exact strings received (B7); F5's facts table now shows a JPY
    example too (R207).
@@ -119,6 +122,10 @@ this matrix: row 7 (SRS R209).
 **Live check, 2026-12-14:** M1's acceptance check (`npm run live:m1`, DESIGN §13.7) opened 16
 sites in a browser — rows 1, 1b, 2, 2b, 3, 6, 7, 9, 10, 12, 13, the Chrome Web Store and
 `kapten-son.com`. Results and failures: `docs/qa/m1-acceptance.md`.
+
+**Live check, 2026-12-15:** M2 slice B's catalog load (`npm run live:catalog`) on rows 1, 1b, 2
+(`kith.com`), 4 and 10 (`store.yuimanakazato.com/en`) and Denim Tears (Finding 4). Results:
+`docs/qa/m2-catalog-live.md`.
 
 ## Not covered by this run
 

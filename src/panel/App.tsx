@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ClickAccess } from '../app/access';
+import { CatalogJobs } from '../app/catalog';
+import { JobEngine } from '../app/jobs';
 import { watchPage, type PageState, type PageWatch } from '../app/page';
 import { followStartup, type StartupState } from '../app/startup';
 import type { FingerprintList } from '../core/fingerprints/list';
 import type { StoreScanDb } from '../db/open';
+import { extensionVersion } from '../platform/storage';
 import { STRINGS } from '../shared/strings';
+import { CatalogContext, type CatalogTools } from './catalog';
 import { inlineScripts } from './dom/scripts';
 import { FingerprintsContext } from './fingerprints';
 import { HistoryView } from './views/HistoryView';
@@ -21,15 +26,16 @@ function useStartup(): StartupState {
 function usePage(
   db: StoreScanDb,
   fingerprintVersion: number,
+  access: ClickAccess,
 ): { state: PageState; scanAnyway(): void; recheck(): void } {
   const [state, setState] = useState<PageState>({ kind: 'starting' });
   const watch = useRef<PageWatch | null>(null);
 
   useEffect(() => {
-    const next = watchPage(setState, { db, inlineScripts, fingerprintVersion });
+    const next = watchPage(setState, { db, inlineScripts, fingerprintVersion, access });
     watch.current = next;
     return () => next.stop();
-  }, [db, fingerprintVersion]);
+  }, [db, fingerprintVersion, access]);
 
   return {
     state,
@@ -59,11 +65,39 @@ function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready
   }
 }
 
+interface JobTools {
+  access: ClickAccess;
+  tools: CatalogTools;
+}
+
+const jobTools = new WeakMap<StoreScanDb, JobTools>();
+
+/**
+ * The panel's job engine, the record of the click's store access and the catalog jobs: one set
+ * per open database, living as long as the panel page — Chrome frees their locks when it goes
+ * (§5.2, §12.3).
+ */
+function jobToolsFor(db: StoreScanDb): JobTools {
+  let made = jobTools.get(db);
+  if (made === undefined) {
+    const version = extensionVersion();
+    const access = new ClickAccess();
+    const engine = new JobEngine({ db, extensionVersion: version });
+    const catalog = new CatalogJobs(engine, { db, access, extensionVersion: version });
+    made = { access, tools: { db, engine, catalog } };
+    jobTools.set(db, made);
+  }
+  return made;
+}
+
 function ConnectView({ db, fingerprints }: { db: StoreScanDb; fingerprints: FingerprintList }) {
-  const { state, scanAnyway, recheck } = usePage(db, fingerprints.version);
+  const { access, tools } = useMemo(() => jobToolsFor(db), [db]);
+  const { state, scanAnyway, recheck } = usePage(db, fingerprints.version, access);
   return (
     <FingerprintsContext value={fingerprints}>
-      <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />
+      <CatalogContext value={tools}>
+        <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />
+      </CatalogContext>
     </FingerprintsContext>
   );
 }

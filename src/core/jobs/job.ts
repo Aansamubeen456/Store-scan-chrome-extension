@@ -101,6 +101,10 @@ export type JobReason =
   | 'not-resumed-in-time'
   | 'older-version'
   | 'data-deleted'
+  /** The store's product list couldn't be read at all (its first page failed). */
+  | 'catalog-unavailable'
+  /** Shopify's answer changed: the reader is off until the panel reopens (§6.7, D41). */
+  | 'format-changed'
   | 'finished'
   | 'finished-with-gaps'
   | 'nothing-saved';
@@ -240,6 +244,11 @@ export type ResumeCheck =
   | { kind: 'newer-version' }
   /** Not paused or queued. */
   | { kind: 'not-waiting' };
+
+/** A job whose cursor a newer Store Scan wrote: left exactly as it is (D62, D70). */
+export function madeByNewer(job: Pick<JobRecord, 'type' | 'cursor'>): boolean {
+  return job.cursor !== null && job.cursor.v > CURSOR_VERSIONS[job.type];
+}
 
 /**
  * Whether a waiting job can carry on, and from where. Read whenever jobs are listed or resumed:

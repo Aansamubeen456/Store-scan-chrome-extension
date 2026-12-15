@@ -97,7 +97,7 @@ describe('meta reader', () => {
     expect(isMetaAnswer(Object.create({ name: 'x' }))).toBe(false);
   });
 
-  it('[F2] the store’s text is kept whole, however long (D38)', () => {
+  it('[F2] [D38] the store’s text is kept whole, however long', () => {
     const description = 'x'.repeat(100_000);
     expect(readMeta({ description })?.meta.description).toHaveLength(100_000);
   });

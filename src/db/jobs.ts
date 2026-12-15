@@ -2,6 +2,7 @@
 // the job inside its transaction, so a move §5.6 doesn't allow (the job moved meanwhile, in
 // another window) changes nothing. Transactions wait on nothing but the database (§7.2, V40).
 import {
+  FINAL_STATES,
   moved,
   settleWaiting,
   type JobCursor,
@@ -15,6 +16,23 @@ import type { StoreScanDb } from './open';
 import type { StoreName } from './schema';
 
 const itemsOf = (jobId: string): IDBKeyRange => IDBKeyRange.bound([jobId], [jobId, []]);
+
+type MoveTx = ReturnType<typeof moveTx>;
+const moveTx = (db: StoreScanDb) => db.transaction(['jobs', 'snapshots'], 'readwrite');
+
+/**
+ * A job that ends while its snapshot still says "in progress" — cancelled, not resumed in time,
+ * stopped by an error — leaves that snapshot incomplete, in the same transaction (§5.6: partial
+ * data stays, marked incomplete). A run that finishes marks its snapshot itself.
+ */
+async function endSnapshot(tx: MoveTx, job: JobRecord, now: number): Promise<void> {
+  if (!FINAL_STATES.has(job.state) || job.snapshotId === undefined) return;
+  const snapshots = tx.objectStore('snapshots');
+  const row = await snapshots.get(job.snapshotId);
+  if (row?.kind === 'catalog' && row.status === 'in-progress') {
+    await snapshots.put({ ...row, status: 'incomplete', finishedAt: now });
+  }
+}
 
 export async function addJob(db: StoreScanDb, job: JobRecord): Promise<void> {
   await db.add('jobs', job);
@@ -48,8 +66,9 @@ export async function moveJob(
   now: number,
   options: { touch?: boolean; onlyFrom?: JobState } = {},
 ): Promise<JobRecord | null> {
-  const tx = db.transaction('jobs', 'readwrite');
-  const current = await tx.store.get(id);
+  const tx = moveTx(db);
+  const jobs = tx.objectStore('jobs');
+  const current = await jobs.get(id);
   let next: JobRecord | null = null;
   if (
     current !== undefined &&
@@ -58,7 +77,8 @@ export async function moveJob(
     next = moved(current, to, reason, now);
     if (next !== null) {
       if (options.touch === true) next.lastUsedAt = now;
-      await tx.store.put(next);
+      await jobs.put(next);
+      await endSnapshot(tx, next, now);
     }
   }
   await tx.done;
@@ -70,12 +90,14 @@ export async function moveJob(
  * when it is read (§5.6, R220). Returns the jobs that changed.
  */
 export async function settleWaitingJobs(db: StoreScanDb, now: number): Promise<JobRecord[]> {
-  const tx = db.transaction('jobs', 'readwrite');
+  const tx = moveTx(db);
+  const jobs = tx.objectStore('jobs');
   const changed: JobRecord[] = [];
-  for (const job of await tx.store.index('state').getAll('paused')) {
+  for (const job of await jobs.index('state').getAll('paused')) {
     const next = settleWaiting(job, now);
     if (next !== null) {
-      await tx.store.put(next);
+      await jobs.put(next);
+      await endSnapshot(tx, next, now);
       changed.push(next);
     }
   }

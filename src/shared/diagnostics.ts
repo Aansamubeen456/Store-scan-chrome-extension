@@ -2,7 +2,7 @@
 // functions, so the database layer and tests can use them. The log takes only our own codes and
 // fixed details — never response bodies, page content, product data, cookies or headers.
 
-export type DiagnosticArea = 'startup' | 'db' | 'settings' | 'page' | 'store';
+export type DiagnosticArea = 'startup' | 'db' | 'settings' | 'page' | 'store' | 'catalog' | 'jobs';
 
 /** Every code the log accepts. A new code is added here, so the log never takes free text. */
 export const DIAGNOSTIC_CODES = [
@@ -26,6 +26,11 @@ export const DIAGNOSTIC_CODES = [
   // Start-up step 3 couldn't pause the jobs of a closed panel (docs/DESIGN.md §4.6); `detail` is
   // the error's name.
   'jobs.startup-failed',
+  // A job's end couldn't be saved (the database closed for an upgrade, §7.3); `detail` is the
+  // error's name. The next start-up pauses the job it left running (§4.6 step 3).
+  'jobs.finish-failed',
+  // A `products.json` page listed products, none of them usable: Shopify's format changed (§6.7).
+  'products.format-changed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

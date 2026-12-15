@@ -1,0 +1,125 @@
+// Catalog snapshots in IndexedDB (docs/DESIGN.md §7.2; SRS F5 step 5, F13). A load writes as it
+// goes: each settled page's records, its rows and the snapshot header are written inside the job's
+// checkpoint transaction, with the cursor (§5.3). Records are `put` with their rows every time,
+// never skipped after an "already stored" check (V41).
+import type { IDBPTransaction } from 'idb';
+import { visibleSnapshot } from './history';
+import type { StoreScanDb } from './open';
+import type {
+  CatalogSnapshotRow,
+  ProductRecordRow,
+  SnapshotProductRow,
+  StoreRow,
+  StoreScanDB,
+} from './schema';
+
+const rowsOf = (snapshotId: string): IDBKeyRange =>
+  IDBKeyRange.bound([snapshotId], [snapshotId, []]);
+
+/** The tables a page's checkpoint writes, with `jobs`. */
+export const CATALOG_PAGE_STORES = [
+  'snapshots',
+  'productRecords',
+  'snapshotProducts',
+  'stores',
+] as const;
+
+type PageTx = IDBPTransaction<
+  StoreScanDB,
+  ('jobs' | (typeof CATALOG_PAGE_STORES)[number])[],
+  'readwrite'
+>;
+
+/** The snapshot was deleted while its job was paused: the job can't carry on (§7.2). */
+export class SnapshotGone extends Error {
+  override name = 'SnapshotGone';
+}
+
+export interface CatalogPageWrite {
+  header: CatalogSnapshotRow;
+  /** False for the first save: the header doesn't exist yet. */
+  headerSaved: boolean;
+  records: ProductRecordRow[];
+  rows: SnapshotProductRow[];
+  /** History on: the store's entry in the stores list (F13). */
+  store: { storeKey: string; origin: string; at: number } | null;
+}
+
+/** Writes one settled page. Issues only database requests on `tx` (§7.2, V40). */
+export async function writeCatalogPage(tx: PageTx, write: CatalogPageWrite): Promise<void> {
+  const snapshots = tx.objectStore('snapshots');
+  const existing = await snapshots.get(write.header.id);
+  if (
+    (write.headerSaved && existing === undefined) ||
+    (existing !== undefined && existing.status === 'deleting')
+  ) {
+    tx.abort();
+    throw new SnapshotGone(write.header.id);
+  }
+  const records = tx.objectStore('productRecords');
+  const rows = tx.objectStore('snapshotProducts');
+  // Awaited together, so a failed request (a full disk) rejects here, not as a stray promise.
+  await Promise.all([
+    ...write.records.map((record) => records.put(record)),
+    ...write.rows.map((row) => rows.put(row)),
+  ]);
+  // Keep a pin the user set while the load was paused.
+  await snapshots.put(
+    existing?.kind === 'catalog' ? { ...write.header, pinned: existing.pinned } : write.header,
+  );
+  if (write.store !== null) {
+    const stores = tx.objectStore('stores');
+    const known = await stores.get(write.store.storeKey);
+    const row: StoreRow = known
+      ? { ...known, origin: write.store.origin, lastUsedAt: write.store.at }
+      : {
+          storeKey: write.store.storeKey,
+          origin: write.store.origin,
+          firstSeen: write.store.at,
+          lastUsedAt: write.store.at,
+        };
+    await stores.put(row);
+  }
+}
+
+export async function getCatalogSnapshot(
+  db: StoreScanDb,
+  id: string,
+): Promise<CatalogSnapshotRow | null> {
+  const row = await db.get('snapshots', id);
+  return row?.kind === 'catalog' ? row : null;
+}
+
+/** The product ids a snapshot holds so far: a resumed load's dedupe starts from them. */
+export async function snapshotProductIds(db: StoreScanDb, snapshotId: string): Promise<string[]> {
+  const keys = await db.getAllKeys('snapshotProducts', rowsOf(snapshotId));
+  return keys.map(([, productId]) => productId);
+}
+
+/** A snapshot's rows in store order (F5 step 4). */
+export async function snapshotRowsInOrder(
+  db: StoreScanDb,
+  snapshotId: string,
+): Promise<SnapshotProductRow[]> {
+  return await db.getAllFromIndex(
+    'snapshotProducts',
+    'snapshotFetchIndex',
+    IDBKeyRange.bound([snapshotId, -Infinity], [snapshotId, Infinity]),
+  );
+}
+
+/** The store's catalog snapshots that may be shown, newest first. */
+export async function catalogSnapshotsOf(
+  db: StoreScanDb,
+  storeKey: string,
+  now: number = Date.now(),
+): Promise<CatalogSnapshotRow[]> {
+  const rows = await db.getAllFromIndex(
+    'snapshots',
+    'storeKindFinished',
+    IDBKeyRange.bound([storeKey, 'catalog', -Infinity], [storeKey, 'catalog', Infinity]),
+  );
+  return rows
+    .filter((row): row is CatalogSnapshotRow => row.kind === 'catalog' && visibleSnapshot(row, now))
+    .reverse();
+}

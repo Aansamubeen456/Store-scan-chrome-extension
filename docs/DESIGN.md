@@ -1,16 +1,17 @@
 # Store Scan — Technical Design
 
-**Version:** 1.17 · **Date:** 2026-12-15 · **Implements:** SRS v1.17
+**Version:** 1.19 · **Date:** 2026-12-15 · **Implements:** SRS v1.19
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D70 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D71 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70 and D71 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
-V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, and M2 slice A in V208–V221.
+V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, and slice B's live check in V231–V233
+(`docs/qa/m2-catalog-live.md`).
 
 ---
 
@@ -491,6 +492,12 @@ timer throttling can break `[confirm in M2]`.
 - Each job type saves at natural boundaries: a catalog page stored, a ZIP part finished, a download
   completed. **The data and the cursor are written in one IndexedDB transaction,** so a crash never
   leaves the cursor ahead of the data.
+- **A catalog load requests ahead but saves in page order** (V227): page 1 alone, then up to 4
+  pages asked for at once — the store limiter lets as many through as its ceiling allows — but a
+  page is saved only after every page before it. So store order (`fetchIndex`) and duplicate removal come out the same whether or not the
+  load was interrupted, and a resume starts at the first unsaved page. Pages already requested
+  past the one that stops the load (a store that reports more products than it lists) are
+  dropped unsaved — at most 3 requests.
 - Resume windows come from the SRS: catalog-type jobs within 24 h of their last checkpoint (F5
   step 6); image jobs from the last finished part (F9); everything else restarts. A job paused
   before its first checkpoint counts from its start. **The window is checked when jobs are
@@ -552,14 +559,16 @@ these same limits (§9.8).
   - **430, or a challenge page:** stop every job on that host (S6).
   - Limits live in `shared/limits.ts`, and every value from settings or an import is clamped
     there — nothing can exceed them (F14 acceptance).
-  - **The settings ceiling is read when a host's limiter is made** (once per host per panel), so
-    a changed setting applies from the next panel opening. Following a change while jobs run
-    comes with the job engine in M2 (V172).
+  - **Where the setting comes from** (V228): each panel reads it once, then follows its changes
+    (`storage.onChanged`); a running job pins the setting it started with (`pinStoreCeiling` in
+    `app/net.ts`), released when the job ends. Every change, and every pin or release, gives the
+    host's existing limiter its new ceiling (`setCeiling`).
 - **Response classification** (F5 step 3, B5):
 
   | Response | Result |
   |---|---|
   | 200 + JSON of the expected shape | ok |
+  | 200 + JSON served as JavaScript (`text/javascript`, `application/javascript`), when a Shopify `.js` address was asked for (`expect: "ajax"`: `/cart.js`, later `/products/{handle}.js`) | ok, read as JSON. From any other address it is an "unexpected answer". Shopify's own Dawn demo store serves `/cart.js` this way (live check, 2026-12-15, V231) |
   | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
   | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
   | 200 + HTML, when HTML was asked for (`expect: "html"`, §6.1 `pageHtml`) | ok — the page's text, with `powered-by`. A password page or a challenge still wins (V180). |
@@ -615,6 +624,9 @@ these same limits (§9.8).
   (Good American on every prefix tried, Nour Hammour on all but the visitor's `/en-int/`). So
   `redirect: "manual"` stays for every request, and HTML pages are requested under the viewing
   prefix instead (D66, §6.1 `pageHtml`); one that still redirects is reported as not read.
+- **Inside a catalog load** (V223): a redirected `products.json` page is never followed; it is a
+  failed page (§6.4, D71), so a redirected first page ends the load "couldn't be read". A
+  redirected `/cart.js` leaves the currency "not confirmed" (SRS F5 step 0).
 
 ### 5.6 State changes (D37)
 
@@ -622,17 +634,19 @@ these same limits (§9.8).
 |---|---|
 | new → queued | The user starts a job while one of its locks is taken (§5.2) |
 | new or queued → running | Its locks are taken, and any site permission it needs was granted (a click, F11) |
-| running → paused | Pause button; panel closed or crashed (found at the next start-up, §5.2); a long wait from the store or "offline" (§5.4); disk full (F11), including the database (§7.4); a database upgrade requested by another window, briefly (§7.3); a crashed worker (§4.5); a tab-bound job's tab hidden or switched away (R7); store access from the click ended, or a site's access removed (§12.2, §12.3) |
+| running → paused | Pause button; panel closed or crashed (found at the next start-up, §5.2); a long wait from the store or "offline" (§5.4); disk full (F11), including the database (§7.4); a database upgrade requested by another window — recorded by a later start-up, as for a closed panel (§7.3, V230); a crashed worker (§4.5); a tab-bound job's tab hidden or switched away (R7); store access from the click ended, or a site's access removed (§12.2, §12.3) |
 | paused → running | Resume click; or by itself, only while the same panel is open: back online, or a store's wait is over (once, §5.4) |
 | running → completed | All work done, nothing missing |
 | running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
 | paused → completed_with_gaps | Not resumed within its window (24 h from the last checkpoint for catalog-type jobs, F5 step 6): "Not resumed in time"; or saved in an older cursor format (§5.3, D70). Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
-| running → failed | **Nothing usable was saved** — e.g. the first page refused, S5/S6 at the start, an error that can't be retried |
+| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229) |
 | queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7); a queued or paused job whose data "Delete all history" removed (§7.2) |
 
 - **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
   stays, marked incomplete, and the export gate (F8 "Export anyway") applies. The user can delete
-  it.
+  it. **A job that ends without finishing its run** — cancelled, not resumed in time, an older
+  cursor, its data deleted — marks its catalog snapshot `incomplete` in the same transaction as
+  the move, so no snapshot stays "in progress" once its job has ended (V226).
 - `stateReason` holds the cause in plain words; the report and the jobs list show it.
 - **An unexpected error** in a running job (a fault in our code, not a store's answer) never
   leaves it `running`: it ends `completed_with_gaps` ("Finished with gaps") if a checkpoint was
@@ -788,7 +802,7 @@ What we do:
 
   | Reader | Paging | Page size | Stops when | Cap |
   |---|---|---|---|---|
-  | `productsPage` | `page=N` | 250 | A page has fewer than 250, is empty, or adds no new ids | 100 pages (Shopify's 25,000-object limit, F5) |
+  | `productsPage` | `page=N` | 250 | A page has fewer than 250, is empty, or adds no new ids; two failed pages in a row (D71) | 100 pages (Shopify's 25,000-object limit, F5) |
   | `collectionsPage` | `page=N` | 250 | Same | 100 pages |
   | `collectionProductsPage` | `page=N` | 250 | Same | 100 pages per collection |
   | `storefrontGraphql` | Cursor | §6.3 | `hasNextPage` is false | F5's fallback cost rule (asks before 50+ requests) |
@@ -799,6 +813,12 @@ What we do:
   ignores `page=` returns page 1 again and again. Removing duplicates would hide that, while the
   scan made useless requests and looked complete. So the job ends `completed_with_gaps`: "The
   store ignored paging — loaded N products."
+- **A failed page** (D71, SRS R259, V225) — one still failing after its retries (§5.4), a redirect
+  (§5.5) or an answer of another shape — is recorded in the cursor and the report, and the next
+  page is tried. Two failed pages in a row stop the load ("The store stopped serving its product
+  list"); so does a failed first page, which leaves nothing saved: the job ends `failed`,
+  `catalog-unavailable`. A page that fails at page 100 ends the load at the cap. The rule is
+  `settlePage` in `core/catalog/load.ts`.
 
 ### 6.5 Parsing HTML and XML
 
@@ -820,6 +840,12 @@ What we do:
 - **The panel's UI thread does the parsing,** so pages are parsed one at a time, only the listed
   values are kept, and each document is dropped right after (at most 10 MB per page, §5.4). Parse
   time is measured in M2 against B8's 100 ms goal.
+- **Measured in M2 slice B** (V232, `docs/qa/m2-catalog-live.md`): a 100-page load of 25,000
+  products — each page read as exact-id JSON (§6.2), converted and hashed on the panel's main
+  thread, then saved — gave 8 tasks over 100 ms, the longest 122 ms; tasks of 50 ms or more added
+  up to about 4.1 s of a 28 s load. 1,433 products gave at most 111 ms. The panel was a background
+  tab, where Chrome draws nothing, so the real side panel may do worse. B8's goal is missed by a
+  little: if M2's sign-off measurement (§13) agrees, reading and hashing pages moves to a worker.
 
 ### 6.6 Sitemaps
 
@@ -900,9 +926,13 @@ What we do:
   and later writes then fail. So every writer prepares first (hashes, converted records), then
   opens one transaction and only issues database requests until it finishes. A browser test
   guards this (§13.1).
-- **A catalog load writes as it goes:** its snapshot exists from the start with status "in
-  progress"; each page's records, membership rows and the job cursor are saved in one transaction
-  (§5.3).
+- **A catalog load writes as it goes:** its snapshot's id is chosen when the job starts, but the
+  snapshot is written with the first saved page, status "in progress"; each page's records,
+  membership rows, the store row and the job cursor are saved in one transaction (§5.3). While in
+  progress, its `finishedAt` is the time of the last saved page. A load that ends before its first
+  page is saved leaves no snapshot; its job record says why (`failed`, §5.6). If the snapshot it
+  already wrote is gone or being deleted, the page writer aborts and the job fails `data-deleted`
+  (V224).
 - **A record is always written together with its reference** (V41): the writer `put`s the record
   (same content, same key — harmless if it exists) in the same transaction as its
   `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
@@ -945,7 +975,11 @@ What we do:
   would then never run. If a worker's open would trigger an upgrade, the worker aborts it, stops
   and reports; it never upgrades.
 - **Every connection closes itself when an upgrade is requested** (the `versionchange` event):
-  panels and workers then reopen at the new version, and a job in progress pauses for that moment.
+  panels and workers then reopen at the new version. A job in progress can't record a pause on a
+  closed connection: its run ends, the failed finish is logged (`jobs.finish-failed`, §11.7), and
+  its record stays `running` until a start-up finds no window holding it and pauses it as a closed
+  panel's (§4.6 step 3); the user resumes it (V230). The upgrading window's own start-up may run
+  while the old window still holds the job, so it can take a later start-up.
   If an older connection still blocks the upgrade (the `blocked` event — e.g. a window left from
   before the update): "Close Store Scan in your other windows to finish updating."
 - **Upgrade steps change only the layout** (tables and indexes), in numbered steps in
@@ -1627,6 +1661,12 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
 - **Jobs** (`area: 'startup'`, V216): `jobs.startup-failed` — start-up step 3 (§4.6) couldn't
   pause a closed panel's jobs or end those that can no longer resume; `detail` is the error's
   name.
+- **Running jobs** (`area: 'jobs'`, V229): `jobs.finish-failed` — a job's end couldn't be
+  recorded, e.g. its database connection closed for an upgrade (§7.3); `detail` is the error's
+  name.
+- **The catalog** (`area: 'catalog'`, V229): `products.format-changed` — `products.json`
+  answered records without the essential fields, and the reader is off until the panel reopens
+  (§6.7). `storeDomain` is the host only.
 - **`storeDomain` only for Shopify store work** (F1–F8). Image jobs and screenshots run on any
   site — possibly a signed-in one — so their entries never carry a domain, address or title
   (§10.6).
@@ -1721,9 +1761,14 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   for the clicked site. So it only ever answers "is there lasting access?"; whether the store can
   be reached right now comes from our own record of the click (§4.2) and whether that access has
   ended (below).
-- **The panel notices the end of access itself:** when its tab is closed, or a completed load
-  refuses the probe (S1, §4.2), and the store has no lasting access (`permissions.contains`), the
-  click access is marked ended for that store. Running jobs on it **pause** with: "Store Scan lost
+- **The panel notices the end of access itself** (`app/access.ts`, V222): it keeps a record of
+  each tab it read a store page in, and that store. A tab leaves the record when it closes, when
+  a finished load in it refuses the probe (S1, §4.2), or when it is read on another site. Store
+  tabs in the record are read again quietly whenever a load in them finishes, even in the
+  background, so a store tab left behind is noticed too. Once no tab in the record is on the
+  store and the store has no lasting access (`permissions.contains`), the click access is marked
+  ended for that store; a new click on it clears that. A tab moved to another window stays in the
+  record — Chrome reports no close `[confirm by hand]`. Running jobs on it **pause** with: "Store Scan lost
   access to `<store>` when the tab left it." A request that fails in that state is read as "access
   ended", not retried as a network error (§5.4).
 - **Two ways back:**
@@ -1739,8 +1784,8 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   the header, V145) go on. If one of them fails in that state — a store that doesn't send the
   header — the job pauses as above. Every other request (`/cart.js`, HTML pages, sitemaps,
   Storefront GraphQL) pauses at once, as before.
-- **Built with jobs in M2** (V172): marking the access ended and the "access ended" result. M1's
-  one `/meta.json` check has no job to pause, and a new click asks afresh.
+- **Built with jobs in M2 slice B** (V172, V222): marking the access ended and the "access
+  ended" result. M1's one `/meta.json` check has no job to pause, and a new click asks afresh.
 
 ### 12.4 Keyboard shortcut (F14)
 
@@ -1759,7 +1804,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 | End-to-end | Playwright, bundled Chromium, persistent context, headless with `channel: "chromium"` | The unpacked extension against a local fixture store, including the interruption tests (§13.6) |
 | Privacy | Chrome's net-log during end-to-end runs | §13.5 |
 | Export | Copied validator + the upload tool's CLI | §13.4 |
-| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
+| Live check | `npm run smoke:live`, by hand before each release; `npm run live:m1`, by hand, for M1's acceptance; `npm run live:catalog`, by hand, for the catalog load | Shopify's live answers still fit our readers; the page states on matrix stores (§13.7) |
 | Performance | A generated 25,000-product store | B8's goals, measured at each milestone (§13.8) |
 | Accessibility | `@axe-core/playwright` in end-to-end runs, plus a keyboard-only QA script | B8's accessibility rules (§13.9) |
 | Manual | QA scripts (`docs/qa/`), clean Chrome profile | What automation can't reach (§13.10) |
@@ -1946,6 +1991,21 @@ shown correctly on matrix stores, S5 on a development store we own" — and run 
 - **What it can't cover:** Chrome's real side panel (a manual check, §13.10), and S6, which no
   store shows on demand (hand-made pages in the end-to-end tests).
 
+**The catalog load's check** (`npm run live:catalog`, `tests/live/m2-catalog.spec.ts`; V233), run
+on 2026-12-15 for M2 slice B (`docs/qa/m2-catalog-live.md`). The same rules as M1's, plus:
+- **Polite:** five matrix stores, each loaded once at the extension's own pace; only one gets
+  the full 100 pages. `LIVE_SITES=host,host` runs a few again without the others.
+- **Checks per store:** one `/cart.js`; no cookies and no referrer on any answered request; every
+  request on the store's own origin and under the pinned prefix; at most 4 pages at once and never
+  past page 100; the saved rows read back from the extension's database — the count, store order
+  without gaps, each product once, ids as digit strings, pages in order, a record for every row,
+  30 records hashed again (D43); the panel's count, status and currency lines; the expected end
+  (complete, the page cap, or a list shorter than the store's count). One store is paused and
+  resumed; the large one also has its tab closed mid-load (D56).
+- **What it keeps:** counts, request paths and statuses, timings and pass or fail — never a
+  product, price or currency code. The browser profile is a temporary one, deleted with the
+  products it loaded when the run ends.
+
 ### 13.8 Performance (B8)
 
 - **A generated store:** `npm run fixtures:synthetic` writes 25,000 products from a fixed seed —
@@ -2082,8 +2142,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   `chrome.*`, with fast refresh — for UI work only.
 - `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
   `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
-- By hand only: `npm run smoke:live` before a release and `npm run live:m1` for M1's
-  acceptance (§13.7); `npm run fixtures:synthetic` and
+- By hand only: `npm run smoke:live` before a release, `npm run live:m1` for M1's
+  acceptance and `npm run live:catalog` for the catalog load (§13.7); `npm run fixtures:synthetic` and
   `npm run perf` at each milestone (§13.8).
 
 ### 14.3 Extension ID and team installs (D22)
@@ -2225,6 +2285,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D68 | F3's theme labels are worked out when shown, from the raw `Shopify.theme` a snapshot keeps and the list in use; a snapshot records only `fingerprintVersion` | A list update must never look like a store change (SRS F15), and a label's wording may change between versions | Storing the labels with each snapshot: a list update or new wording would show as a theme change | Agreed 2026-12-14 (M1 slice E) |
 | D69 | The store's password page decides S5 from the probe alone, before any request, and the result isn't kept for its origin | A closed store may still answer `/meta.json` with its details (our development store: 200 JSON while closed, 2026-12-14), so that answer can't tell S5 and must not be read from a closed store; the next page must be checked afresh once the store is unlocked | Asking `/meta.json` and reading S5 from its answer (it said S3); keeping the page's S5 for the origin (an unlocked store would still show S5) | Agreed 2026-12-14 (M1 acceptance, SRS R246) |
 | D70 | Each job type's cursor carries a format number. On resume, an older format ends the job with gaps ("Start fresh" only, partial data kept and labelled); a newer one is left untouched; job types that start again anyway ignore an older cursor | A release may change what a saved place means; reading an old cursor as a new one could skip or repeat pages without saying so (P2). A newer cursor belongs to a release the user went back from (D62) | Converting old cursors (code kept for every old format, each a new way to resume wrongly); deleting the job and its data (loses what was saved) | Agreed 2026-12-15 (M2 slice A, SRS R252) |
+| D71 | A catalog page still failing after its retries is reported and the next page is tried; two failed pages in a row stop the load, and so does a failed first page, which leaves nothing saved and ends the job `failed` | One failed page among many is worth going past — the report lists it (P2) — but failures in a row mean the store or the network is failing, and asking for the rest only adds load (P4); without page 1 there is nothing to plan from | Stopping at the first failed page (one glitch loses the rest of a large store); trying every page to the cap regardless (up to 99 useless requests to a failing store) | Agreed 2026-12-15 (M2 slice B, SRS R259) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2553,3 +2614,15 @@ R numbers.
 | V219 | M2 slice A: two §17 checks could be answered | §17: lock release measured for a closed extension page and a removed frame, the real side panel left to the side-panel QA; the install-scripts check closed (every tool works with install scripts off), and §11.6's `[confirm]` tag removed. |
 | V220 | M2 slice A: a lowered request limit had to wait for the next job, although lowering only makes jobs gentler (SRS R254) | §5.4: a host's ceiling is the lowest of the current setting and the settings pinned by its running jobs; a lowered setting applies at once, a raised one after the earlier jobs finish. |
 | V221 | M2 slice A: a waiting job could miss its turn: a "jobs changed" message heard while a panel was trying its queue was dropped, and a finishing job announced itself before Chrome had freed its locks | §5.7: the panel tries the queue again after a message heard mid-pass; a finishing job announces only once its locks are freed (`HeldLock.freed()`). |
+| V222 | M2 slice B: §12.3 didn't say how the panel tells that a store's click access ended when it watches more than one tab | §12.3: a record of the tabs read on each store; a tab leaves it on close, on a refused probe or on another site; background store tabs are read again after each load; the access ends when no tab is left on the store and there is no lasting access. SRS R256. |
+| V223 | M2 slice B: a redirected `products.json` page or `/cart.js` had no rule inside a load | §5.5: never followed; a redirected page is a failed page, a redirected `/cart.js` leaves the currency not confirmed. |
+| V224 | M2 slice B: §7.2 said a catalog snapshot exists from the start, but writing a header before any page leaves an empty "in progress" snapshot when the first page fails | §7.2: the snapshot is written with the first saved page; a load that ends before that leaves none, its job record says why; an in-progress snapshot's `finishedAt` is its last save; a deleted snapshot fails the job `data-deleted`. |
+| V225 | M2 slice B: no rule for a page still failing after its retries | §6.4: the failed-page rule (D71). SRS R259. |
+| V226 | M2 slice B: a cancelled or expired load left its snapshot "in progress" for good | §5.6: a job that ends without finishing its run marks its catalog snapshot incomplete in the same transaction. |
+| V227 | M2 slice B: parallel pages could save out of order, so store order and duplicates would depend on timing and on where a load was cut off | §5.3: pages are requested ahead but saved strictly in page order; at most 3 requests past the stop page are wasted. |
+| V228 | M2 slice B: §5.4 still said the ceiling is read once per panel, though V220 made it follow the setting | §5.4: the panel follows the setting; each running job pins the one it started with. |
+| V229 | M2 slice B: new job reasons and diagnostic codes weren't listed | §5.6: `catalog-unavailable` and `format-changed` in the failed row; §11.7: `jobs.finish-failed` and `products.format-changed`. |
+| V230 | M2 slice B: §5.6 and §7.3 said a job pauses briefly for another window's database upgrade, but a closed connection can't record a pause | §7.3, §5.6: the run ends, the failed finish is logged, and a later start-up pauses the job as a closed panel's. |
+| V231 | M2 slice B live check: Shopify serves `/cart.js` as `text/javascript`, which the response table read as an unexpected answer, so no load ever confirmed its currency | §5.4: JSON served as JavaScript is read from Shopify's `.js` addresses only (`expect: "ajax"`). The test store now answers the same way. |
+| V232 | M2 slice B live check: the first measurement against B8's 100 ms goal | §6.5: up to 122 ms on a 25,000-product load; a worker if M2's sign-off measurement agrees. |
+| V233 | M2 slice B live check: the catalog load's first run on live stores had no record | `docs/qa/m2-catalog-live.md`, and `npm run live:catalog` (`tests/live/m2-catalog.spec.ts`, §13.7). |

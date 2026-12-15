@@ -7,11 +7,15 @@ import {
   RESPONSE_JSON_MAX_BYTES,
 } from '../../shared/limits';
 
-/** What the caller expects back; it sets the size limit (§5.4). */
-export type Expect = 'json' | 'html';
+/**
+ * What the caller expects back; it sets the size limit (§5.4). `ajax`: Shopify's Ajax `.js`
+ * endpoints (`/cart.js`, `/products/{handle}.js`), JSON served as `text/javascript`.
+ */
+export type Expect = 'json' | 'ajax' | 'html';
 
 const MAX_BYTES: Record<Expect, number> = {
   json: RESPONSE_JSON_MAX_BYTES,
+  ajax: RESPONSE_JSON_MAX_BYTES,
   html: RESPONSE_HTML_MAX_BYTES,
 };
 

@@ -24,6 +24,8 @@ import {
 } from '../db/jobs';
 import type { StoreScanDb } from '../db/open';
 import type { StoreName } from '../db/schema';
+import { logDiagnostic } from '../platform/diagnostics';
+import { errorName } from '../shared/diagnostics';
 import { releaseAll, takeJobLocks, tryHold, type BlockedBy, type HeldLock } from './locks';
 
 /** The channel every panel hears "jobs changed" on (§5.7). */
@@ -121,7 +123,9 @@ export class JobEngine {
 
   private readonly onMessage = (): void => {
     this.notifyLocal();
-    void this.stopMovedRuns().then(() => this.drain());
+    void this.stopMovedRuns()
+      .then(() => this.drain())
+      .catch(() => undefined);
   };
 
   /** Called on any job change in any window. */
@@ -246,6 +250,8 @@ export class JobEngine {
       signal: controller.signal,
       checkpoint: async (stores, write, update) => {
         await saveCheckpoint(this.db, job.id, stores, write, update, this.now());
+        // Every panel shows the progress (§5.7).
+        this.changed();
       },
       pause: async (reason) => {
         await this.pause(job.id, reason);
@@ -263,6 +269,10 @@ export class JobEngine {
         if (outcome !== null) await this.finish(job.id, outcome);
         else if (threw) await this.finishAfterError(job.id);
       }
+    } catch (error) {
+      // The database closed under the job (an upgrade asked for in another window, §7.3): it
+      // stays `running` in the database, and the next start-up pauses it (§4.6 step 3).
+      logDiagnostic({ area: 'jobs', code: 'jobs.finish-failed', detail: errorName(error) });
     } finally {
       const entry = this.running.get(job.id);
       this.running.delete(job.id);
@@ -339,7 +349,8 @@ export class JobEngine {
   private changed(): void {
     this.channel?.postMessage('changed');
     this.notifyLocal();
-    void this.drain();
+    // A queue that can't be read (the database closed, §7.3) is tried again at the next change.
+    void this.drain().catch(() => undefined);
   }
 
   private notifyLocal(): void {

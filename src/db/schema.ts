@@ -1,6 +1,8 @@
 // IndexedDB schema version 1 (docs/DESIGN.md §7.2). Only the panel's start-up creates or upgrades
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
+import type { CatalogReport } from '../core/catalog/load';
+import type { ProductRecord, ProductSource } from '../core/catalog/record';
 import type { FingerprintList } from '../core/fingerprints/list';
 import type { JobRecord } from '../core/jobs/job';
 import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
@@ -62,18 +64,66 @@ export interface FingerprintRow {
   storedAt: number;
 }
 
-/** Catalog and collection snapshots: their full shape comes with M2's catalog load. */
-export interface CatalogSnapshotRow extends LaterRow {
+/** A catalog snapshot (SRS F5 output, F13; §7.2): written page by page while its job runs. */
+export interface CatalogSnapshotRow {
   id: string;
   storeKey: string;
-  kind: 'catalog' | 'collection';
+  kind: 'catalog';
+  origin: string;
+  /** The market prefix pinned for the load (`/` or `/xx-yy/`). */
+  market: string;
+  /** From `/cart.js` in the same request mode; null → "Currency not confirmed" (F5 step 0). */
+  currency: string | null;
+  currencyConfirmed: boolean;
+  /** No cookies, no referrer (P9). */
+  requestMode: 'public';
+  source: ProductSource[];
+  jobId: string;
+  extensionVersion: string;
+  startedAt: number;
+  /** When the load finished; while it is in progress, its latest save. */
+  finishedAt: number;
+  /** `incomplete`: something is missing (the report says what), or the load ended early. */
+  status: 'in-progress' | 'complete' | 'incomplete' | 'deleting';
+  pinned: 0 | 1;
+  /** Data loaded while history is off: gone 24 h after its last use (F13, D44). */
+  deleteAfter?: number;
+  report: CatalogReport;
+}
+
+/** Collection snapshots: their full shape comes with M2's collections (F6). */
+export interface CollectionSnapshotRow extends LaterRow {
+  id: string;
+  storeKey: string;
+  kind: 'collection';
   status: 'in-progress' | 'complete' | 'incomplete' | 'deleting';
   finishedAt: number;
   pinned: 0 | 1;
   deleteAfter?: number;
 }
 
-export type SnapshotRow = ProfileSnapshotRow | CatalogSnapshotRow;
+/** One product's content, stored once however many snapshots hold it (D18, D43). */
+export interface ProductRecordRow {
+  /** `v1:` + SHA-256 of the record's canonical JSON. */
+  hash: string;
+  product: ProductRecord;
+}
+
+/** Which record a snapshot holds, with what changes from load to load (§7.2). */
+export interface SnapshotProductRow {
+  snapshotId: string;
+  productId: string;
+  hash: string;
+  /** Store order: the order received (F5 step 4). */
+  fetchIndex: number;
+  page: number;
+  source: ProductSource;
+  fetchedAt: number;
+  /** Listed with exactly 250 variants: Shopify may have cut the rest (F5 step 2b). */
+  variantsMayBeCut?: true;
+}
+
+export type SnapshotRow = ProfileSnapshotRow | CatalogSnapshotRow | CollectionSnapshotRow;
 
 export interface StoreScanDB extends DBSchema {
   stores: {
@@ -87,10 +137,10 @@ export interface StoreScanDB extends DBSchema {
     // `pinned` is stored as 0 or 1: IndexedDB can't index booleans.
     indexes: { storeKindFinished: [string, string, number]; pinned: number; deleteAfter: number };
   };
-  productRecords: { key: string; value: LaterRow & { hash: string } };
+  productRecords: { key: string; value: ProductRecordRow };
   snapshotProducts: {
     key: [string, string];
-    value: LaterRow & { snapshotId: string; productId: string; hash: string };
+    value: SnapshotProductRow;
     indexes: { hash: string; snapshotFetchIndex: [string, number] };
   };
   collections: { key: [string, string]; value: LaterRow };
