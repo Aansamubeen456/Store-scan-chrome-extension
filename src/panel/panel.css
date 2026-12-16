@@ -195,3 +195,139 @@ body {
   flex-wrap: wrap;
   gap: calc(var(--space) / 2);
 }
+
+/* The product list (F7): one fixed row height, only rows on screen drawn. */
+.browse {
+  margin: var(--space) 0;
+}
+
+.browse__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.browse__check {
+  display: block;
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.browse__invalid {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.browse__filters {
+  margin: 0 0 var(--space);
+}
+
+.browse__filters summary {
+  cursor: pointer;
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.browse__banner {
+  padding: calc(var(--space) / 2);
+  border: 1px solid var(--text-muted);
+  border-radius: 4px;
+}
+
+.browse__selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--space) / 2);
+  margin: 0 0 var(--space);
+}
+
+.browse__scroll {
+  height: min(60vh, 480px);
+  overflow-y: auto;
+  border: 1px solid var(--text-muted);
+  border-radius: 4px;
+}
+
+.browse__rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browse__row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--space) / 2);
+  padding: 6px calc(var(--space) / 2);
+  overflow: hidden;
+}
+
+.browse__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.browse__open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.browse__facts {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browse__subheading {
+  margin: var(--space) 0 calc(var(--space) / 2);
+  font-size: 0.9rem;
+}
+
+.browse__table {
+  overflow-x: auto;
+}
+
+.browse__table table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.browse__table th,
+.browse__table td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--text-muted);
+  text-align: left;
+  vertical-align: top;
+}
+
+.browse__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browse__description {
+  max-height: 320px;
+  overflow-y: auto;
+  white-space: pre-line;
+}

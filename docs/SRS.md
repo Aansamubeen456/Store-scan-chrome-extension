@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.23 · **Date:** 2026-12-15 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.24 · **Date:** 2026-12-16 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -16,7 +16,8 @@ while building the catalog load (R255–R259); v1.19 applies slice B's live chec
 `docs/qa/m2-catalog-live.md`); v1.20 applies what M2 slice C found while building the fallback
 load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`);
 v1.22 applies what M2 slice D found while building collections (R271–R274); v1.23 applies the
-collections' live check (R275–R276, `docs/qa/m2-collections-live.md`).
+collections' live check (R275–R276, `docs/qa/m2-collections-live.md`); v1.24 applies what M2 slice
+E1 found while building the product list (R277–R281).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -24,7 +25,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -576,11 +577,20 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Currency | Every price, filter and stat shows the data currency, or "currency not confirmed" (F5 step 0). Floating-point numbers are used only for sorting and on-screen stats, never in exports. |
 - **Search:** title, handle, vendor, type, tags, SKU — case- and accent-insensitive with Unicode
   normalisation, so Urdu, Arabic and other non-Latin titles match. Invisible format characters
-  (e.g. U+2062–U+2064, seen around translated Arabic titles, spike 14) are ignored (R214).
+  (e.g. U+2062–U+2064, seen around translated Arabic titles, spike 14) are ignored (R214). Every
+  word of the search must match, each in any of these fields; two fields never join to make a
+  match. Marks are dropped only after Latin, Greek, Cyrillic, Arabic and Hebrew letters: Japanese
+  voicing marks and Indic vowel signs change the word, so they stay (R278).
 - **Filters:** collection, vendor, type, tag, available to buy (any variant / none), price range,
-  on sale, discount %, created/published date range, has variants, image count.
+  on sale, discount at least N %, created/published date range, variants (one / more than one),
+  images (none / at least one / more than one) (R281). A date filter uses the day written in the
+  store's own timestamp, not the computer's time zone: a product created at 00:30 store time
+  counts on that day wherever the user is (R279).
 - **Sort:** store order (as received, F5), collection order (inside one collection, F6), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
-  bestseller rank (F7b).
+  bestseller rank (F7b). A missing value (no date, no price, no discount) always sorts last,
+  whichever the direction; equal values keep store order; titles sort in the browser's language
+  order, ignoring case and accents, with numbers in order ("Product 2" before "Product 10")
+  (R280).
 - **F7b Bestsellers:** parse product order from `/collections/all?sort_by=best-selling` HTML
   (`var meta = {…}` analytics object — undocumented, ShopScan relies on it). If it's missing,
   fallback: order of product links in that page's HTML. Same request rules as F5 (no cookies,
@@ -595,6 +605,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   "external image blocked".
 - **Selection:** checkboxes + "select all filtered" → feeds F8/F9. Kept by product id, so it
   survives filter changes **and rescans**; products no longer in the store drop out with a notice.
+  In v1 it is kept in memory for each store while the panel is open, together with the list's
+  search, filters, sort and open product, so switching to another tab and back keeps both;
+  closing the panel clears them (R277).
 - **Stats panel:** product count, product price min/median/max (median of each product's lowest
   price, labelled so), on-sale share, vendors/types/tags top 10, **"Products created per month
   (store's records)"** — not launches: a bulk import at store setup shows as one big spike —, and
@@ -1598,6 +1611,11 @@ max 1 MB, 7 days.
 | R274 | M2 slice D: "`all` is virtual" didn't say what happens when a store lists a collection with that handle | F6 edge cases: a listed `all` is labelled as every product, with the product list named as the complete way; it can still be loaded. |
 | R275 | M2 slice D live check: on both stores the collections sitemap named exactly the collections of the list (14 and 7), so menu and sitemap discovery found nothing to add | F6 edge cases: v1 reads `collections.json` alone (DESIGN D75), reopened if a store shows a collection only in its menu or sitemap; the 404 rule kept for any collection load; B10's `foundVia` is `list` in v1. |
 | R276 | M2 slice D live check: each collection load asks `/cart.js` to confirm its currency, so a run over every collection would ask once per collection | F6 step 4: the run confirms the currency once, at its start, and pins it for every collection; one collection's load still confirms its own. |
+| R277 | M2 slice E1: F7 didn't say where the selection is kept or for how long; and switching to another tab and back rebuilt the store's view, which wiped the list's search, filters and sort (found by the accessibility check, which opens a tab) | F7 Selection: kept in memory per store while the panel is open, with the list's search, filters, sort and open product; closing the panel clears them (DESIGN D76). |
+| R278 | M2 slice E1: F7's search didn't say how several words combine, or which marks "accent-insensitive" may drop — dropping every mark merges different Japanese and Hindi words | F7 Search: every word must match, in any field; fields never join; marks dropped only after Latin, Greek, Cyrillic, Arabic and Hebrew letters. |
+| R279 | M2 slice E1: F7's date filters didn't say whose day counts; a product created at 00:30 in Pakistan is the previous day in UTC | F7 Filters: the day written in the store's own timestamp. |
+| R280 | M2 slice E1: F7's sorts didn't say where products without the value go, how ties are ordered, or how titles with numbers sort | F7 Sort: missing values last in both directions; ties in store order; titles in the browser's language order with numbers in order. |
+| R281 | M2 slice E1: "has variants", "image count" and "discount %" weren't choices a filter can offer | F7 Filters: variants one / more than one; images none / at least one / more than one; discount at least N %. |
 
 ## B13. Milestones (after SRS sign-off)
 

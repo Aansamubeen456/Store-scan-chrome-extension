@@ -1,0 +1,493 @@
+// The product list (SRS F7): search, filters, sort, selection and a product's details, over the
+// latest catalog load — filling live while it runs, with the partial-results banner until it ends.
+// Only rows on screen are drawn (TanStack Virtual, D3), so 25,000 products stay quick (B8). Store
+// text is shown as plain text only (F2); every price carries its currency or says it has none.
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  browse,
+  facetsOf,
+  filtersOn,
+  NO_FILTERS,
+  SORTS,
+  type BrowseFilters,
+  type BrowseItem,
+  type BrowseSort,
+} from '../../core/model/browse';
+import { isDecimal } from '../../core/model/definitions';
+import type { StoreScanDb } from '../../db/open';
+import type { CatalogSnapshotRow } from '../../db/schema';
+import { STRINGS } from '../../shared/strings';
+import { useBrowseRows } from '../browseItems';
+import { rememberScroll, scrollOf, useListView } from '../listView';
+import { useSelection } from '../selection';
+import { priceText } from './money';
+import { ProductDetail } from './ProductDetail';
+
+/** One row's height in pixels: rows are one size, so scrolling never jumps. */
+const ROW_HEIGHT = 60;
+
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange(value: T): void;
+}) {
+  return (
+    <label className="browse__field">
+      {label}
+      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map(([option, text]) => (
+          <option key={option} value={option}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** A vendor, type or tag choice: "Any" or one value the loaded products hold, with its count. */
+function ValueChoice({
+  label,
+  value,
+  values,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  values: [string, number][];
+  onChange(value: string | null): void;
+}) {
+  // Index-based option values: a store value may be any text, even an empty-looking one.
+  const index = value === null ? -1 : values.findIndex(([name]) => name === value);
+  return (
+    <label className="browse__field">
+      {label}
+      <select
+        value={String(index)}
+        onChange={(event) => {
+          const chosen = values[Number(event.target.value)];
+          onChange(chosen === undefined ? null : chosen[0]);
+        }}
+      >
+        <option value="-1">{STRINGS.browse.any}</option>
+        {values.map(([name, count], i) => (
+          <option key={name} value={String(i)}>
+            {`${name} (${count.toLocaleString()})`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function TextField({
+  label,
+  type,
+  value,
+  onChange,
+  invalid,
+}: {
+  label: string;
+  type: 'text' | 'date' | 'number';
+  value: string;
+  onChange(value: string): void;
+  invalid?: string | null;
+}) {
+  return (
+    <label className="browse__field">
+      {label}
+      <input
+        type={type}
+        inputMode={type === 'text' ? 'decimal' : undefined}
+        min={type === 'number' ? 0 : undefined}
+        max={type === 'number' ? 100 : undefined}
+        value={value}
+        aria-invalid={invalid ? true : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {invalid ? <span className="browse__invalid">{invalid}</span> : null}
+    </label>
+  );
+}
+
+function FilterForm({
+  filters,
+  items,
+  onChange,
+  unfolded,
+  onFold,
+}: {
+  filters: BrowseFilters;
+  items: readonly BrowseItem[];
+  onChange(filters: BrowseFilters): void;
+  unfolded: boolean;
+  onFold(unfolded: boolean): void;
+}) {
+  const facets = useMemo(() => facetsOf(items), [items]);
+  const set = <K extends keyof BrowseFilters>(key: K, value: BrowseFilters[K]) =>
+    onChange({ ...filters, [key]: value });
+  const priceError = (text: string) =>
+    text !== '' && !isDecimal(text) ? STRINGS.browse.priceInvalid : null;
+  const on = filtersOn(filters);
+  return (
+    <details
+      className="browse__filters"
+      open={unfolded}
+      onToggle={(event) => onFold(event.currentTarget.open)}
+    >
+      <summary>{STRINGS.browse.filters(on)}</summary>
+      <ValueChoice
+        label={STRINGS.browse.vendor}
+        value={filters.vendor}
+        values={facets.vendors}
+        onChange={(value) => set('vendor', value)}
+      />
+      <ValueChoice
+        label={STRINGS.browse.productType}
+        value={filters.productType}
+        values={facets.productTypes}
+        onChange={(value) => set('productType', value)}
+      />
+      <ValueChoice
+        label={STRINGS.browse.tag}
+        value={filters.tag}
+        values={facets.tags}
+        onChange={(value) => set('tag', value)}
+      />
+      <Choice
+        label={STRINGS.browse.availability}
+        value={filters.availability}
+        options={[
+          ['any', STRINGS.browse.any],
+          ['available', STRINGS.browse.availabilityYes],
+          ['not-available', STRINGS.browse.availabilityNo],
+        ]}
+        onChange={(value) => set('availability', value)}
+      />
+      <TextField
+        label={STRINGS.browse.priceMin}
+        type="text"
+        value={filters.priceMin}
+        invalid={priceError(filters.priceMin)}
+        onChange={(value) => set('priceMin', value.trim())}
+      />
+      <TextField
+        label={STRINGS.browse.priceMax}
+        type="text"
+        value={filters.priceMax}
+        invalid={priceError(filters.priceMax)}
+        onChange={(value) => set('priceMax', value.trim())}
+      />
+      <p className="panel__muted">{STRINGS.browse.priceHint}</p>
+      <label className="browse__check">
+        <input
+          type="checkbox"
+          checked={filters.onSale}
+          onChange={(event) => set('onSale', event.target.checked)}
+        />{' '}
+        {STRINGS.browse.onSale}
+      </label>
+      <TextField
+        label={STRINGS.browse.discountMin}
+        type="number"
+        value={filters.discountMin === null ? '' : String(filters.discountMin)}
+        onChange={(value) => {
+          const n = Number(value);
+          set('discountMin', value === '' || !Number.isFinite(n) ? null : Math.max(0, n));
+        }}
+      />
+      <TextField
+        label={STRINGS.browse.createdFrom}
+        type="date"
+        value={filters.createdFrom}
+        onChange={(value) => set('createdFrom', value)}
+      />
+      <TextField
+        label={STRINGS.browse.createdTo}
+        type="date"
+        value={filters.createdTo}
+        onChange={(value) => set('createdTo', value)}
+      />
+      <TextField
+        label={STRINGS.browse.publishedFrom}
+        type="date"
+        value={filters.publishedFrom}
+        onChange={(value) => set('publishedFrom', value)}
+      />
+      <TextField
+        label={STRINGS.browse.publishedTo}
+        type="date"
+        value={filters.publishedTo}
+        onChange={(value) => set('publishedTo', value)}
+      />
+      <p className="panel__muted">{STRINGS.browse.dateHint}</p>
+      <Choice
+        label={STRINGS.browse.variants}
+        value={filters.variants}
+        options={[
+          ['any', STRINGS.browse.any],
+          ['one', STRINGS.browse.variantsOne],
+          ['several', STRINGS.browse.variantsSeveral],
+        ]}
+        onChange={(value) => set('variants', value)}
+      />
+      <Choice
+        label={STRINGS.browse.images}
+        value={filters.images}
+        options={[
+          ['any', STRINGS.browse.any],
+          ['none', STRINGS.browse.imagesNone],
+          ['some', STRINGS.browse.imagesSome],
+          ['several', STRINGS.browse.imagesSeveral],
+        ]}
+        onChange={(value) => set('images', value)}
+      />
+      {on > 0 ? (
+        <button type="button" onClick={() => onChange(NO_FILTERS)}>
+          {STRINGS.browse.clearFilters}
+        </button>
+      ) : null}
+    </details>
+  );
+}
+
+function Row({
+  item,
+  currency,
+  checked,
+  onToggle,
+  onOpen,
+}: {
+  item: BrowseItem;
+  currency: string | null;
+  checked: boolean;
+  onToggle(): void;
+  onOpen(): void;
+}) {
+  const title = item.title === '' ? STRINGS.browse.untitled : item.title;
+  const facts = [
+    priceText(item.price, currency),
+    STRINGS.browse.availabilityOf[item.availability],
+    ...(item.discount === null ? [] : [STRINGS.browse.discount(Math.round(item.discount * 100))]),
+    ...(item.vendor === null ? [] : [item.vendor]),
+  ];
+  return (
+    <>
+      <input
+        type="checkbox"
+        aria-label={STRINGS.browse.select(title)}
+        checked={checked}
+        onChange={onToggle}
+      />
+      <div className="browse__text">
+        <button type="button" className="browse__open" data-product={item.id} onClick={onOpen}>
+          {title}
+        </button>
+        <span className="browse__facts panel__muted">{facts.join(' · ')}</span>
+      </div>
+    </>
+  );
+}
+
+function ProductRows({
+  shown,
+  currency,
+  selected,
+  onToggle,
+  onOpen,
+  storeKey,
+  focusOn,
+}: {
+  shown: readonly BrowseItem[];
+  currency: string | null;
+  selected: ReadonlySet<string>;
+  onToggle(id: string): void;
+  onOpen(id: string): void;
+  storeKey: string;
+  /** The product just closed: its button takes the focus back, where the list left it. */
+  focusOn: string | null;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusOn === null) return;
+    const frame = requestAnimationFrame(() => {
+      const buttons = scroller.current?.querySelectorAll<HTMLButtonElement>('[data-product]') ?? [];
+      for (const button of buttons) if (button.dataset.product === focusOn) button.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusOn]);
+  // The build has no React Compiler, which is what this warning is about (§2, D3).
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rows = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 8,
+    initialOffset: scrollOf(storeKey),
+  });
+  return (
+    <div
+      ref={scroller}
+      className="browse__scroll"
+      onScroll={(event) => rememberScroll(storeKey, event.currentTarget.scrollTop)}
+    >
+      <ul className="browse__rows" style={{ height: rows.getTotalSize() }}>
+        {rows.getVirtualItems().map((row) => {
+          const item = shown[row.index];
+          if (item === undefined) return null;
+          return (
+            <li
+              key={item.id}
+              className="browse__row"
+              style={{ height: ROW_HEIGHT, transform: `translateY(${row.start}px)` }}
+            >
+              <Row
+                item={item}
+                currency={currency}
+                checked={selected.has(item.id)}
+                onToggle={() => onToggle(item.id)}
+                onOpen={() => onOpen(item.id)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+export function ProductBrowser({
+  db,
+  snapshot,
+}: {
+  db: StoreScanDb;
+  snapshot: CatalogSnapshotRow;
+}) {
+  const loaded = useBrowseRows(db, snapshot);
+  const { items } = loaded;
+  const [view, setView] = useListView(snapshot.storeKey);
+  const { query, filters, sort, open } = view;
+  const [closed, setClosed] = useState<string | null>(null);
+  const selection = useSelection(snapshot.storeKey);
+  // Typing stays quick however many products there are: the list catches up a moment later.
+  const searched = useDeferredValue(query);
+  const shown = useMemo(
+    () => browse(items, searched, filters, sort),
+    [items, searched, filters, sort],
+  );
+  const loading = snapshot.status === 'in-progress';
+  const readAll =
+    loaded.state === 'ready' && items.length + loaded.missing >= snapshot.report.received;
+
+  // Products no longer in the store drop out of the selection, once a finished load shows it (F7).
+  const { selected, dropOut } = selection;
+  useEffect(() => {
+    if (loading || !readAll || selected.size === 0) return;
+    const here = new Set(items.map((item) => item.id));
+    const gone = [...selected].filter((id) => !here.has(id));
+    if (gone.length > 0) dropOut(gone);
+  }, [loading, readAll, items, selected, dropOut]);
+
+  if (loaded.state === 'failed') return <p>{STRINGS.browse.readFailed}</p>;
+  if (!loading && loaded.state === 'ready' && items.length === 0 && loaded.missing === 0) {
+    return null;
+  }
+
+  const banner = loading ? (
+    <p className="browse__banner" role="status">
+      {STRINGS.browse.partial(items.length, snapshot.report.reported)}
+    </p>
+  ) : null;
+
+  if (open !== null) {
+    return (
+      <div className="browse">
+        {banner}
+        <ProductDetail
+          db={db}
+          snapshotId={snapshot.id}
+          productId={open}
+          currency={snapshot.currency}
+          onBack={() => {
+            setClosed(open);
+            setView({ open: null });
+          }}
+        />
+      </div>
+    );
+  }
+
+  const shownIds = shown.map((item) => item.id);
+  return (
+    <div className="browse">
+      <h3 className="profile__subheading">{STRINGS.browse.heading}</h3>
+      {banner}
+      {loaded.state === 'reading' && items.length === 0 ? (
+        <p className="panel__muted">{STRINGS.browse.reading}</p>
+      ) : null}
+      {loaded.missing > 0 ? <p>{STRINGS.browse.missing(loaded.missing)}</p> : null}
+      <label className="browse__field">
+        {STRINGS.browse.search}
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setView({ query: event.target.value })}
+        />
+      </label>
+      <p className="panel__muted">{STRINGS.browse.searchHint}</p>
+      <Choice<BrowseSort>
+        label={STRINGS.browse.sort}
+        value={sort}
+        options={SORTS.map((key) => [key, STRINGS.browse.sorts[key]] as const)}
+        onChange={(value) => setView({ sort: value })}
+      />
+      <FilterForm
+        filters={filters}
+        items={items}
+        onChange={(value) => setView({ filters: value })}
+        unfolded={view.filtersOpen}
+        onFold={(value) => setView({ filtersOpen: value })}
+      />
+      {/* Every price carries its currency, so the count line doesn't repeat the load's. */}
+      <p role="status">
+        {loaded.state === 'reading' && items.length === 0
+          ? ''
+          : STRINGS.browse.shown(shown.length, items.length)}
+      </p>
+      <div className="browse__selection">
+        <span>{STRINGS.browse.selected(selection.selected.size)}</span>
+        <button type="button" disabled={shown.length === 0} onClick={() => selection.add(shownIds)}>
+          {STRINGS.browse.selectShown(shown.length)}
+        </button>
+        <button type="button" disabled={selection.selected.size === 0} onClick={selection.clear}>
+          {STRINGS.browse.clearSelection}
+        </button>
+      </div>
+      {selection.dropped > 0 ? <p>{STRINGS.browse.selectionDropped(selection.dropped)}</p> : null}
+      {shown.length === 0 && items.length > 0 ? (
+        <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
+      ) : null}
+      {items.length === 0 && loading && loaded.state === 'ready' ? (
+        <p>{STRINGS.browse.nothingYet}</p>
+      ) : null}
+      {shown.length > 0 ? (
+        <ProductRows
+          shown={shown}
+          currency={snapshot.currency}
+          selected={selection.selected}
+          onToggle={selection.toggle}
+          onOpen={(id) => setView({ open: id })}
+          storeKey={snapshot.storeKey}
+          focusOn={closed}
+        />
+      ) : null}
+    </div>
+  );
+}

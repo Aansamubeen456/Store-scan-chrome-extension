@@ -273,7 +273,7 @@ export const STRINGS = {
     countDiffers:
       'Every page was read. The store’s own count is different: it also counts collections it doesn’t list to visitors.',
     onlyListed:
-      'Only the collections the store lists are here. Collections linked only from menus or the sitemap aren’t read yet.',
+      'Only the collections the store lists are here, not ones it links only from its menus or sitemap.',
     stop: {
       'last-page': '',
       'page-cap':
@@ -304,6 +304,111 @@ export const STRINGS = {
     noProducts: 'This collection lists no products.',
     allIsCatalog:
       'On Shopify, “all” usually stands for every product: loading the product list above is the complete way to read it.',
+  },
+  browse: {
+    heading: 'Browse products',
+    reading: 'Reading the saved products…',
+    readFailed: 'The saved products couldn’t be read. Close and reopen the panel to try again.',
+    missing: (n: number): string =>
+      `${n.toLocaleString()} saved products couldn’t be read and aren’t listed.`,
+    partial: (loaded: number, reported: number | null): string =>
+      reported === null
+        ? `Results cover ${loaded.toLocaleString()} products loaded so far.`
+        : `Results cover ${loaded.toLocaleString()} of ~${reported.toLocaleString()} products loaded so far.`,
+    shown: (shown: number, total: number): string =>
+      `${shown.toLocaleString()} of ${total.toLocaleString()} products shown.`,
+    noMatch: 'No product matches.',
+    noMatchYet: 'No product matches yet — the load isn’t finished, so this isn’t the whole store.',
+    nothingYet: 'No products saved yet — the load isn’t finished.',
+    search: 'Search products',
+    searchHint: 'Title, handle, vendor, type, tags or SKU; accents and capitals don’t matter.',
+    sort: 'Sort',
+    sorts: {
+      store: 'Store order',
+      'created-new': 'Newest created',
+      'created-old': 'Oldest created',
+      'published-new': 'Newest published',
+      'published-old': 'Oldest published',
+      'price-low': 'Price, low to high',
+      'price-high': 'Price, high to low',
+      title: 'Title, A to Z',
+      discount: 'Biggest discount',
+      variants: 'Most variants',
+    },
+    filters: (on: number): string => (on === 0 ? 'Filters' : `Filters (${on.toLocaleString()} on)`),
+    clearFilters: 'Clear filters',
+    any: 'Any',
+    vendor: 'Vendor',
+    productType: 'Product type',
+    tag: 'Tag',
+    availability: 'Available to buy',
+    availabilityYes: 'A variant is available to buy',
+    availabilityNo: 'No variant is available to buy',
+    priceMin: 'Lowest price',
+    priceMax: 'Highest price',
+    priceHint: 'Matches when any variant’s price is in range. Type a price like 1500 or 64.80.',
+    priceInvalid: 'Not a price: type digits, with a point before any decimals. Ignored for now.',
+    onSale: 'On sale (compare-at price above the price)',
+    discountMin: 'Discount at least (%)',
+    createdFrom: 'Created from',
+    createdTo: 'Created until',
+    publishedFrom: 'Published from',
+    publishedTo: 'Published until',
+    dateHint: 'Dates are the day the store’s own records write.',
+    variants: 'Variants',
+    variantsOne: 'One variant',
+    variantsSeveral: 'More than one',
+    images: 'Images',
+    imagesNone: 'No images',
+    imagesSome: 'At least one',
+    imagesSeveral: 'More than one',
+    untitled: '(no title)',
+    money: (amount: string, currency: string | null): string =>
+      currency === null ? `${amount} (currency not confirmed)` : `${currency} ${amount}`,
+    priceRange: (min: string, max: string, currency: string | null): string =>
+      currency === null ? `${min}–${max} (currency not confirmed)` : `${currency} ${min}–${max}`,
+    noPrice: 'No price given',
+    availabilityOf: {
+      available: 'Available to buy',
+      'not-available': 'Not available to buy',
+      unknown: 'Availability not given',
+    },
+    discount: (percent: number): string => `up to ${percent.toLocaleString()}% off`,
+    select: (title: string): string => `Select ${title}`,
+    selectShown: (n: number): string => `Select all ${n.toLocaleString()} shown`,
+    clearSelection: 'Clear selection',
+    selected: (n: number): string =>
+      n === 1 ? '1 product selected.' : `${n.toLocaleString()} products selected.`,
+    selectionDropped: (n: number): string =>
+      n === 1
+        ? '1 selected product is no longer in the store’s list and was taken out of the selection.'
+        : `${n.toLocaleString()} selected products are no longer in the store’s list and were taken out of the selection.`,
+    detail: {
+      back: 'Back to the list',
+      readFailed: 'This product couldn’t be read.',
+      handle: (handle: string): string => `Handle: ${handle}`,
+      vendor: (vendor: string): string => `Vendor: ${vendor}`,
+      productType: (type: string): string => `Product type: ${type}`,
+      created: (day: string): string => `Created ${day} (the store’s records).`,
+      published: (day: string): string => `Published ${day}.`,
+      tags: 'Tags',
+      noTags: 'No tags.',
+      variants: 'Variants',
+      option: 'Options',
+      price: 'Price',
+      compareAt: 'Compare-at price',
+      sku: 'SKU',
+      available: 'Available to buy',
+      yes: 'Yes',
+      no: 'No',
+      notGiven: 'Not given',
+      variantsCut: 'Listed with exactly 250 variants: Shopify may have cut the rest.',
+      description: 'Description',
+      noDescription: 'No description.',
+      plainText: 'Shown as plain text.',
+      images: (n: number): string =>
+        n === 0 ? 'No images.' : `${n.toLocaleString()} images; pictures come in a later build.`,
+    },
   },
   jobs: {
     heading: 'Jobs',

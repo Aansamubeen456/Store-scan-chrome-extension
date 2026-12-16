@@ -39,21 +39,52 @@ export const FIXTURE_META = {
   offers_shop_pay_installments: false,
 };
 
-/** The made-up store's products, as `products.json` lists them: as many as `/meta.json` reports. */
+/** Two digits, for the made-up dates. */
+const two = (n: number): string => String(n).padStart(2, '0');
+
+/**
+ * The made-up store's products, as `products.json` lists them: as many as `/meta.json` reports.
+ * They differ in vendor, type, tags, prices, sales, availability, dates and variant count, so the
+ * product list's search, filters and sorts have something to find (SRS F7). Product 6 has an
+ * accented title, and a description with an outside image that plain text must never load.
+ */
 export const FIXTURE_PRODUCTS = Array.from(
   { length: FIXTURE_META.published_products_count },
-  (_, n) => ({
-    id: 7_000_000_000_001 + n,
-    title: `Fixture product ${n + 1}`,
-    handle: `fixture-product-${n + 1}`,
-    body_html: '<p>Made up for tests.</p>',
-    vendor: 'Fixture Store',
-    product_type: 'Shirt',
-    tags: ['fixture'],
-    options: [{ name: 'Size', position: 1, values: ['M'] }],
-    images: [],
-    variants: [{ id: 8_000_000_000_001 + n, option1: 'M', price: '1500.00', available: true }],
-  }),
+  (_, n) => {
+    const price = 1000 + n * 100;
+    const twoSizes = n % 7 === 3;
+    const variant = (id: number, size: string, amount: number) => ({
+      id,
+      title: size,
+      option1: size,
+      sku: `FX-${n + 1}-${size}`,
+      price: `${amount}.00`,
+      compare_at_price: n % 4 === 0 ? `${amount + 500}.00` : n % 4 === 1 ? '0.00' : null,
+      available: n % 6 !== 5,
+    });
+    return {
+      id: 7_000_000_000_001 + n,
+      title: n === 5 ? 'Café shirt' : `Fixture product ${n + 1}`,
+      handle: `fixture-product-${n + 1}`,
+      body_html:
+        n === 5
+          ? '<p>Made up for tests.</p><ul><li>Lawn</li><li>Cotton</li></ul><img src="https://tracker.test/pixel.gif">'
+          : '<p>Made up for tests.</p>',
+      created_at: `2026-${two(1 + (n % 12))}-15T10:00:00+05:00`,
+      published_at: `2026-${two(1 + (n % 12))}-16T10:00:00+05:00`,
+      vendor: ['Fixture Store', 'Kasur Looms', 'Indus Threads'][n % 3],
+      product_type: n % 2 === 0 ? 'Shirt' : 'Scarf',
+      tags: n % 5 === 0 ? ['fixture', 'summer'] : ['fixture'],
+      options: [{ name: 'Size', position: 1, values: twoSizes ? ['M', 'L'] : ['M'] }],
+      images: [],
+      variants: twoSizes
+        ? [
+            variant(8_000_000_000_001 + n, 'M', price),
+            variant(8_100_000_000_001 + n, 'L', price + 400),
+          ]
+        : [variant(8_000_000_000_001 + n, 'M', price)],
+    };
+  },
 );
 
 /**

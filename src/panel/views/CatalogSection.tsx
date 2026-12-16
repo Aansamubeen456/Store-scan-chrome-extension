@@ -16,6 +16,7 @@ import { STRINGS } from '../../shared/strings';
 import { CatalogContext, type CatalogTools } from '../catalog';
 import { CollectionsBlock } from './CollectionsSection';
 import { JobRow, readerOf, timeOf } from './JobRow';
+import { ProductBrowser } from './ProductBrowser';
 
 const JOBS_SHOWN = 5;
 
@@ -352,6 +353,9 @@ function CatalogPanel({
         ) : null}
         {latest !== null ? (
           <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
+        ) : null}
+        {latest !== null ? (
+          <ProductBrowser key={latest.id} db={tools.db} snapshot={latest} />
         ) : null}
       </section>
       <CollectionsBlock

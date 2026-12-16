@@ -1,19 +1,19 @@
 # Store Scan — Technical Design
 
-**Version:** 1.24 · **Date:** 2026-12-15 · **Implements:** SRS v1.23
+**Version:** 1.25 · **Date:** 2026-12-16 · **Implements:** SRS v1.24
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D75 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D76 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
 V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side-panel check in
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
-check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, and its live check in V266–V269
-(`docs/qa/m2-collections-live.md`).
+check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, its live check in V266–V269
+(`docs/qa/m2-collections-live.md`), and M2 slice E1's product list in V270–V277.
 
 ---
 
@@ -43,7 +43,7 @@ Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are p
 | Language | TypeScript, strict — the upload tool's strictness options, browser settings otherwise (§3.1) | 5.9.3 | Apache-2.0 | D2, D29 |
 | Build | Vite, plain, with a hand-written manifest | 8.4.2 | MIT | D2 |
 | Panel UI | React + React DOM | 19.3.1 | MIT | D3 |
-| Long lists | `@tanstack/react-virtual` | 3.14.33 | MIT | D3 |
+| Long lists | `@tanstack/react-virtual` (bundles `@tanstack/virtual-core` 3.21.0, MIT) | 3.15.0 (checked 2026-12-15, V273) | MIT | D3 |
 | IndexedDB | `idb` | 8.0.4 | ISC | D4 |
 | ZIP | `@zip.js/zip.js` | 2.25.1 | BSD-3-Clause | D5 |
 | HTML and SVG cleaning | DOMPurify | 3.5.1 | MPL-2.0 or Apache-2.0 (we use it under Apache-2.0) | D6 |
@@ -465,7 +465,7 @@ cancelled`. Every final state comes with a report (P2).
   runner for every type, which picks the load by `job.type`, so Resume, Pause and Cancel work
   without knowing which kind of job it is.
 - **Each `collection` job confirms its currency** with its own `/cart.js` (SRS F5 step 0): one
-  request per load, as the live check measured (V268). Slice E's run over every collection asks
+  request per load, as the live check measured (V268). Slice E2's run over every collection asks
   once, at its start, and pins that currency for all of them (SRS F6 step 4, R276) — which also
   keeps the run from pausing on `/cart.js` when the tab leaves the store (SRS F1, D56).
 
@@ -975,6 +975,7 @@ What we do:
 | Which Store Scan version last created or upgraded the database (`data:madeBy`) | `chrome.storage.local` | Readable when IndexedDB refuses to open, to name the version needed (§7.3, D62, V154) |
 | Everything else | IndexedDB database `storescan` | Large; usable from workers; `unlimitedStorage` |
 | Chosen save folder (F11) | IndexedDB (folder handles can be stored there) | Chrome asks for permission again when it's used |
+| The product selection, the list's view (search, filters, sort, open product, scroll) and the list rows already read (F7) | The panel page's memory, per store (`panel/selection.ts`, `panel/listView.ts`, `panel/browseItems.ts`); rows for the last 3 stores | Survives a tab switch and a rescan, not a closed panel (SRS R277, D76, V270) |
 
 ### 7.2 IndexedDB schema, version 1
 
@@ -985,7 +986,7 @@ What we do:
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
 | `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
 | `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` (`list` in v1, D75) and the record (V263) |
-| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6); written from M2 slice E, with its first user, the collection filter (F7) (V264) |
+| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6); written from M2 slice E2, with its first user, the collection filter (F7) (V264, V272) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
@@ -1455,7 +1456,8 @@ writes it once and the manifest points to it (F9).
   - rows that leave the screen before their turn are dropped from the queue;
   - an image that fails shows a placeholder.
 - **F7 thumbnails:** Shopify CDN images at a small size (the size option is confirmed in the store
-  matrix, F7); if the small size fails, the original URL.
+  matrix, F7); if the small size fails, the original URL. Built in M2 slice E2, with the detail
+  view's gallery (V272).
 - **F10 previews:** only images the page itself already loaded (F10, B8).
 - **Never a plain `<img>` for a remote address** (spike 17, V122). An extension page counts as
   the top-level site and Chrome's third-party-cookie blocking never applies to it, so a plain
@@ -1634,7 +1636,15 @@ would need more (React's fast refresh) are used only in `dev:ui`, never in exten
 
 All of this code lives in `panel/dom/` (D28).
 
-- **Descriptions (F7 "Formatted"):**
+- **Descriptions as plain text (F7's default, built in M2 slice E1, V271):** `htmlToText`
+  (`panel/dom/text.ts`) parses the HTML with `DOMParser` into a document that runs no script and
+  loads nothing, and keeps only its text:
+  - the text of `script`, `style`, `template`, `noscript` and `head` is dropped;
+  - the end of each block (paragraph, list item, heading, table row, `br` and the like) becomes
+    one line break, spaces are collapsed and blank lines are dropped;
+  - the result is shown as text in a scrollable region the keyboard can reach. A browser test and
+    an end-to-end test check that an outside image named in a description is never requested.
+- **Descriptions (F7 "Formatted", built in M2 slice E2, V272):**
   - DOMPurify, HTML profile, without forms.
   - Shown in an `<iframe sandbox srcdoc="…">` with **no** sandbox permissions (no scripts, no same
     origin, no navigation) and `referrerpolicy="no-referrer"`.
@@ -1954,6 +1964,12 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   *`, a Hydrogen 404 with `powered-by`, a 200 password page, a 302 to `/password`, a 403
   challenge, a 430, a 429 with `Retry-After: 600`, and a 301 to another host. The server records
   each `/meta.json` request's `Cookie` and `Referer`, so tests check that neither was sent.
+- **The online store's 42 products** (`FIXTURE_PRODUCTS`) differ, so the product list's search,
+  filters and sorts have something to find (V276): three vendors, two types, two tags, prices
+  1000.00 to 5100.00, one in four on sale, one in four with a compare-at of `0.00`, one in six not
+  available to buy, created and published days across the year, some with two variants, an
+  accented title ("Café shirt") and one description naming an outside image that must never load.
+  All of it is made up.
 - **Profile tests** (V183): the server also answers `/` with a store home page that sets
   Shopify's object as a store writes it (JSON values), records those requests too, and can hold a
   host's `/meta.json` answers (`hold(host)`) so a test sees the saved profile while the check
@@ -2157,6 +2173,13 @@ same rules as the catalog load's, plus:
     DevTools protocol (`Performance.getMetrics`) from Playwright `[confirm in M2]`. The heap leaves
     out images and the GPU, so Chrome's Task Manager figure is also recorded by hand.
 - The local server is fast, so this measures our code, not the network.
+- **Measured once in M2 slice E1** (2026-12-15, V274): Vitest's Chromium on the build machine,
+  25,000 made-up products with 1 to 3 variants, only the list's own code timed — not input to the
+  next frame, not memory. Search 2–5 ms; three filters with a price sort 3 ms; discount sort 6 ms;
+  title sort 44 ms (the slowest); the filter choices 11 ms; building the rows 159 ms, once.
+  Reading the 25,000 saved products from IndexedDB took 2.3 s, shown as "Reading saved
+  products…", so the rows read stay in memory (D76), and slice E2 lets the first read fill the
+  list 1,000 products at a time. The measurement above still decides B8.
 - **When:** at M2 and every milestone after. Results — with date, machine and Chrome version — go
   into `docs/perf.md`. B8 calls these goals, not promises: a miss is recorded and discussed, never
   hidden, and doesn't fail the build.
@@ -2169,6 +2192,8 @@ same rules as the catalog load's, plus:
   button with no name to show the check still fails when it should (`tests/e2e/accessibility.spec.ts`).
 - **What axe can't check** goes to a manual QA script, `docs/qa/keyboard.md`: every flow done with
   the keyboard only; focus always visible; progress announced by a screen reader (`aria-live`).
+  Started in M2 slice E1 with F7's steps; each flow adds its steps as it's built, and M1's views
+  are still to be added (V277).
 - axe-core is a development tool only and never ships (§2).
 
 ### 13.10 Manual QA scripts
@@ -2428,6 +2453,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D73 | The Storefront API load leaves a variant's link to the product's first image blank, and keeps every other link | Shopify's `ProductVariant.image` falls back to the first image when a variant has none, and the API has no other variant image field, so such a link can't be told from the fallback; keeping it invented links for 52 of 510 variants on one live store (P1). A shopper sees the first image either way | Keeping every link (invents links); blanking only when every variant of a product links to the first image (lost fewer real links live — 0 and 21 against 65 and 41 — but keeps invented links on a product whose variants mix their own images and none); one `.js` request per product to check (one more request per product, P4) | Agreed 2026-12-15 (M2 slice C live check, SRS R267) |
 | D74 | A single collection's load is a snapshot of its own (`kind: "collection"`), compared only with the same collection; it never adds to or changes a catalog snapshot. Its products share records with every other snapshot (D18) | A partial set added to a full catalog makes its "complete" untrue, and a collection's order belongs to the collection; shared records keep the cost to one row per product. The store's count can't stand in for a load: live, it was too high for 3 of 6 collections and never too low (`docs/qa/m2-collections-live.md`, V267) | Merging into the newest catalog snapshot (changes a finished snapshot, mixes times and sources); membership rows only (no product data without a full catalog load first, which F6 says isn't needed) | Agreed 2026-12-15 (M2 slice D, SRS R271) |
 | D75 | In v1 a store's collections come from `collections.json` alone; collections named only by a menu link or `sitemap_collections_N.xml` aren't looked for. Reopened if a store shows a collection only there | In the live check (2026-12-15) each store's collections sitemap named exactly the collections of its list (14 of 14, 7 of 7), and the list matched the store's own count; each discovery path costs requests and code for collections no store has shown | Building menu and sitemap discovery now (nothing seen to find); measuring more stores first (offered, not chosen) | Agreed 2026-12-15 (M2 slice D live check, SRS R275) |
+| D76 | The product selection, the list's view (search, filters, sort, filters unfolded, open product, scroll) and the list rows already read are kept in the panel page's memory, per store, while it is open; nothing is written to disk. Rows are kept for the last 3 stores used | Switching to another tab and back re-reads the page and rebuilds the store's view (F1), which wiped the list (found by the accessibility check, which opens a tab); reading 25,000 saved products again took 2.3 s each time. SRS F7 asks the selection to survive filter changes and rescans, not a closed panel | Component state only (lost on every tab switch); an IndexedDB table (survives a closed panel, but adds a table, a schema change and saved choices of products that may have gone from the store) | Agreed 2026-12-16 (M2 slice E1, SRS R277) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2804,3 +2830,11 @@ R numbers.
 | V267 | M2 slice D live check: the store's product count for a collection was too high for 3 of 6 collections loaded, never too low | D74's reason records it. |
 | V268 | M2 slice D live check: each collection load asks `/cart.js`, so slice E's run over every collection would ask once per collection | §5.1: one `/cart.js` per collection job; slice E's run asks once at its start and pins the currency (SRS R276). |
 | V269 | M2 slice D live check: no matrix store is known to list more than 250 collections, so the list's paging past page 1 has run only on test data | `docs/MATRIX.md` v1.5: row 16, a gap. **Also:** D75 (SRS R275) — the sitemap reader and the `collections` row say v1 reads the list alone. |
+| V270 | M2 slice E1: where the selection and the list's view live wasn't decided, and a tab switch wiped the list (SRS R277) | §7.1: a row for them; D76. |
+| V271 | M2 slice E1: the plain-text description had no rules | §11.3: `htmlToText` and its rules. |
+| V272 | M2 slice E1: slice E is built in two parts | E1 (built): the definitions, search, filters but the collection filter, sorts but collection order, the detail view without its gallery, the plain-text description, the selection and the partial-results banner. E2: thumbnails (§9.8), the gallery, "Formatted" (§11.3), the membership rows and the collection filter and order (§7.2), and the run's single `/cart.js` (§5.1). F7's acceptance is tagged once E2 is built. |
+| V273 | M2 slice E1: §2 named `@tanstack/react-virtual` 3.14.33; 3.15.0 was installed with the user's approval, and DOMPurify 3.5.1 too (bundled once E2 uses it) | §2: the row says 3.15.0 and the core package it bundles. |
+| V274 | M2 slice E1: the list's speed at 25,000 products was unknown | §13.8: the one-off figures; the first read takes 2.3 s. |
+| V275 | M2 slice E1: the panel's collections note still said menus and the sitemap "aren't read yet", though D75 settles that v1 reads the list alone | The note says the list holds only the collections the store lists, not those linked only from its menus or sitemap. |
+| V276 | M2 slice E1: the end-to-end store's 42 products were all the same, so nothing could test a filter | §13.2: what the products vary in. |
+| V277 | M2 slice E1: §13.9 named `docs/qa/keyboard.md`, which didn't exist | The script, with F7's steps; §13.9 says the rest is still to add. |
