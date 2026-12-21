@@ -80,6 +80,7 @@ function readVariant(
   setIf(variant, 'title', reader.text(own(raw, 'title')));
   setIf(variant, 'sku', reader.text(own(raw, 'sku')));
   setIf(variant, 'barcode', reader.text(own(raw, 'barcode')));
+  setIf(variant, 'inventoryManagement', reader.text(own(raw, 'inventory_management')));
   setIf(variant, 'price', reader.minorUnits(own(raw, 'price'), style));
   setIf(variant, 'compareAtPrice', reader.minorUnits(own(raw, 'compare_at_price'), style));
   setIf(variant, 'available', reader.bool(own(raw, 'available')));

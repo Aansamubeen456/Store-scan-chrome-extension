@@ -18,10 +18,12 @@ import {
 import { isDecimal } from '../../core/model/definitions';
 import { THUMBNAIL_WIDTH } from '../../core/shopify/images';
 import type { SavedMembership } from '../../app/browse';
-import type { StoreScanDb } from '../../db/open';
+import { isReaderOff } from '../../app/catalog';
+import { followSettings, readSettings } from '../../app/settings';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import { useBrowseRows } from '../browseItems';
+import type { CatalogTools } from '../catalog';
 import { imageQueue } from '../images';
 import { rememberScroll, scrollOf, useListView } from '../listView';
 import { useMembership } from '../membership';
@@ -458,13 +460,91 @@ function ProductRows({
   );
 }
 
-export function ProductBrowser({
-  db,
+/** The setting "Ask before barcode enrichment of more than N products" (F14), followed live. */
+function useAskAbove(): number | null {
+  const [askAbove, setAskAbove] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readSettings().then((settings) => {
+      if (live) setAskAbove(settings.askBeforeEnrichment);
+    });
+    const stop = followSettings((settings) => setAskAbove(settings.askBeforeEnrichment));
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  return askAbove;
+}
+
+/**
+ * Barcodes and weights for the selection, or else the products shown (SRS F5 "Enrichment", D78):
+ * one request per product, said before it starts; above the setting the job asks first.
+ */
+function EnrichBlock({
+  tools,
   snapshot,
+  products,
+  selection,
+  busy,
 }: {
-  db: StoreScanDb;
+  tools: CatalogTools;
   snapshot: CatalogSnapshotRow;
+  products: readonly BrowseItem[];
+  selection: boolean;
+  busy: boolean;
 }) {
+  const askAbove = useAskAbove();
+  const [starting, setStarting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const E = STRINGS.browse.enrich;
+  if (isReaderOff('product.js')) return <p className="panel__muted">{E.readerOff}</p>;
+  const start = (): void => {
+    setStarting(true);
+    setNote(null);
+    void readSettings()
+      .then((settings) =>
+        tools.catalog.startEnrich(
+          {
+            storeKey: snapshot.storeKey,
+            snapshotId: snapshot.id,
+            origin: snapshot.origin,
+            prefix: snapshot.market,
+            products: products.map(({ id, handle }) => ({ id, handle })),
+          },
+          settings,
+        ),
+      )
+      .then(
+        (result) => setNote(result.kind === 'queued' ? E.queued : null),
+        () => setNote(E.startFailed),
+      )
+      .finally(() => setStarting(false));
+  };
+  const n = products.length;
+  return (
+    <div className="browse__enrich">
+      <button type="button" disabled={busy || starting || n === 0} onClick={start}>
+        {selection ? E.selected(n) : E.shown(n)}
+      </button>
+      {askAbove === null ? null : <p className="panel__muted">{E.hint(n, askAbove)}</p>}
+      {busy ? <p className="panel__muted">{E.busy}</p> : null}
+      {note === null ? null : <p className="panel__muted">{note}</p>}
+    </div>
+  );
+}
+
+export function ProductBrowser({
+  tools,
+  snapshot,
+  enrichBusy,
+}: {
+  tools: CatalogTools;
+  snapshot: CatalogSnapshotRow;
+  /** A job of this store's product list is running, waiting or paused: enrichment waits. */
+  enrichBusy: boolean;
+}) {
+  const { db } = tools;
   const loaded = useBrowseRows(db, snapshot);
   const { items } = loaded;
   const [view, setView] = useListView(snapshot.storeKey);
@@ -591,6 +671,19 @@ export function ProductBrowser({
         </button>
       </div>
       {selection.dropped > 0 ? <p>{STRINGS.browse.selectionDropped(selection.dropped)}</p> : null}
+      {loading ? null : (
+        <EnrichBlock
+          tools={tools}
+          snapshot={snapshot}
+          products={
+            selection.selected.size > 0
+              ? items.filter((item) => selection.selected.has(item.id))
+              : shown
+          }
+          selection={selection.selected.size > 0}
+          busy={enrichBusy}
+        />
+      )}
       {shown.length === 0 && items.length > 0 ? (
         <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
       ) : null}

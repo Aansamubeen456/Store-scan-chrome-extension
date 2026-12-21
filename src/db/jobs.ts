@@ -34,8 +34,26 @@ async function endSnapshot(tx: MoveTx, job: JobRecord, now: number): Promise<voi
   }
 }
 
-export async function addJob(db: StoreScanDb, job: JobRecord): Promise<void> {
-  await db.add('jobs', job);
+/**
+ * Adds a job, with the items it starts with (an enrichment's chosen products, §7.2) in the same
+ * transaction: a job is never seen without them.
+ */
+export async function addJob(
+  db: StoreScanDb,
+  job: JobRecord,
+  items: readonly Record<string, unknown>[] = [],
+): Promise<void> {
+  if (items.length === 0) {
+    await db.add('jobs', job);
+    return;
+  }
+  const tx = db.transaction(['jobs', 'jobItems'], 'readwrite');
+  const rows = tx.objectStore('jobItems');
+  await Promise.all([
+    tx.objectStore('jobs').add(job),
+    ...items.map((item, seq) => rows.put({ ...item, jobId: job.id, seq })),
+  ]);
+  await tx.done;
 }
 
 export async function getJob(db: StoreScanDb, id: string): Promise<JobRecord | null> {

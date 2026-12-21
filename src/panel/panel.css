@@ -150,7 +150,8 @@ body {
   display: block;
 }
 
-.catalog__latest {
+.catalog__latest,
+.catalog__enrichment {
   margin-top: var(--space);
 }
 
@@ -238,6 +239,11 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: calc(var(--space) / 2);
+  margin: 0 0 var(--space);
+}
+
+/* F5 enrichment: one request per chosen product, said before it starts. */
+.browse__enrich {
   margin: 0 0 var(--space);
 }
 

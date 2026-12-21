@@ -20,6 +20,11 @@ export interface VariantRecord {
   sku?: string;
   /** `products.json` has none: from a product's `.js` or Storefront GraphQL (§6.2). */
   barcode?: string;
+  /**
+   * Who tracks the variant's stock (`shopify`, or an app's name), from a product's `.js`
+   * `inventory_management`; absent when nothing tracks it or it wasn't read (§6.2, D78).
+   */
+  inventoryManagement?: string;
   /** Exact decimal strings, as the store wrote them (§6, D38). */
   price?: string;
   compareAtPrice?: string;

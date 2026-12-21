@@ -6,6 +6,7 @@ import { use, useCallback, useEffect, useState } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
 import { visitMarket } from '../../core/catalog/fallback';
+import type { EnrichmentReport } from '../../core/catalog/enrich';
 import { countDiffers, type CatalogReport, type FallbackReader } from '../../core/catalog/load';
 import type { JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
@@ -30,7 +31,8 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
       (all) =>
         setJobs(
           all
-            .filter((job) => job.type === 'catalog')
+            // Loads and their enrichments: both belong to this store's product list (F5).
+            .filter((job) => job.type === 'catalog' || job.type === 'enrich')
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, JOBS_SHOWN),
         ),
@@ -139,6 +141,37 @@ function Fallbacks({
   );
 }
 
+/** The latest barcode and weight enrichment of this load's products (F5, D78). */
+function EnrichmentLines({ report }: { report: EnrichmentReport }) {
+  const E = STRINGS.catalog.enrichment;
+  const lines: string[] = [E.checked(report.checked, report.listed, timeOf(report.at))];
+  const filled = report.barcode + report.grams + report.inventoryManagement;
+  if (filled > 0) lines.push(E.filled(report.barcode, report.grams, report.inventoryManagement));
+  else if (report.checked > 0) lines.push(E.none);
+  if (report.priceDiffers > 0) lines.push(E.priceDiffers(report.priceDiffers));
+  if (report.changed > 0) lines.push(E.changed(report.changed));
+  if (report.replaced > 0) lines.push(E.replaced(report.replaced));
+  if (report.notFound > 0) lines.push(E.notFound(report.notFound));
+  if (report.failed > 0) lines.push(E.failed(report.failed));
+  if (report.stop === 'products-failing' || report.stop === 'stopped-by-store') {
+    lines.push(E.stop[report.stop]);
+  }
+  const settled = report.checked + report.replaced + report.notFound + report.failed;
+  if (report.stop !== 'last-product' && settled < report.listed) {
+    lines.push(E.unfinished(report.listed - settled));
+  }
+  return (
+    <div className="catalog__enrichment">
+      <h4 className="profile__subheading">{E.heading}</h4>
+      <ul className="panel__list">
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function LatestLoad({
   snapshot,
   viewingCurrency,
@@ -177,6 +210,7 @@ function LatestLoad({
         </p>
       ))}
       <ReportLines report={report} currency={snapshot.currency} />
+      {snapshot.enrichment !== undefined ? <EnrichmentLines report={snapshot.enrichment} /> : null}
       <p className="panel__muted">
         {STRINGS.catalog.times(timeOf(snapshot.startedAt), timeOf(snapshot.finishedAt))}
       </p>
@@ -268,7 +302,15 @@ function CatalogPanel({
   const [note, setNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const readerOff = isProductsReaderOff();
-  const busy = jobs.some((job) => job.state === 'running' || job.state === 'queued');
+  const busy = jobs.some(
+    (job) => job.type === 'catalog' && (job.state === 'running' || job.state === 'queued'),
+  );
+  // One enrichment at a time: a paused one is resumed or cancelled first.
+  const enrichBusy = jobs.some(
+    (job) =>
+      job.type === 'enrich' &&
+      (job.state === 'running' || job.state === 'queued' || job.state === 'paused'),
+  );
   const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
 
   const offerFallbacks = !busy && productsFailed(jobs, snapshots);
@@ -355,7 +397,12 @@ function CatalogPanel({
           <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
         ) : null}
         {latest !== null ? (
-          <ProductBrowser key={latest.id} db={tools.db} snapshot={latest} />
+          <ProductBrowser
+            key={latest.id}
+            tools={tools}
+            snapshot={latest}
+            enrichBusy={enrichBusy || busy}
+          />
         ) : null}
       </section>
       <CollectionsBlock

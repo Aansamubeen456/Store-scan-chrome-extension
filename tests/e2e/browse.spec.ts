@@ -389,3 +389,90 @@ test('[F7] [F7-acceptance] [D77] the collection filter and collection order, fro
     list.getByLabel(B.sort).locator('option', { hasText: B.sorts.collection }),
   ).toHaveCount(0);
 });
+
+test('[F5] [D78] barcodes and weights for the selected products: one `.js` each, without cookies; only blanks filled', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const page = await openTab(context, url);
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  const list = await loaded(context, extensionId, panel, url);
+  for (const title of ['Fixture product 1', 'Fixture product 2', 'Fixture product 7']) {
+    await list.getByRole('checkbox', { name: B.select(title), exact: true }).check();
+  }
+  // Said before it starts: one request per product.
+  await expect(list.getByText(B.enrich.hint(3, 1_000))).toBeVisible();
+  const before = server.seen.length;
+  await list.getByRole('button', { name: B.enrich.selected(3) }).click();
+
+  const products = panel.getByRole('region', { name: STRINGS.catalog.heading });
+  await expect(
+    products.getByText(`${STRINGS.jobs.enrich} — ${STRINGS.jobs.state.completed_with_gaps}`),
+  ).toBeVisible();
+  const E = STRINGS.catalog.enrichment;
+  await expect(products.getByText(/^2 of 3 chosen products read/)).toBeVisible();
+  // Product 1's barcode; both weights (this list has none); product 1's stock tracker.
+  await expect(products.getByText(E.filled(1, 2, 1))).toBeVisible();
+  await expect(products.getByText(E.priceDiffers(1))).toBeVisible();
+  await expect(products.getByText(E.notFound(1))).toBeVisible();
+  // No `/cart.js`, no cookies, no referrer (P9); the list's thumbnails aren't counted here.
+  expect(server.seen.slice(before).filter((seen) => !seen.path.startsWith('/cdn/'))).toEqual(
+    [1, 2, 7].map((n) => ({
+      host: STORES.online,
+      path: `/products/fixture-product-${n}.js`,
+      cookie: undefined,
+      referer: undefined,
+    })),
+  );
+
+  await list.getByRole('button', { name: 'Fixture product 1', exact: true }).click();
+  const detail = panel.getByRole('article', { name: 'Fixture product 1' });
+  await expect(detail.getByRole('columnheader', { name: B.detail.barcode })).toBeVisible();
+  await expect(detail.getByRole('cell', { name: '4006381300001' })).toBeVisible();
+  await expect(detail.getByText(/filled from the product’s own data on /)).toBeVisible();
+  // Product 2's price is the list's, not its `.js`'s.
+  await detail.getByRole('button', { name: B.detail.back }).click();
+  await list.getByRole('button', { name: 'Fixture product 2', exact: true }).click();
+  const second = panel.getByRole('article', { name: 'Fixture product 2' });
+  await expect(second.getByRole('cell', { name: 'PKR 1100.00' })).toBeVisible();
+  await expect(second.getByRole('columnheader', { name: B.detail.barcode })).toHaveCount(0);
+});
+
+test('[F5] [D78] above the setting, enrichment asks before any request; Continue reads them all', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  await panel.evaluate(() => chrome.storage.local.set({ 'setting:askBeforeEnrichment': 10 }));
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const list = await loaded(context, extensionId, panel, url);
+  await expect(list.getByText(B.enrich.hint(TOTAL, 10))).toBeVisible();
+  const before = server.seen.length;
+  await list.getByRole('button', { name: B.enrich.shown(TOTAL) }).click();
+
+  const products = panel.getByRole('region', { name: STRINGS.catalog.heading });
+  await expect(
+    products.getByText(`${STRINGS.jobs.enrich} — ${STRINGS.jobs.state.paused}`),
+  ).toBeVisible();
+  await expect(products.getByText(STRINGS.catalog.ask.enrichment(TOTAL, null))).toBeVisible();
+  const asked = () =>
+    server.seen.slice(before).filter((seen) => seen.path.startsWith('/products/')).length;
+  expect(asked()).toBe(0);
+  // One enrichment at a time: a paused one is continued or cancelled first.
+  await expect(list.getByRole('button', { name: B.enrich.shown(TOTAL) })).toBeDisabled();
+
+  await products.getByRole('button', { name: STRINGS.catalog.ask.continue }).click();
+  await expect(
+    products.getByText(`${STRINGS.jobs.enrich} — ${STRINGS.jobs.state.completed_with_gaps}`),
+  ).toBeVisible();
+  expect(asked()).toBe(TOTAL);
+  await expect(
+    products.getByText(new RegExp(`^${TOTAL - 1} of ${TOTAL} chosen products`)),
+  ).toBeVisible();
+});

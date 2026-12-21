@@ -138,6 +138,37 @@ export const FIXTURE_COLLECTIONS = [
 }));
 
 const COLLECTION_PRODUCTS = /^\/collections\/([^/]+)\/products\.json$/;
+const PRODUCT_JS = /^\/products\/([^/]+)\.js$/;
+
+/**
+ * A product's `.js`, as Shopify writes it (F5 enrichment, D78): integer prices, a barcode (product 1
+ * only; an empty one elsewhere), `weight` in grams, which `products.json` here leaves out, and who
+ * tracks the stock. Product 2's price has changed since the list was loaded.
+ */
+function productJs(n: number) {
+  const product = FIXTURE_PRODUCTS[n];
+  if (product === undefined) return null;
+  return {
+    id: product.id,
+    handle: product.handle,
+    title: product.title,
+    options: product.options,
+    images: [],
+    variants: product.variants.map((variant) => ({
+      id: variant.id,
+      title: variant.title,
+      option1: variant.option1,
+      sku: variant.sku,
+      price: Number(variant.price) * 100 + (n === 1 ? 100 : 0),
+      compare_at_price:
+        variant.compare_at_price === null ? null : Number(variant.compare_at_price) * 100,
+      available: variant.available,
+      barcode: n === 0 ? '4006381300001' : '',
+      weight: 200 + n * 10,
+      inventory_management: n % 2 === 0 ? 'shopify' : null,
+    })),
+  };
+}
 
 /** The paths of the made-up store's product list, cart and collections (F5, F6). */
 export function isCatalogPath(path: string): boolean {
@@ -145,7 +176,8 @@ export function isCatalogPath(path: string): boolean {
     path === '/products.json' ||
     path === '/cart.js' ||
     path === '/collections.json' ||
-    COLLECTION_PRODUCTS.test(path)
+    COLLECTION_PRODUCTS.test(path) ||
+    PRODUCT_JS.test(path)
   );
 }
 
@@ -169,6 +201,15 @@ function answerCatalog(
     );
   }
   const cors = { 'access-control-allow-origin': '*' };
+  const productHandle = PRODUCT_JS.exec(path)?.[1];
+  if (productHandle !== undefined) {
+    const n = FIXTURE_PRODUCTS.findIndex((product) => product.handle === productHandle);
+    // Product 7 has left the store since the list was loaded.
+    const answer = n === 6 ? null : productJs(n);
+    if (answer === null) return send(response, 'text/html', 'Not found', 404);
+    // Shopify sends `.js` products with CORS headers (spike 13).
+    return send(response, 'text/javascript; charset=utf-8', JSON.stringify(answer), 200, cors);
+  }
   if (path === '/collections.json') {
     const collections = page === 1 ? FIXTURE_COLLECTIONS.map(({ listed: _, ...c }) => c) : [];
     return send(

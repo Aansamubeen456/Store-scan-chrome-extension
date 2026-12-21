@@ -178,6 +178,7 @@ describe('productJs', () => {
           options: ['Small'],
           sku: 'SKU-S',
           barcode: '0123456789012',
+          inventoryManagement: 'shopify',
           price: '64.80',
           compareAtPrice: '80.00',
           available: true,

@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.25 · **Date:** 2026-12-21 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.26 · **Date:** 2026-12-21 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -18,7 +18,8 @@ load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/
 v1.22 applies what M2 slice D found while building collections (R271–R274); v1.23 applies the
 collections' live check (R275–R276, `docs/qa/m2-collections-live.md`); v1.24 applies what M2 slice
 E1 found while building the product list (R277–R281); v1.25 applies what M2 slice E2 found while
-building thumbnails, "Formatted" and the collection filter (R282–R285).
+building thumbnails, "Formatted" and the collection filter (R282–R285); v1.26 applies what M2 slice
+F found while building barcode and weight enrichment (R286–R290).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -26,7 +27,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -435,11 +436,23 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   Shopify's image CDN is not the store's server and has its own limiter (at most 6 at once, F9).
   These are **hard limits**: settings can only lower them (F14).
 - **Enrichment (optional, off by default):** per-product `/products/{handle}.js` adds **barcode**
-  (documented field), weight, inventory_management. Its prices are integers in minor units → we
-  take only barcode/weight from it and never mix its prices in. One request per product → before
-  starting, show the request count and an estimated time at the current pace; **above 1,000
-  products, ask first** and suggest enriching only filtered or selected products. Same limiter;
-  per-product failures listed.
+  (documented field), weight and stock tracking (`inventory_management`). Nothing runs until the
+  user starts it from the product list (F7), on the **selected products, or else the products the
+  filters show** (R287); a load still in progress can't be enriched. It **fills that load's own
+  products** — no new snapshot, and the load keeps its place and report in History (R286, DESIGN
+  D78) — and **only where the list left a value blank**: a barcode (`products.json` has none), a
+  weight, a stock tracker; an empty barcode isn't one. Its prices are integers in minor units →
+  never taken; each is compared with the list's and a difference is reported, the list's price
+  kept (R213, R288). Each product records which values came from its `.js` and when. One request
+  per product → before starting, show the request count; **above the setting (1,000 products),
+  ask first**, before any request, and suggest enriching only filtered or selected products; no
+  time is guessed before a request has been timed (R287). Same limiter. Per product: a 404 is
+  "no longer in the store" and the run goes on; a handle that now names another product gives
+  nothing and is counted; other variants than the list's are counted, with "load it again"; two
+  failures in a row stop the run with what it filled kept; a store that stops answering (S6)
+  stops it at once (R289). One enrichment of a store at a time, never while its product list is
+  loading. The report — read, filled per field, price differs, changed, replaced, not found,
+  failed, why it stopped — shows under the load it belongs to.
 - **Fallbacks (F5-FB), tried in order and shown to the user:**
   | Problem | Fallback |
   |---|---|
@@ -610,8 +623,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   pages (R216). **First page only by default**, labelled "Top N by the store's
   best-selling sort — not sales numbers"; more pages on request with an estimate. If both
   methods fail: hide the feature for that store and say why.
-- **Detail view:** gallery, variants table (options, price, compare-at, SKU, available to buy),
-  tags. **Description:** plain text by default. A "Formatted" toggle shows sanitized HTML in a
+- **Detail view:** gallery, variants table (options, price, compare-at, SKU, barcode once F5's
+  enrichment found one, available to buy), and when the product's `.js` was read (R286); tags. **Description:** plain text by default. A "Formatted" toggle shows sanitized HTML in a
   sandboxed frame (no scripts), with images **only from Shopify's image CDN and the store's own
   domain**; any other image (e.g. a tracking pixel in the description) is blocked and marked
   "external image blocked". The store's own images are read by Store Scan, without cookies, and
@@ -1057,6 +1070,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     rule — a variant's position in both fallbacks, a link to the first image in (a) — is not
     compared between snapshots of different sources. Dates are compared as moments in time, not
     as text (the Storefront API writes them in UTC, `products.json` in the store's time zone).
+  - **Values enrichment filled aren't changes** (R290): a barcode, weight or stock tracker taken
+    from a product's `.js` (F5) is compared only when both snapshots have that product enriched;
+    otherwise it is left out, like a value a source never gives.
   - **"No longer public" needs two complete scans.** If either scan finished with gaps, a product
     missing from the newer one shows as **"not seen (scan had gaps)"**, never as gone.
 - **Matching:** products and variants by **id**. A changed handle → **"handle renamed"**, not
@@ -1634,6 +1650,11 @@ max 1 MB, 7 days.
 | R283 | M2 slice E2: F7's collection filter and "Collection order" didn't say where their data comes from, or when the order can be chosen | F7 Filters and Sort: the newest finished run of F6 step 4, with each collection's count of loaded products, the time it was read and the products not loaded; "Collection order" only while a collection is chosen. |
 | R284 | M2 slice E2: with the click's access to the store, Chrome sent the store's cookies with an `<img crossorigin="anonymous">` for the store's own address (end-to-end test, 2026-12-21; DESIGN V280) | F7 Thumbnails: only Shopify's CDN loads as an image; the store's own pictures are read by Store Scan without cookies, while it has access, and shown from what it read; any other host, or access ended, shows a placeholder. |
 | R285 | M2 slice E2: "Formatted" was to load the store's own images in its frame, but a frame with no permissions can't show what the panel read as a `blob:` address (DESIGN V279), and an image loaded there could carry cookies as in R284 | F7 Detail view: the store's own images are read by Store Scan and put into the frame; the frame loads only from Shopify's CDN; links don't open; a style naming an address is dropped. |
+| R286 | M2 slice F: F5's enrichment didn't say where what it reads is kept, or whether an enriched load is still the load it was | F5 Enrichment: it fills that load's own products, blanks only, each recording which values came from its `.js` and when; no new snapshot; the load's place, status and report in History stay; its enrichment report shows under it (DESIGN D78, user's choice 2026-12-21). |
+| R287 | M2 slice F: "an estimated time at the current pace" has no pace before the first request, the question comes before any request, and "filtered or selected" didn't say which wins | F5 Enrichment: the request count before starting; above the setting the job asks before any request, with no time guessed; it acts on the selection when there is one, else on the products shown. |
+| R288 | M2 slice F: F5 listed `inventory_management` among what `.js` adds, then said only barcode and weight are taken | F5 Enrichment: barcode, weight and stock tracking, each only where the list's is blank; prices compared only (R213). |
+| R289 | M2 slice F: "per-product failures listed" didn't say which failures stop the run, or what happens when a handle now names another product | F5 Enrichment: a 404 is counted and the run goes on; another product behind the handle gives nothing; other variants are counted with "load it again"; two failures in a row stop it, what it filled kept; S6 stops it at once. |
+| R290 | M2 slice F: an enriched load holds values the next load of the same store won't have until it is enriched too, so every enriched product would look changed (DESIGN D78) | F13: values enrichment filled are compared only when both snapshots have the product enriched. |
 
 ## B13. Milestones (after SRS sign-off)
 

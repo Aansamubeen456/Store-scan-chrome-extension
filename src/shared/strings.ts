@@ -206,6 +206,30 @@ export const STRINGS = {
       `${n.toLocaleString()} ${n === 1 ? 'weight was' : 'weights were'} left blank: given in pounds, ounces or part grams, which Shopify rounds to whole grams in a way we can’t repeat exactly.`,
     failedProducts: (n: number): string =>
       n === 1 ? '1 product couldn’t be read.' : `${n.toLocaleString()} products couldn’t be read.`,
+    enrichment: {
+      heading: 'Barcodes and weights',
+      checked: (checked: number, listed: number, time: string): string =>
+        `${checked.toLocaleString()} of ${listed.toLocaleString()} chosen products read from their own product data, last at ${time}.`,
+      filled: (barcodes: number, grams: number, tracking: number): string =>
+        `Filled in: ${barcodes.toLocaleString()} ${barcodes === 1 ? 'barcode' : 'barcodes'}, ${grams.toLocaleString()} ${grams === 1 ? 'weight' : 'weights'}, ${tracking.toLocaleString()} stock ${tracking === 1 ? 'tracker' : 'trackers'} — only where the list had none.`,
+      none: 'The store’s product data had nothing the list lacked.',
+      priceDiffers: (n: number): string =>
+        `${n.toLocaleString()} ${n === 1 ? 'product has' : 'products have'} a different price in its own product data; the list’s price is kept.`,
+      changed: (n: number): string =>
+        `${n.toLocaleString()} ${n === 1 ? 'product has' : 'products have'} other variants than when the list was loaded: load it again for the current ones.`,
+      replaced: (n: number): string =>
+        `${n.toLocaleString()} ${n === 1 ? 'handle now names' : 'handles now name'} another product: nothing was taken from ${n === 1 ? 'it' : 'them'}.`,
+      notFound: (n: number): string =>
+        `${n.toLocaleString()} ${n === 1 ? 'product is' : 'products are'} no longer in the store under this market.`,
+      failed: (n: number): string =>
+        `${n.toLocaleString()} ${n === 1 ? 'product' : 'products'} couldn’t be read.`,
+      stop: {
+        'products-failing': 'Stopped early: the store stopped answering for its products.',
+        'stopped-by-store': 'Stopped early: the store stopped answering.',
+      },
+      unfinished: (left: number): string =>
+        `${left.toLocaleString()} chosen ${left === 1 ? 'product' : 'products'} not read yet.`,
+    },
     otherCurrency: (n: number, currency: string | null): string =>
       `${n.toLocaleString()} ${n === 1 ? 'product was' : 'products were'} priced in another currency${
         currency === null ? '' : ` than this load’s (${currency})`
@@ -255,6 +279,10 @@ export const STRINGS = {
             ? ''
             : ` — up to about ${minutes.toLocaleString()} min at the pace so far`
         }.`,
+      enrichment: (requests: number, minutes: number | null): string =>
+        `Adding barcodes and weights needs ${requests.toLocaleString()} more requests, one for each product${
+          minutes === null ? '' : ` — about ${minutes.toLocaleString()} min at the pace so far`
+        }. To ask for fewer, cancel, then filter or select products and start again.`,
       collections: (requests: number, collections: number, minutes: number | null): string =>
         `Reading which products each collection holds needs about ${requests.toLocaleString()} more requests for ${collections.toLocaleString()} collections — one for every 250 products in each, as the store counts them${
           minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`
@@ -422,6 +450,19 @@ export const STRINGS = {
     clearSelection: 'Clear selection',
     selected: (n: number): string =>
       n === 1 ? '1 product selected.' : `${n.toLocaleString()} products selected.`,
+    enrich: {
+      selected: (n: number): string =>
+        `Add barcodes and weights to the ${n.toLocaleString()} selected ${n === 1 ? 'product' : 'products'}`,
+      shown: (n: number): string =>
+        `Add barcodes and weights to the ${n.toLocaleString()} ${n === 1 ? 'product' : 'products'} shown`,
+      hint: (n: number, askAbove: number): string =>
+        `Reads each product’s own data from the store: ${n.toLocaleString()} ${n === 1 ? 'request' : 'requests'}, one per product, at the store’s polite pace. It fills barcodes, and weights and stock tracking where the list has none; prices are only compared. Above ${askAbove.toLocaleString()} products it asks first — filter or select products to ask for fewer.`,
+      busy: 'Wait for the store’s current job to finish.',
+      readerOff:
+        'Adding barcodes and weights is off until the panel reopens: the store’s product data changed shape.',
+      queued: 'Waiting for the store’s current job to finish.',
+      startFailed: 'Adding barcodes and weights couldn’t start. Try again.',
+    },
     selectionDropped: (n: number): string =>
       n === 1
         ? '1 selected product is no longer in the store’s list and was taken out of the selection.'
@@ -441,11 +482,16 @@ export const STRINGS = {
       price: 'Price',
       compareAt: 'Compare-at price',
       sku: 'SKU',
+      barcode: 'Barcode',
       available: 'Available to buy',
       yes: 'Yes',
       no: 'No',
       notGiven: 'Not given',
       variantsCut: 'Listed with exactly 250 variants: Shopify may have cut the rest.',
+      enriched: (day: string, filled: boolean): string =>
+        filled
+          ? `Barcodes, weights and stock tracking filled from the product’s own data on ${day}, where the list had none.`
+          : `The product’s own data, read on ${day}, had nothing the list lacked.`,
       description: 'Description',
       noDescription: 'No description.',
       plainText: 'Shown as plain text.',
@@ -476,6 +522,7 @@ export const STRINGS = {
     catalogSitemap: 'Product list (sitemap)',
     collectionsList: 'Collection list',
     membership: 'Which products each collection holds',
+    enrich: 'Barcodes and weights',
     collection: (title: string): string => `Collection: ${title}`,
     progress: (done: number, total: number | undefined, unit: string): string => {
       const what = unit === 'collections' ? 'collections' : 'products';

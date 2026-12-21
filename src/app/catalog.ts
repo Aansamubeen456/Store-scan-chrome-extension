@@ -28,6 +28,7 @@ import { whenOnline } from '../platform/online';
 import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import { collectionsListRun } from './collections';
+import { enrichRun } from './enrich';
 import { membershipRun } from './membership';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
 import { pinStoreCeiling } from './net';
@@ -291,6 +292,18 @@ export interface CollectionsStart {
   reported: number | null;
 }
 
+/** What the panel knows when the user adds barcodes and weights (F5, D78). */
+export interface EnrichStart {
+  storeKey: string;
+  /** The catalog snapshot whose products are enriched. */
+  snapshotId: string;
+  origin: string;
+  /** The catalog's own market prefix. */
+  prefix: string;
+  /** The chosen products, in the list's order. */
+  products: readonly { id: string; handle: string }[];
+}
+
 /**
  * The panel's catalog jobs — the product list, its fallbacks, the collection list, a single
  * collection's products and the membership run: start, resume, pause, cancel. A job that paused itself resumes by itself
@@ -316,13 +329,20 @@ export class CatalogJobs {
     const catalog = catalogRun(withPause);
     const list = collectionsListRun(withPause);
     const membership = membershipRun(withPause);
+    const enrich = enrichRun(withPause);
     // One run for every type, so Resume works without knowing which kind of job it is.
-    this.run = (ctx) =>
-      ctx.job.type === 'collections-list'
-        ? list(ctx)
-        : ctx.job.type === 'membership'
-          ? membership(ctx)
-          : catalog(ctx);
+    this.run = (ctx) => {
+      switch (ctx.job.type) {
+        case 'collections-list':
+          return list(ctx);
+        case 'membership':
+          return membership(ctx);
+        case 'enrich':
+          return enrich(ctx);
+        default:
+          return catalog(ctx);
+      }
+    };
   }
 
   async start(input: CatalogStart, settings: Settings): Promise<StartResult> {
@@ -380,6 +400,32 @@ export class CatalogJobs {
         settings,
         unit: 'collections',
         snapshotId: crypto.randomUUID(),
+      },
+      this.run,
+      'write',
+    );
+    return result;
+  }
+
+  /**
+   * Adds barcodes and weights to the chosen products of a catalog snapshot (F5, D78): one `.js`
+   * each, under the catalog's own market. Above the setting's number of products it pauses for the
+   * user's OK first. It takes the snapshot's write lock, so a delete waits for it (D46).
+   */
+  async startEnrich(input: EnrichStart, settings: Settings): Promise<StartResult> {
+    const { result } = await this.engine.start(
+      {
+        type: 'enrich',
+        storeKey: input.storeKey,
+        scope: { snapshotId: input.snapshotId, origin: input.origin, prefix: input.prefix },
+        settings,
+        unit: 'products',
+        snapshotId: input.snapshotId,
+        items: input.products.map(({ id, handle }) => ({
+          productId: id,
+          handle,
+          status: 'planned',
+        })),
       },
       this.run,
       'write',

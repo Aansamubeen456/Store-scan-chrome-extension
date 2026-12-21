@@ -145,17 +145,20 @@ export class JobEngine {
       settings: Settings;
       unit: string;
       snapshotId?: string;
+      /** The job's items to start with, in order: their `jobId` and `seq` are set here. */
+      items?: readonly Record<string, unknown>[];
     },
     run: JobRun,
     snapshotUse: SnapshotUse = null,
   ): Promise<{ job: JobRecord; result: StartResult }> {
+    const { items = [], ...fields } = input;
     const job = newJob({
-      ...input,
+      ...fields,
       id: crypto.randomUUID(),
       extensionVersion: this.extensionVersion,
       now: this.now(),
     });
-    await addJob(this.db, job);
+    await addJob(this.db, job, items);
     const result = await this.tryStart({ jobId: job.id, run, snapshotUse });
     this.changed();
     return { job, result };

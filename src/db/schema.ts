@@ -2,6 +2,7 @@
 // it (§7.3, D42); workers open exactly DB_VERSION afterwards.
 import type { DBSchema } from 'idb';
 import type { CollectionRef, CollectionsListReport } from '../core/catalog/collections';
+import type { EnrichedField, EnrichmentReport } from '../core/catalog/enrich';
 import type { CatalogReport } from '../core/catalog/load';
 import type { MembershipReport } from '../core/catalog/membership';
 import type { ProductRecord, ProductSource } from '../core/catalog/record';
@@ -96,6 +97,8 @@ interface ProductsSnapshotFields {
 /** A catalog snapshot (SRS F5 output, F13; §7.2): written page by page while its job runs. */
 export interface CatalogSnapshotRow extends ProductsSnapshotFields {
   kind: 'catalog';
+  /** The latest barcode and weight enrichment of its products (F5, D78). */
+  enrichment?: EnrichmentReport;
 }
 
 /**
@@ -175,6 +178,11 @@ export interface SnapshotProductRow {
   fetchedAt: number;
   /** Listed with exactly 250 variants: Shopify may have cut the rest (F5 step 2b). */
   variantsMayBeCut?: true;
+  /**
+   * Enriched from the product's `.js` (F5, D78): when, and which fields it filled — none if it had
+   * nothing the record lacked. Those fields' source is `product.js` (P8).
+   */
+  enriched?: { source: 'product.js'; at: number; fields: EnrichedField[] };
 }
 
 export type SnapshotRow =

@@ -38,7 +38,9 @@ export type AskUnit =
   /** One `.js` per product. */
   | 'products'
   /** The membership run (F6 step 4): each collection's `products.json`, one request per page. */
-  | 'collections';
+  | 'collections'
+  /** Barcode and weight enrichment (F5): one `.js` per chosen product. */
+  | 'enrichment';
 
 /** Asked before a fallback goes past 50 requests: the estimate the user agrees to (V244). */
 export interface FallbackAsk {
@@ -242,7 +244,13 @@ export function askFor(
   };
 }
 
-const ASK_UNITS: readonly AskUnit[] = ['pages', 'sitemap-files', 'products', 'collections'];
+const ASK_UNITS: readonly AskUnit[] = [
+  'pages',
+  'sitemap-files',
+  'products',
+  'collections',
+  'enrichment',
+];
 
 const countOrNull = (value: unknown): boolean =>
   value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);

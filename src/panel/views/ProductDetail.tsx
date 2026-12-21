@@ -12,6 +12,7 @@ import { GALLERY_WIDTH } from '../../core/shopify/images';
 import { STRINGS } from '../../shared/strings';
 import { htmlToText } from '../dom/text';
 import { FormattedDescription } from './FormattedDescription';
+import { timeOf } from './JobRow';
 import { amountText, priceText } from './money';
 import { RemoteImage } from './RemoteImage';
 
@@ -83,10 +84,17 @@ function Variants({ saved, currency }: { saved: SavedProduct; currency: string |
   const { product, row } = saved;
   const flag = (value: boolean | undefined) =>
     value === undefined ? D.notGiven : value ? D.yes : D.no;
+  // `products.json` has no barcodes: the column shows once enrichment found some (F5, D78).
+  const barcodes = product.variants.some((variant) => (variant.barcode ?? '') !== '');
   return (
     <>
       <h4 className="browse__subheading">{D.variants}</h4>
       {row.variantsMayBeCut ? <p>{D.variantsCut}</p> : null}
+      {row.enriched !== undefined ? (
+        <p className="panel__muted">
+          {D.enriched(timeOf(row.enriched.at), row.enriched.fields.length > 0)}
+        </p>
+      ) : null}
       <div className="browse__table">
         <table>
           <thead>
@@ -95,6 +103,7 @@ function Variants({ saved, currency }: { saved: SavedProduct; currency: string |
               <th scope="col">{D.price}</th>
               <th scope="col">{D.compareAt}</th>
               <th scope="col">{D.sku}</th>
+              {barcodes ? <th scope="col">{D.barcode}</th> : null}
               <th scope="col">{D.available}</th>
             </tr>
           </thead>
@@ -107,6 +116,7 @@ function Variants({ saved, currency }: { saved: SavedProduct; currency: string |
                 <td>{amountText(variant.price, currency)}</td>
                 <td>{amountText(variant.compareAtPrice, currency)}</td>
                 <td>{variant.sku ?? ''}</td>
+                {barcodes ? <td>{variant.barcode ?? ''}</td> : null}
                 <td>{flag(variant.available)}</td>
               </tr>
             ))}

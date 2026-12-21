@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.26 · **Date:** 2026-12-21 · **Implements:** SRS v1.25
+**Version:** 1.27 · **Date:** 2026-12-21 · **Implements:** SRS v1.26
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D76 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 on 2026-12-21). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D78 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -13,8 +13,9 @@ V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
 check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, its live check in V266–V269
-(`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, and M2 slice E2's
-thumbnails, "Formatted" and collection filter in V278–V285.
+(`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
+thumbnails, "Formatted" and collection filter in V278–V285, and M2 slice F's barcode and weight
+enrichment in V286–V292.
 
 ---
 
@@ -482,6 +483,22 @@ cancelled`. Every final state comes with a report (P2).
   a gap; a short page ends it; a page that adds nothing new (`ignored-paging`) or page 100 still
   full (`page-cap`) ends it with a gap. A changed format turns the collection reader off (§6.4) and
   stops the run; a store that stops answering (S6) stops it too, as `completed_with_gaps`.
+- **An `enrich` job fills a catalog load's own products** (D78, V286; SRS F5 "Enrichment"): its
+  scope names the catalog snapshot, the store's origin and the market prefix; its items, written
+  with the job in one transaction (`addJob`), are the chosen products' ids and handles in list
+  order (`jobItems`, status planned, saved or failed). It asks each product's `.js`
+  (`app/enrich.ts`), up to the store limiter's 4 at once, settled in order, and checkpoints after
+  each. Its cursor (`core/catalog/enrich.ts`) holds the products listed, the next item, the counts
+  the report needs, failures in a row, the requests made and the time they took, and whether the
+  user approved. Above the setting (`askBeforeEnrichment`, F14) it pauses `needs-approval` before
+  any request, asking in products (V287). Per product: a 404 is counted (`notFound`) and resets
+  the failures in a row; a handle that can't make an address, or a product no longer saved, is
+  counted as failed without stopping it; any other failure counts, and two in a row stop the run
+  (`products-failing`); a store that stops answering (S6) stops it at once. It ends `completed`
+  only when every chosen product was read, otherwise `completed_with_gaps`. One enrichment of a
+  store at a time, never while its catalog loads: the panel's button is off while either runs,
+  waits or (for an enrichment) is paused. The job holds `snapshot:<snapshotId>` exclusively, as a
+  scan writing it does (§5.2), so an export never sees the load change and a delete waits.
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -753,7 +770,7 @@ these same limits (§9.8).
 | `productsPage` | `/[prefix]products.json?limit=250&page=N` | F5 | Decimal-string prices; variant `available`; flags products with exactly 250 variants |
 | `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | Essential fields `id` and `handle`; `products_count` kept as the store's hint; the image's `src` and `alt`; `updated_at` left out, as on products (V261) |
 | `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | The shape of `products.json`, read by its converter, source `collection-products.json`; collection order; a 404 means not published to the online store (V261) |
-| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode and weight are taken, and the price is compared. Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
+| `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode, weight and stock tracking (`inventory_management`) are taken, each where the list's is blank, and the price is compared (V288). Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
 | `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
 | `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`; `sitemap_collections_N.xml` isn't read in v1 (D75) | F5-FB, F5 step 7 | Parsed as XML (§6.5); rules in §6.6 |
 | `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66). F2's home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`, never for S4 (SRS R233, V175) |
@@ -780,7 +797,8 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   | Field | Taken from, in this order | Note |
   |---|---|---|
   | Price, compare-at price | `products.json` (or a collection's) → GraphQL → `.js` | All of one product's prices come from one source. `.js` prices: below. |
-  | Barcode | `.js` (enrich) or GraphQL | `products.json` has none |
+  | Barcode | `.js` (enrich) or GraphQL | `products.json` has none. An empty one (`""`) isn't a barcode and fills nothing (V288) |
+  | Stock tracking (`inventoryManagement`) | `.js` (enrich) | `"shopify"` or the app that tracks it; `null`, not tracked, stays blank. Neither `products.json` nor GraphQL without a token gives it (V288) |
   | Image alt text | `products.json` (only in a variant's `featured_image`) → `.js` `media` → GraphQL `altText` | Seen on Shopify's Dawn demo store, 2026-12-15 (V235) |
   | Weight | `products.json` `grams` → `.js` → GraphQL | GraphQL gives a weight and its unit: grams and kilograms become grams by shifting the written digits; pounds, ounces and part grams stay blank, since Shopify's own rounding to whole grams isn't published (P1, V238). Each is counted (`weight-not-grams`) and has its own line in the panel's report, never among values "not in the expected format"; 0 is 0 g in any unit (V254) |
   | Variant image (the variant's own) | `products.json` → `.js` → GraphQL | GraphQL's `ProductVariant.image` "falls back to the product image if no image is available", and its schema has no other variant image field (no `media`; checked for 2026-10): a link to the product's first image is left blank, every other link kept (P1, D73, V252). `products.json` and `.js` give `null` for no image of its own |
@@ -796,7 +814,12 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   job's `products.json` prices have none (`150000` → `"1500"` in JPY); with no `products.json`
   page to learn from, two decimals — so the sitemap load always writes two (`"1500.00"` in JPY,
   the same amount), and the panel says so (V251). In enrichment the `.js` price is only compared: a mismatch
-  goes to the report, and the `products.json` price stays (SRS R213).
+  goes to the report, and the `products.json` price stays (SRS R213). It is compared on the
+  list's own writing (two decimals or none, from the record's prices).
+- **Enrichment matches variants by id** (V288): a `.js` variant the record doesn't have, or a
+  record variant the `.js` lacks, fills nothing and counts the product as `changed`; a `.js`
+  whose product id isn't the record's (the handle now names another product) gives nothing and
+  counts as `replaced`.
 - **Storefront API amounts** (V253, SRS R268): written as short as they can be (`"120.0"`, and
   `"1500.0"` in JPY, seen live). They are written with two decimals by adding zeros only
   (`"1500.00"`, the same amount), as the sitemap load does; an amount with more decimals stays
@@ -999,11 +1022,11 @@ What we do:
 | `stores` | `storeKey` | `lastUsedAt`, `myshopifyDomain` | Store (B10) and its history flag |
 | `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog, collection and collection-list snapshot headers (B10), incl. the report (V263) |
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
-| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
+| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source`; `enriched` (`{source: "product.js", at, fields}`) once F5's enrichment read the product (D78) |
 | `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` (`list` in v1, D75) and the record (V263) |
 | `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Which products each collection holds, with `position` (collection order), on the collection-list snapshot of a `membership` run (F6 step 4, D77, V278) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
-| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
+| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248); for an enrichment, one chosen product each: `productId`, `handle`, `status` and `reason` (V286) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
 | `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; `lastCheck` comes with updates in M3 (F15, V187) |
 | `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
@@ -1057,6 +1080,19 @@ What we do:
   collection resumed mid-way reads back the ids it holds. The collection filter (F7) reads the
   newest list snapshot whose report says the run is over (`done`), and its rows only when that
   snapshot changes (`panel/membership.ts`).
+- **Enrichment writes into its catalog** (D78, V289): for each product it reads, the new
+  record (hashed before the transaction, V40), the product's `snapshotProducts` row with its new
+  `hash` and `enriched`, the job item, the snapshot header — whose `enrichment` report counts
+  products listed and read, values filled per field, prices that differ, changed, replaced, not
+  found and failed, and why it stopped — and the job cursor, in one transaction
+  (`db/enrich.ts`). A product it read but filled nothing in keeps its record and hash and still
+  records `enriched` with no fields. The record the row used before is deleted in the same
+  transaction when no other row's `hash` names it (another snapshot holding the same content keeps
+  it). The header keeps its `finishedAt`, status and report, so the load keeps its place in
+  History. A header that is gone, isn't a catalog, or is being deleted aborts the write, and the
+  job fails `data-deleted`. Since an enriched row's hash changes, the comparison (F13, M6) can't
+  take an equal hash as an unchanged product across an enriched and an unenriched snapshot; it
+  leaves enriched fields out unless both rows are enriched (SRS R290).
 - **A record is always written together with its reference** (V41): the writer `put`s the record
   (same content, same key — harmless if it exists) in the same transaction as its
   `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
@@ -2028,6 +2064,10 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   them apart), and on a host that never answers. "Café shirt"'s description also names a picture
   on the store's own address. The server records each picture request's `Cookie` and `Referer`,
   but not the store page's own theme files under `/cdn/shop/t/`.
+- **`.js` products** (V291): `/products/{handle}.js` answers as Shopify writes it —
+  `text/javascript` with CORS headers, integer prices, `weight` in grams (which this
+  `products.json` leaves out), `inventory_management` `"shopify"` on every other product — with
+  a barcode on product 1 only, product 2's price changed since the list, and product 7 gone (404).
 - **Profile tests** (V183): the server also answers `/` with a store home page that sets
   Shopify's object as a store writes it (JSON values), records those requests too, and can hold a
   host's `/meta.json` answers (`hold(host)`) so a test sees the saved profile while the check
@@ -2519,6 +2559,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D75 | In v1 a store's collections come from `collections.json` alone; collections named only by a menu link or `sitemap_collections_N.xml` aren't looked for. Reopened if a store shows a collection only there | In the live check (2026-12-15) each store's collections sitemap named exactly the collections of its list (14 of 14, 7 of 7), and the list matched the store's own count; each discovery path costs requests and code for collections no store has shown | Building menu and sitemap discovery now (nothing seen to find); measuring more stores first (offered, not chosen) | Agreed 2026-12-15 (M2 slice D live check, SRS R275) |
 | D76 | The product selection, the list's view (search, filters, sort, filters unfolded, open product, scroll) and the list rows already read are kept in the panel page's memory, per store, while it is open; nothing is written to disk. Rows are kept for the last 3 stores used | Switching to another tab and back re-reads the page and rebuilds the store's view (F1), which wiped the list (found by the accessibility check, which opens a tab); reading 25,000 saved products again took 2.3 s each time. SRS F7 asks the selection to survive filter changes and rescans, not a closed panel | Component state only (lost on every tab switch); an IndexedDB table (survives a closed panel, but adds a table, a schema change and saved choices of products that may have gone from the store) | Agreed 2026-12-16 (M2 slice E1, SRS R277) |
 | D77 | F6 step 4's product → collections map is **membership rows only**: a `membership` job reads the collection list again, then each collection's products, and saves which products each holds, in collection order, on its own collection-list snapshot — no product data. What uses it (the collection filter and "Collection order", later export by collection) works over the loaded catalog, and counts what a collection lists that isn't loaded | The filter and the order need only ids and positions; copying every collection's products would write a second, partial copy of the catalog and need a `/cart.js` for its currency (R276), and a store with 300 collections would cost the same requests either way. Without product data the run needs no currency and no tab (D56) | A collection snapshot per collection (D74) for every collection (the same requests, many snapshots, a currency each); filling the map from F5's load (`products.json` doesn't say which collections a product is in) | Agreed 2026-12-21 (M2 slice E2, SRS R282) |
+| D78 | F5's barcode and weight enrichment **fills the catalog snapshot it was run on**: each product it reads gets a new record with the blanks filled (barcode, weight, stock tracking — never a value the list gave, never a price) and its `snapshotProducts` row records `enriched` (source, time, fields); the header gains an `enrichment` report; the load keeps its `finishedAt`, status and report | What the user browses and exports is one load; enrichment completes it, so the list, the detail view and the exports (F8) read one product, not a merge. Records stay content-addressed and shared (D18): the row moves to the new record, and the old one goes only when nothing else names it. The comparison (F13, M6) leaves enriched fields out unless both snapshots enriched the product (SRS R290) | A new snapshot copying the load with the enriched products (a second copy of 25,000 rows for 1,000 barcodes, and two loads of one moment in History); separate enrichment rows read beside each record (schema version 2, and every reader merges) | Agreed 2026-12-21 by the user (M2 slice F, SRS R286) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2911,3 +2952,10 @@ R numbers.
 | V283 | M2 slice E2: F7's "within 100 ms" had no check that runs, and the first read of 25,000 saved products showed nothing for 2.3 s | §13.8: a browser test times the list's code over 25,000 products on every run; the first read fills the list 1,000 at a time. |
 | V284 | M2 slice E2: the end-to-end store had no pictures | §13.2: four, one per way a picture can answer, and one in a description; picture requests recorded with their cookie and referrer. |
 | V285 | M2 slice E2: the keyboard script had no steps for the gallery, "Formatted" or the collection filter | `docs/qa/keyboard.md`: steps 12–16. |
+| V286 | M2 slice F: the `enrich` job had a row in §5.1's table and nothing else — no scope, items, cursor, paging or question | D78; §5.1: its scope, its items written with the job (`addJob` takes items), its cursor, the 4 at once settled in order, the question in products, what stops it; §7.2 `jobItems`. SRS R287, R289. |
+| V287 | M2 slice F: the question's time "at the current pace" has no pace before the first request | §5.1: the enrichment question comes before any request and gives the count; its time is worked out from the requests made, as the other questions do, so at the start it says none (SRS R287). |
+| V288 | M2 slice F: §6.2 had no row for stock tracking, didn't say an empty barcode isn't one, or how `.js` variants are matched | §6.1 `productJs` row; §6.2: the stock-tracking row, the empty barcode, variants matched by id (`changed`), another product behind the handle (`replaced`), the price compared on the list's writing. The `.js` reader keeps `inventory_management` (`core/shopify/product-js.ts`). SRS R288. |
+| V289 | M2 slice F: where enrichment writes, and what happens to the record a row used before, wasn't decided | D78; §7.2: one transaction per product (`db/enrich.ts`), the old record deleted only when no row names it, the header's `enrichment` report, the load's place kept; the comparison leaves enriched fields out (SRS R290). |
+| V290 | M2 slice F: the panel had no place to start enrichment or see what it did | `ProductBrowser`'s enrich block: the selection, else the products shown; the count and the setting said before it starts; off while the store's catalog or an enrichment runs, waits or is paused, and while the load is in progress. The latest load shows the enrichment report; the detail view a Barcode column once one is filled, and when the product's `.js` was read. |
+| V291 | M2 slice F: the end-to-end store answered no `.js` | §13.2: `.js` products, with one barcode, one price changed and one product gone. |
+| V292 | M2 slice F: the keyboard script had no steps for enrichment | `docs/qa/keyboard.md`: steps 17–18. |

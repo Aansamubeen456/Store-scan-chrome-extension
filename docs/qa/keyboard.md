@@ -13,7 +13,8 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 - **Requests:** Store Scan asks the Dawn demo store for `/meta.json` on the click, then `/cart.js`
   and one `products.json` page for the load, then the pictures of the rows on screen and of the
   products you open; step 15 asks for the collection list and one page per collection (the panel
-  says how many first). A few dozen requests in all.
+  says how many first); step 17 asks for one `.js` per selected product (two). A few dozen
+  requests in all.
 - **Build, Chrome, profile and load:** as in `docs/qa/m1-side-panel.md` (Before you start).
 - **Mouse:** use it only for step 1's click on the icon. After that, keyboard only.
 - **Record only** pass or fail and what Store Scan showed in its own words. Copy nothing from a
@@ -39,6 +40,8 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 14  | Press **Space** on "Formatted" again, then go back to the list.                                                                     | The plain-text description returns; the list as you left it.                                                                                            | Not run |
 | 15  | **Tab** to Collections' "Read which products each collection holds" and press **Enter**; continue if it asks first.                 | Progress is announced; the run ends with "Which products each collection holds" and its counts.                                                         | Not run |
 | 16  | In the list's filters, **Tab** to "Collection" and pick one with the arrow keys; then **Tab** to "Sort" and pick "Collection order". | The count shrinks to that collection's loaded products; "Collection order" is offered only while a collection is chosen.                                | Not run |
+| 17  | Clear the filters, tick two products with **Space**, then **Tab** to "Add barcodes and weights to the 2 selected products" and press **Enter**. | The text below it says 2 requests first. The run ends with "Barcodes and weights" under the latest load, and its counts. | Not run |
+| 18  | Open one of the two products (**Enter** on its name).                                                                               | When its own data was read is shown above the variants; a Barcode column only if the store gave one.                                                    | Not run |
 
 ## Record
 
