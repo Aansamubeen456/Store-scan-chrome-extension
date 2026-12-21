@@ -11,30 +11,39 @@ export interface SavedProduct {
 }
 
 /** Rows read per transaction: a 25,000-product snapshot is read in steps, not one long read. */
-const STEP = 1000;
+export const READ_STEP = 1000;
+
+export interface SavedStep {
+  products: SavedProduct[];
+  /** Rows of this step whose record was missing — which the writer never leaves (V41). */
+  missing: number;
+  /** Where the next read starts. */
+  next: number;
+}
 
 /**
- * The snapshot's products from `fromIndex` (store order) on, and where the next read starts. A row
- * whose record is missing — which the writer never leaves (V41) — is skipped and counted.
+ * The snapshot's products from `fromIndex` (store order) on, one transaction of up to 1,000 rows
+ * per step, so the list can show each step as it comes (§13.8). A row whose record is missing is
+ * skipped and counted.
  */
-export async function readSavedProducts(
+export async function* readSavedSteps(
   db: StoreScanDb,
   snapshotId: string,
   fromIndex: number,
-): Promise<{ products: SavedProduct[]; missing: number; next: number }> {
-  const products: SavedProduct[] = [];
-  let missing = 0;
+): AsyncGenerator<SavedStep, void, undefined> {
   let next = fromIndex;
   for (;;) {
     const tx = db.transaction(['snapshotProducts', 'productRecords'], 'readonly');
     const rows = await tx
       .objectStore('snapshotProducts')
       .index('snapshotFetchIndex')
-      .getAll(IDBKeyRange.bound([snapshotId, next], [snapshotId, Infinity]), STEP);
+      .getAll(IDBKeyRange.bound([snapshotId, next], [snapshotId, Infinity]), READ_STEP);
     const records = await Promise.all(
       rows.map((row) => tx.objectStore('productRecords').get(row.hash)),
     );
     await tx.done;
+    const products: SavedProduct[] = [];
+    let missing = 0;
     rows.forEach((row, i) => {
       const record = records[i];
       if (record === undefined) missing += 1;
@@ -42,7 +51,25 @@ export async function readSavedProducts(
     });
     const last = rows.at(-1);
     if (last !== undefined) next = last.fetchIndex + 1;
-    if (rows.length < STEP) break;
+    // An empty step still says where the next read starts: the caller always hears back once.
+    if (rows.length > 0 || next === fromIndex) yield { products, missing, next };
+    if (rows.length < READ_STEP) return;
+  }
+}
+
+/** All of the snapshot's products from `fromIndex` on, in one answer. */
+export async function readSavedProducts(
+  db: StoreScanDb,
+  snapshotId: string,
+  fromIndex: number,
+): Promise<SavedStep> {
+  const products: SavedProduct[] = [];
+  let missing = 0;
+  let next = fromIndex;
+  for await (const step of readSavedSteps(db, snapshotId, fromIndex)) {
+    products.push(...step.products);
+    missing += step.missing;
+    next = step.next;
   }
   return { products, missing, next };
 }

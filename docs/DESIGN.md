@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.25 · **Date:** 2026-12-16 · **Implements:** SRS v1.24
+**Version:** 1.26 · **Date:** 2026-12-21 · **Implements:** SRS v1.25
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D76 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 on 2026-12-21). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -13,7 +13,8 @@ V193–V198 (`docs/qa/m1-acceptance.md`), the trace-check fixes before M1's side
 V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V203–V207, M2 slice A in V208–V221, M2 slice B in V222–V230, slice B's live check in V231–V233
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
 check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, its live check in V266–V269
-(`docs/qa/m2-collections-live.md`), and M2 slice E1's product list in V270–V277.
+(`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, and M2 slice E2's
+thumbnails, "Formatted" and collection filter in V278–V285.
 
 ---
 
@@ -442,6 +443,7 @@ cancelled`. Every final state comes with a report (P2).
 | `enrich` (barcodes) | F5 | yes | yes, within 24 h | no |
 | `verify` (sitemap check) | F5 step 7 | no | re-run | no |
 | `collections-list` / `collection` | F6 | no / yes | yes, within 24 h | no |
+| `membership` | F6 step 4 | yes | yes, within 24 h | no |
 | `bestsellers` | F7b | no | re-run | no |
 | `export` | F8 | yes (CPU) | restart | no |
 | `product-images` | F9 | yes | yes, by finished part | no |
@@ -465,9 +467,21 @@ cancelled`. Every final state comes with a report (P2).
   runner for every type, which picks the load by `job.type`, so Resume, Pause and Cancel work
   without knowing which kind of job it is.
 - **Each `collection` job confirms its currency** with its own `/cart.js` (SRS F5 step 0): one
-  request per load, as the live check measured (V268). Slice E2's run over every collection asks
-  once, at its start, and pins that currency for all of them (SRS F6 step 4, R276) — which also
-  keeps the run from pausing on `/cart.js` when the tab leaves the store (SRS F1, D56).
+  request per load, as the live check measured (V268).
+- **A `membership` job reads which products each collection holds** (D77, V278; SRS F6 step 4):
+  the collection list again, as a `collections-list` job does — the same load, extended
+  (`app/membership.ts` builds on `app/collections.ts`) — then each collection's
+  `products.json` pages in list order, keeping only the products' ids. It copies no product data,
+  so it asks for **no `/cart.js`** (SRS R282) and needs no tab. Its cost is one request per 250
+  products the store reports in each collection, at least one each; above 50 it asks first, in
+  collections (SRS F6 request rules). Its cursor (`core/catalog/membership.ts`) holds the
+  collection reached, the page, the page's first position, the failed pages, and the counts the
+  report needs. Paging, per collection: a 404 on page 1 is "not published"; any other failed
+  first page is a gap, and two collections in a row failing that way stop the run
+  (`pages-failing`); a later failed page is skipped once, and two in a row end the collection with
+  a gap; a short page ends it; a page that adds nothing new (`ignored-paging`) or page 100 still
+  full (`page-cap`) ends it with a gap. A changed format turns the collection reader off (§6.4) and
+  stops the run; a store that stops answering (S6) stops it too, as `completed_with_gaps`.
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -605,6 +619,7 @@ these same limits (§9.8).
   | 200 + JSON of another shape (e.g. `{"errors": …}`, or no `products` array) | "unexpected answer" — retried once, then reported as a failed page. **Never read as "0 results".** GraphQL's own error codes are read first (§6.3). |
   | 200 + HTML | Password page → S5; challenge page → S6; anything else → "unexpected page" (retried, then reported). **Never "0 results".** |
   | 200 + HTML, when HTML was asked for (`expect: "html"`, §6.1 `pageHtml`) | ok — the page's text, with `powered-by`. A password page or a challenge still wins (V180). |
+  | 200 + `image/…` with a body, when an image was asked for (`expect: "image"`, §9.8) | ok — the bytes (at most 20 MB) and their type. Anything else is an "unexpected answer"; HTML is still read for a password page or a challenge (V281) |
   | 200 + XML (`application/xml`, `text/xml`), when a sitemap was asked for (`expect: "xml"`, §6.6) | ok — the text, parsed in the panel (§6.5). XML where JSON was asked for, or JSON where a sitemap was, is an "unexpected answer"; HTML is a password page or an "unexpected page", as above (V240) |
   | 401 | S5 (a redirect to `/password` can't be seen: §5.5) |
   | 403 with challenge markers | S6 |
@@ -986,7 +1001,7 @@ What we do:
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
 | `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source` |
 | `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` (`list` in v1, D75) and the record (V263) |
-| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Collection membership and collection order (F6); written from M2 slice E2, with its first user, the collection filter (F7) (V264, V272) |
+| `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Which products each collection holds, with `position` (collection order), on the collection-list snapshot of a `membership` run (F6 step 4, D77, V278) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
@@ -1033,6 +1048,15 @@ What we do:
   duplicates, warnings and why it stopped); each page's `collections` rows, the header, the store
   row and the job cursor are saved in one transaction. A resumed list reads back the ids it holds,
   so each collection is saved once.
+- **A `membership` run writes a collection list too** (D77, V278): its own collection-list
+  snapshot, then, for each page of a collection's products, that page's `memberships` rows
+  (`{snapshotId, collectionId, productId, position}`), the header — whose `membership` report
+  counts the collections listed, read, not published and not reached, the products listed, the
+  gaps and why it stopped — the store row and the job cursor, in one transaction
+  (`db/membership.ts`). A product listed twice in one collection keeps its first place; a
+  collection resumed mid-way reads back the ids it holds. The collection filter (F7) reads the
+  newest list snapshot whose report says the run is over (`done`), and its rows only when that
+  snapshot changes (`panel/membership.ts`).
 - **A record is always written together with its reference** (V41): the writer `put`s the record
   (same content, same key — harmless if it exists) in the same transaction as its
   `snapshotProducts` row, and never relies on an earlier "already stored" check. IndexedDB runs
@@ -1445,33 +1469,50 @@ writes it once and the manifest points to it (F9).
 ### 9.8 Thumbnails and previews in the panel (F7, F10)
 
 - Rendered only for rows on screen (the virtualized list decides), as
-  `<img loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer">`, so they load
-  without cookies or a referrer (P9).
+  `<img loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer">` — or from bytes the
+  panel read itself (below) — so they load without cookies or a referrer (P9).
 - **Through a queue, not straight to the network** (V65): the browser loads `<img>` itself,
   outside the request limiter (§5.4). Scrolling fast through 25,000 products would otherwise fire
-  hundreds of requests, and a store's "slow down" answer would go unseen. So:
-  - a thumbnail's `src` is set only once scrolling has paused (about 150 ms);
-  - at most as many thumbnails load at once as the host's limiter allows (§5.4), and a host that
-    is waiting after a 429 or stopped (S6) loads none;
-  - rows that leave the screen before their turn are dropped from the queue;
+  hundreds of requests, and a store's "slow down" answer would go unseen. So
+  (`core/images/queue.ts`, one queue per panel page, V281):
+  - a thumbnail's `src` is set only once scrolling has paused (150 ms, `IMAGE_SCROLL_QUIET_MS`);
+  - at most as many images load at once from a host as its limiter's target (§5.4) — the store's
+    own limiter for its address, the Shopify CDN limiter for `cdn.shopify.com`, one at a time
+    until it is read — and a host that is waiting after a 429 or stopped (S6) loads none;
+  - rows that leave the screen before their turn are dropped from the queue; a turn ends when
+    the image loads, fails or leaves the screen;
+  - a load from the CDN counts as a success for its limiter (+1 after 20 in a row); the store's
+    limiter counts the panel's own reads itself;
   - an image that fails shows a placeholder.
-- **F7 thumbnails:** Shopify CDN images at a small size (the size option is confirmed in the store
-  matrix, F7); if the small size fails, the original URL. Built in M2 slice E2, with the detail
-  view's gallery (V272).
+- **F7 thumbnails and the gallery** (built in M2 slice E2, V281): 96 pixels wide in the list,
+  480 in the detail view's gallery, which shows the first 12 images and a "Show all N images"
+  button. A Shopify image address — `cdn.shopify.com`, or the store's own `/cdn/shop/…` — is asked
+  for with `width=N`, and without the `height` and `crop` it may carry; the original address if
+  that fails. `[confirm in the store matrix]` that both hosts honour `width` (SRS F7); a host that
+  ignores it still sends the image, only larger. An address that isn't `http:` or `https:`, or
+  carries a user name or password, is never loaded.
 - **F10 previews:** only images the page itself already loaded (F10, B8).
 - **Never a plain `<img>` for a remote address** (spike 17, V122). An extension page counts as
   the top-level site and Chrome's third-party-cookie blocking never applies to it, so a plain
   `<img>` sends the user's `SameSite=None` cookies — and every cookie, `Strict` included, once we
-  have access to that site. So, in order:
-  1. `crossorigin="anonymous"`: no cookies; loads when the host sends CORS headers.
-     `cdn.shopify.com` does (spike 15).
-  2. If that fails and we have access to the site (lasting access, or the click's access for the
-     page's own site, §12.3): our own fetch with `credentials: "omit"` through the host's limiter
-     (§5.4), shown from a `blob:` URL that is released when the row leaves the screen.
-  3. Otherwise a placeholder: "preview not available".
+  have access to that site. **`crossorigin="anonymous"` doesn't stop that either:** with the
+  click's access to the store, Chrome sent the store's cookie with it (end-to-end test,
+  2026-12-21, V280; it also showed the image without CORS headers). So the way depends on the
+  host (`imageWay`, `core/shopify/images.ts`):
+  1. **`cdn.shopify.com`** (over `https:`): `<img crossorigin="anonymous"
+     referrerpolicy="no-referrer">`. We never have access to the CDN, so no cookies; it sends
+     CORS headers (spike 15).
+  2. **The store's own address:** never an `<img>`. The panel reads it itself — `credentials:
+     "omit"`, no referrer, through the store's limiter (§5.4, `expect: "image"`), the small size
+     and then the original — while it has access to the store (the click's, or lasting access,
+     §12.3), and shows the bytes from a `blob:` URL released when the row leaves the screen
+     (`panel/images.ts`).
+  3. **Anything else** — another host (SRS B8 allows only the store and the CDN), a failure, or a
+     store picture once the access has ended: a placeholder, "Preview not available" (hidden from
+     screen readers where the image has no alt text, as in the list's rows).
 - A lint rule (`no-restricted-syntax`) refuses any `<img>` in panel code without a
-  `crossOrigin` attribute, and the end-to-end privacy test (§13.5) checks that no preview request
-  carries a cookie.
+  `crossOrigin` or a `referrerPolicy` attribute, and the end-to-end tests (§13.5) check that no
+  picture request carries a cookie or a referrer, with one set on the store's page first.
 
 ## 10. Screenshots (F12)
 
@@ -1644,23 +1685,34 @@ All of this code lives in `panel/dom/` (D28).
     one line break, spaces are collapsed and blank lines are dropped;
   - the result is shown as text in a scrollable region the keyboard can reach. A browser test and
     an end-to-end test check that an outside image named in a description is never requested.
-- **Descriptions (F7 "Formatted", built in M2 slice E2, V272):**
-  - DOMPurify, HTML profile, without forms.
-  - Shown in an `<iframe sandbox srcdoc="…">` with **no** sandbox permissions (no scripts, no same
-    origin, no navigation) and `referrerpolicy="no-referrer"`.
-  - The frame carries its own policy:
-    `default-src 'none'; img-src https://cdn.shopify.com https://<store host> blob:; style-src 'unsafe-inline'`.
-  - A DOMPurify hook replaces every other image with the label "external image blocked" (F7), and
-    gives allowed images `crossorigin="anonymous"` so they load without cookies (P9).
-    `cdn.shopify.com` sends `Access-Control-Allow-Origin: *` (spike 15, V128).
-  - **If an image host sends no CORS headers** (the store's own `/cdn/shop/…` address is checked
-    on the matrix stores), we fetch those images ourselves and show them from
-    `blob:` addresses. The sandboxed frame has no origin, and Chrome may refuse it a `blob:`
-    address the panel created `[confirm in M2]`. If so, the images are shown as `data:`
-    addresses instead, and the frame's policy allows `data:` for images only.
-  - `<store host>` in the policy comes from the connected address through `URL` (`.host`), never
-    from store data, so nothing from the store can change the policy's text.
-  - Two layers: if the hook misses something, the frame's policy still blocks the load.
+- **Descriptions (F7 "Formatted", built in M2 slice E2, V279, V282):** `cleanDescription`
+  (`panel/dom/sanitize.ts`), then `describedDocument`, shown by `showInFrame`.
+  - DOMPurify, HTML profile, with these left out: form controls, media (`audio`, `video`,
+    `picture`, `source`, `track`), `iframe`, `frame`, `object`, `embed`, `link`, `meta`, `base`,
+    `style`, `svg` and `math`; the attributes `srcset`, `sizes`, `background`, `poster`,
+    `longdesc`, `usemap`, `action`, `formaction`, `ping`, `target`, and every `data-` attribute.
+  - A DOMPurify hook takes every `href` off — nothing in the frame may navigate anyway — and drops
+    an inline `style` that could name an address (`url`, `image`, `src`, `@`, or a `\` escape).
+  - Images, by the same hosts as §9.8:
+    - `cdn.shopify.com`: kept, with `crossorigin="anonymous"`, `referrerpolicy="no-referrer"` and
+      `loading="lazy"`;
+    - **the store's own address:** read by the panel — `credentials: "omit"`, through the store's
+      limiter, at most 30 per description and 5 MB each, while it has access — and put into the
+      frame as a `data:` address. Until then the image is a label ("reading the image…"), and one
+      that can't be read stays one ("image not available");
+    - anything else becomes the label "external image blocked", with its alt text (F7), and the
+      panel's note says how many were blocked.
+  - Shown in an `<iframe sandbox="" srcdoc="…">` with **no** sandbox permissions (no scripts, no
+    same origin, no navigation) and `referrerpolicy="no-referrer"`. `showInFrame` refuses a frame
+    whose `sandbox` isn't empty, and `srcdoc` is set only there — a lint rule refuses it, and
+    `dangerouslySetInnerHTML`, anywhere else.
+  - The frame carries its own policy, first in its `<head>`:
+    `default-src 'none'; img-src https://cdn.shopify.com data:; style-src 'unsafe-inline'`. The
+    store's host isn't in it: a frame with no origin may not show a `blob:` address the panel made
+    (measured in Chromium, V279), so the store's images arrive as `data:` addresses and the frame
+    never asks the store for anything.
+  - Two layers: after the hook, a second pass removes any image whose address is neither the CDN
+    nor a `data:` image; and if both miss something, the frame's policy still blocks the load.
 - **SVG files (F10):**
   - **Refused before parsing** if it declares entities (`<!ENTITY` in a `<!DOCTYPE>`): entities can
     expand massively ("billion laughs") and serve no purpose in an image. Listed as "SVG refused:
@@ -1970,6 +2022,12 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   available to buy, created and published days across the year, some with two variants, an
   accented title ("Café shirt") and one description naming an outside image that must never load.
   All of it is made up.
+- **Pictures** (V284): products 1–4 have one each — on the store's own `/cdn/shop/files/` with
+  CORS headers, without them, refused to a request that asks for images first (`Accept:
+  image/…`, as a hotlink guard would; over `http:` Chrome sends no `Sec-Fetch-Dest` to tell
+  them apart), and on a host that never answers. "Café shirt"'s description also names a picture
+  on the store's own address. The server records each picture request's `Cookie` and `Referer`,
+  but not the store page's own theme files under `/cdn/shop/t/`.
 - **Profile tests** (V183): the server also answers `/` with a store home page that sets
   Shopify's object as a store writes it (JSON values), records those requests too, and can hold a
   host's `/meta.json` answers (`hold(host)`) so a test sees the saved profile while the check
@@ -2178,8 +2236,13 @@ same rules as the catalog load's, plus:
   next frame, not memory. Search 2–5 ms; three filters with a price sort 3 ms; discount sort 6 ms;
   title sort 44 ms (the slowest); the filter choices 11 ms; building the rows 159 ms, once.
   Reading the 25,000 saved products from IndexedDB took 2.3 s, shown as "Reading saved
-  products…", so the rows read stay in memory (D76), and slice E2 lets the first read fill the
-  list 1,000 products at a time. The measurement above still decides B8.
+  products…", so the rows read stay in memory (D76). Since slice E2 the first read fills the list
+  1,000 products at a time ("Reading the saved products… N listed so far."), so it can be used
+  before the read ends (V283). The measurement above still decides B8.
+- **Checked on every test run since M2 slice E2** (V283): a browser test times a search, three
+  filters with the collection filter, a price sort, the collection counts and the filter choices
+  together over 25,000 made-up products in 300 collections — the middle of three runs must be under
+  100 ms (SRS F7 acceptance). It times the list's code, not input to the next frame.
 - **When:** at M2 and every milestone after. Results — with date, machine and Chrome version — go
   into `docs/perf.md`. B8 calls these goals, not promises: a miss is recorded and discussed, never
   hidden, and doesn't fail the build.
@@ -2192,8 +2255,9 @@ same rules as the catalog load's, plus:
   button with no name to show the check still fails when it should (`tests/e2e/accessibility.spec.ts`).
 - **What axe can't check** goes to a manual QA script, `docs/qa/keyboard.md`: every flow done with
   the keyboard only; focus always visible; progress announced by a screen reader (`aria-live`).
-  Started in M2 slice E1 with F7's steps; each flow adds its steps as it's built, and M1's views
-  are still to be added (V277).
+  Started in M2 slice E1 with F7's steps; slice E2 added the gallery, "Formatted" and the collection
+  filter (V285); each flow adds its steps as it's built, and M1's views are still to be added
+  (V277).
 - axe-core is a development tool only and never ships (§2).
 
 ### 13.10 Manual QA scripts
@@ -2454,6 +2518,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D74 | A single collection's load is a snapshot of its own (`kind: "collection"`), compared only with the same collection; it never adds to or changes a catalog snapshot. Its products share records with every other snapshot (D18) | A partial set added to a full catalog makes its "complete" untrue, and a collection's order belongs to the collection; shared records keep the cost to one row per product. The store's count can't stand in for a load: live, it was too high for 3 of 6 collections and never too low (`docs/qa/m2-collections-live.md`, V267) | Merging into the newest catalog snapshot (changes a finished snapshot, mixes times and sources); membership rows only (no product data without a full catalog load first, which F6 says isn't needed) | Agreed 2026-12-15 (M2 slice D, SRS R271) |
 | D75 | In v1 a store's collections come from `collections.json` alone; collections named only by a menu link or `sitemap_collections_N.xml` aren't looked for. Reopened if a store shows a collection only there | In the live check (2026-12-15) each store's collections sitemap named exactly the collections of its list (14 of 14, 7 of 7), and the list matched the store's own count; each discovery path costs requests and code for collections no store has shown | Building menu and sitemap discovery now (nothing seen to find); measuring more stores first (offered, not chosen) | Agreed 2026-12-15 (M2 slice D live check, SRS R275) |
 | D76 | The product selection, the list's view (search, filters, sort, filters unfolded, open product, scroll) and the list rows already read are kept in the panel page's memory, per store, while it is open; nothing is written to disk. Rows are kept for the last 3 stores used | Switching to another tab and back re-reads the page and rebuilds the store's view (F1), which wiped the list (found by the accessibility check, which opens a tab); reading 25,000 saved products again took 2.3 s each time. SRS F7 asks the selection to survive filter changes and rescans, not a closed panel | Component state only (lost on every tab switch); an IndexedDB table (survives a closed panel, but adds a table, a schema change and saved choices of products that may have gone from the store) | Agreed 2026-12-16 (M2 slice E1, SRS R277) |
+| D77 | F6 step 4's product → collections map is **membership rows only**: a `membership` job reads the collection list again, then each collection's products, and saves which products each holds, in collection order, on its own collection-list snapshot — no product data. What uses it (the collection filter and "Collection order", later export by collection) works over the loaded catalog, and counts what a collection lists that isn't loaded | The filter and the order need only ids and positions; copying every collection's products would write a second, partial copy of the catalog and need a `/cart.js` for its currency (R276), and a store with 300 collections would cost the same requests either way. Without product data the run needs no currency and no tab (D56) | A collection snapshot per collection (D74) for every collection (the same requests, many snapshots, a currency each); filling the map from F5's load (`products.json` doesn't say which collections a product is in) | Agreed 2026-12-21 (M2 slice E2, SRS R282) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2838,3 +2903,11 @@ R numbers.
 | V275 | M2 slice E1: the panel's collections note still said menus and the sitemap "aren't read yet", though D75 settles that v1 reads the list alone | The note says the list holds only the collections the store lists, not those linked only from its menus or sitemap. |
 | V276 | M2 slice E1: the end-to-end store's 42 products were all the same, so nothing could test a filter | §13.2: what the products vary in. |
 | V277 | M2 slice E1: §13.9 named `docs/qa/keyboard.md`, which didn't exist | The script, with F7's steps; §13.9 says the rest is still to add. |
+| V278 | M2 slice E2: how the product → collections map is read and kept wasn't decided, and V268 planned a `/cart.js` for a run that copies no prices | D77; §5.1: the `membership` job (heavy, resumed within 24 h, no tab) and its paging rules; §7.2: its rows (`position`) and the header's `membership` report. No `/cart.js` (SRS R282). |
+| V279 | M2 slice E2: §11.3 asked whether a frame with no permissions may show a `blob:` address the panel made `[confirm in M2]` | Measured in Chromium (browser test): it may not; a `data:` address shows. The store's images go into the frame as `data:` addresses, and the store's host left the frame's policy. |
+| V280 | M2 slice E2: §9.8 relied on `crossorigin="anonymous"` to keep cookies off, but with the click's access Chrome sent the store's cookie with it, and showed the image without CORS headers (end-to-end test, 2026-12-21) | §9.8: only `cdn.shopify.com` is an `<img>`; the store's own pictures are read by the panel and shown from their bytes; anything else is a placeholder (SRS R284, R285). The lint rule also asks for `referrerPolicy`. |
+| V281 | M2 slice E2: the image queue, the image sizes and an image answer had no rules beyond §9.8's outline | §9.8: the queue as built (`core/images/queue.ts`), the limiters it follows, 96 and 480 pixels by `width`, the gallery's first 12; §5.4: `expect: "image"` (at most 20 MB). Whether both Shopify hosts honour `width` is still to confirm in the store matrix. |
+| V282 | M2 slice E2: §11.3's "Formatted" named DOMPurify's profile and one hook, not what each removes | §11.3: the tags and attributes left out, links taken off, styles that could name an address dropped, the image labels, the second pass, and the one place `srcdoc` is set. |
+| V283 | M2 slice E2: F7's "within 100 ms" had no check that runs, and the first read of 25,000 saved products showed nothing for 2.3 s | §13.8: a browser test times the list's code over 25,000 products on every run; the first read fills the list 1,000 at a time. |
+| V284 | M2 slice E2: the end-to-end store had no pictures | §13.2: four, one per way a picture can answer, and one in a description; picture requests recorded with their cookie and referrer. |
+| V285 | M2 slice E2: the keyboard script had no steps for the gallery, "Formatted" or the collection filter | `docs/qa/keyboard.md`: steps 12–16. |

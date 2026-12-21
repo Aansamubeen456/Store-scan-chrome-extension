@@ -35,6 +35,8 @@ export interface BrowseItem {
   availability: Availability;
   variantCount: number;
   imageCount: number;
+  /** The first image's address as the store wrote it: the row's thumbnail (§9.8). */
+  thumb: string | null;
   /** The store's own date (`YYYY-MM-DD` as written), for the date filters. */
   createdDay: string | null;
   publishedDay: string | null;
@@ -83,6 +85,7 @@ export function toBrowseItem(
     availability: productAvailability(product),
     variantCount: product.variants.length,
     imageCount: product.images.length,
+    thumb: product.images[0]?.src ?? null,
     createdDay: dayOf(product.createdAt),
     publishedDay: dayOf(product.publishedAt),
     createdAt: momentOf(product.createdAt),
@@ -92,7 +95,15 @@ export function toBrowseItem(
   };
 }
 
+/**
+ * Which products each collection holds, and where in its order (F6 step 4, D77): collection id →
+ * product id → position from 0. Read from the store's newest membership run.
+ */
+export type Membership = ReadonlyMap<string, ReadonlyMap<string, number>>;
+
 export interface BrowseFilters {
+  /** A collection's id (F7, from the membership run); null = any. */
+  collection: string | null;
   /** Exact values; null = any. */
   vendor: string | null;
   productType: string | null;
@@ -115,6 +126,7 @@ export interface BrowseFilters {
 }
 
 export const NO_FILTERS: BrowseFilters = {
+  collection: null,
   vendor: null,
   productType: null,
   tag: null,
@@ -144,7 +156,18 @@ function dayWithin(day: string | null, from: string, to: string): boolean {
   return (from === '' || day >= from) && (to === '' || day <= to);
 }
 
-export function matchesFilters(item: BrowseItem, filters: BrowseFilters): boolean {
+/**
+ * `membership`: needed by the collection filter; without it — none read yet, or its run deleted —
+ * a chosen collection matches nothing.
+ */
+export function matchesFilters(
+  item: BrowseItem,
+  filters: BrowseFilters,
+  membership: Membership | null = null,
+): boolean {
+  if (filters.collection !== null && membership?.get(filters.collection)?.has(item.id) !== true) {
+    return false;
+  }
   if (filters.vendor !== null && item.vendor !== filters.vendor) return false;
   if (filters.productType !== null && item.productType !== filters.productType) return false;
   if (filters.tag !== null && !item.tags.includes(filters.tag)) return false;
@@ -176,6 +199,8 @@ export function matchesFilters(item: BrowseItem, filters: BrowseFilters): boolea
 
 export const SORTS = [
   'store',
+  /** The chosen collection's own order (F6 step 2): offered only when a collection is chosen. */
+  'collection',
   'created-new',
   'created-old',
   'published-new',
@@ -202,10 +227,22 @@ function byValue<T>(a: T | null, b: T | null, compare: (x: T, y: T) => number): 
 const up = (x: number, y: number) => x - y;
 const down = (x: number, y: number) => y - x;
 
-function compareItems(a: BrowseItem, b: BrowseItem, sort: BrowseSort): number {
+function compareItems(
+  a: BrowseItem,
+  b: BrowseItem,
+  sort: BrowseSort,
+  positions: ReadonlyMap<string, number> | null,
+): number {
   let order: number | null = null;
   switch (sort) {
     case 'store':
+      break;
+    case 'collection':
+      // Without a chosen collection there is no collection order: store order.
+      order =
+        positions === null
+          ? null
+          : byValue(positions.get(a.id) ?? null, positions.get(b.id) ?? null, up);
       break;
     case 'created-new':
       order = byValue(a.createdAt, b.createdAt, down);
@@ -246,14 +283,40 @@ export function browse(
   query: string,
   filters: BrowseFilters,
   sort: BrowseSort,
+  membership: Membership | null = null,
 ): BrowseItem[] {
   const words = queryWords(query);
   const shown = items.filter(
-    (item) => matchesWords(item.search, words) && matchesFilters(item, filters),
+    (item) => matchesWords(item.search, words) && matchesFilters(item, filters, membership),
   );
+  const positions =
+    filters.collection === null ? null : (membership?.get(filters.collection) ?? null);
   return sort === 'store'
     ? shown.sort((a, b) => a.fetchIndex - b.fetchIndex)
-    : shown.sort((a, b) => compareItems(a, b, sort));
+    : shown.sort((a, b) => compareItems(a, b, sort, positions));
+}
+
+/**
+ * For the collection filter: how many of the loaded products each collection holds, and how many
+ * products the collections list that the loaded product list doesn't hold (F7, D77) — added or
+ * published since, or listed only in a collection.
+ */
+export function membershipCounts(
+  items: readonly BrowseItem[],
+  membership: Membership,
+): { counts: Map<string, number>; notLoaded: number } {
+  const loaded = new Set(items.map((item) => item.id));
+  const counts = new Map<string, number>();
+  const missing = new Set<string>();
+  for (const [collectionId, members] of membership) {
+    let count = 0;
+    for (const productId of members.keys()) {
+      if (loaded.has(productId)) count += 1;
+      else missing.add(productId);
+    }
+    counts.set(collectionId, count);
+  }
+  return { counts, notLoaded: missing.size };
 }
 
 /** The values the vendor, type and tag filters offer, each with its product count, A to Z. */

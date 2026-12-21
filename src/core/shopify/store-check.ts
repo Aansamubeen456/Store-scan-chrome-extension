@@ -70,7 +70,9 @@ export function checkStore(reading: ShopifyReading, path: string, outcome: Outco
     case 'unexpected-page':
     case 'html':
     case 'xml':
-      // `html` and `xml` only answer page and sitemap requests; `/meta.json` asks for JSON.
+    case 'image':
+      // `html`, `xml` and `image` only answer page, sitemap and image requests; `/meta.json`
+      // asks for JSON.
       return missing('unexpected-page');
     case 'password':
       return { state: 'password' };

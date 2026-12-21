@@ -10,6 +10,8 @@ export type JobType =
   | 'verify'
   | 'collections-list'
   | 'collection'
+  /** Which products each collection holds (F6 step 4; D77). */
+  | 'membership'
   | 'bestsellers'
   | 'export'
   | 'product-images'
@@ -45,6 +47,7 @@ export const JOB_KINDS: Readonly<Record<JobType, JobKind>> = {
   verify: { heavy: false, resume: 're-run', needsTab: 'no' },
   'collections-list': { heavy: false, resume: 'window', needsTab: 'no' },
   collection: { heavy: true, resume: 'window', needsTab: 'no' },
+  membership: { heavy: true, resume: 'window', needsTab: 'no' },
   bestsellers: { heavy: false, resume: 're-run', needsTab: 'no' },
   export: { heavy: true, resume: 'restart', needsTab: 'no' },
   'product-images': { heavy: true, resume: 'by-part', needsTab: 'no' },
@@ -65,6 +68,7 @@ export const CURSOR_VERSIONS: Readonly<Record<JobType, number>> = {
   verify: 1,
   'collections-list': 1,
   collection: 1,
+  membership: 1,
   bestsellers: 1,
   export: 1,
   'product-images': 1,

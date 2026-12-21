@@ -3,6 +3,7 @@
 import type { DBSchema } from 'idb';
 import type { CollectionRef, CollectionsListReport } from '../core/catalog/collections';
 import type { CatalogReport } from '../core/catalog/load';
+import type { MembershipReport } from '../core/catalog/membership';
 import type { ProductRecord, ProductSource } from '../core/catalog/record';
 import type { FingerprintList } from '../core/fingerprints/list';
 import type { JobRecord } from '../core/jobs/job';
@@ -126,6 +127,11 @@ export interface CollectionListSnapshotRow {
   pinned: 0 | 1;
   deleteAfter?: number;
   report: CollectionsListReport;
+  /**
+   * Written by a `membership` run (F6 step 4, D77): its snapshot also holds which products each
+   * collection lists, as `memberships` rows. Absent on a plain list load's snapshot.
+   */
+  membership?: MembershipReport;
 }
 
 /** A collection of a list snapshot (SRS B10 Collection), in the store's list order. */
@@ -136,6 +142,18 @@ export interface CollectionRow {
   /** How it was found (F6): from `collections.json` here; menus and sitemaps aren't read yet. */
   foundVia: 'list';
   record: CollectionRecord;
+}
+
+/**
+ * A product a collection lists (SRS F6 step 4, F7): keyed by the membership run's list snapshot.
+ * Only ids and the collection's order: the product's data is the catalog's (D77).
+ */
+export interface MembershipRow {
+  snapshotId: string;
+  collectionId: string;
+  productId: string;
+  /** Its place in the collection's order, from 0: "Collection order" (F6 step 2). */
+  position: number;
 }
 
 /** One product's content, stored once however many snapshots hold it (D18, D43). */
@@ -183,7 +201,7 @@ export interface StoreScanDB extends DBSchema {
   collections: { key: [string, string]; value: CollectionRow };
   memberships: {
     key: [string, string, string];
-    value: LaterRow;
+    value: MembershipRow;
     indexes: { snapshotProduct: [string, string] };
   };
   jobs: {

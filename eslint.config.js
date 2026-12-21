@@ -50,6 +50,9 @@ const NO_CHROME = {
 const RAW_HTML =
   'Raw-HTML sinks are banned outside the sanitiser in src/panel/dom (docs/DESIGN.md §11.2).';
 
+const PLAIN_IMG =
+  'A store image loads without cookies or a referrer: give <img> crossOrigin and referrerPolicy (docs/DESIGN.md §9.8).';
+
 export default defineConfig([
   {
     ignores: [
@@ -98,6 +101,16 @@ export default defineConfig([
           selector:
             "CallExpression[callee.property.name='setAttribute'][arguments.0.value='srcdoc']",
           message: RAW_HTML,
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name='img']:not(:has(JSXAttribute[name.name='crossOrigin']))",
+          message: PLAIN_IMG,
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name='img']:not(:has(JSXAttribute[name.name='referrerPolicy']))",
+          message: PLAIN_IMG,
         },
       ],
     },

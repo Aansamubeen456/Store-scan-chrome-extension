@@ -19,6 +19,7 @@ export const readerOf = (job: JobRecord): FallbackReader | undefined =>
 
 function jobLabel(job: JobRecord): string {
   if (job.type === 'collections-list') return STRINGS.jobs.collectionsList;
+  if (job.type === 'membership') return STRINGS.jobs.membership;
   const scope = readCatalogScope(job.scope);
   if (job.type === 'collection') {
     const collection = scope?.collection;
@@ -44,6 +45,8 @@ function askText(ask: FallbackAsk): string {
       return STRINGS.catalog.ask.files(ask.requests ?? 0);
     case 'products':
       return STRINGS.catalog.ask.products(ask.requests ?? 0, minutes);
+    case 'collections':
+      return STRINGS.catalog.ask.collections(ask.requests ?? 0, ask.collections ?? 0, minutes);
   }
 }
 

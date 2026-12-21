@@ -1,10 +1,11 @@
 // The latest load's products as list rows (SRS F7), read from IndexedDB once and then only what a
-// running load adds (docs/DESIGN.md §7.2). Reads run one after another, so no row is lost or read
-// twice. The rows of the last few stores stay in memory while the panel is open: switching to
+// running load adds (docs/DESIGN.md §7.2). The first read fills the list 1,000 products at a time,
+// so a large store's list starts at once (§13.8). Reads run one after another, so no row is lost
+// or read twice. The rows of the last few stores stay in memory while the panel is open: switching to
 // another tab and back rebuilds the store's view (F1), and reading 25,000 saved products again
 // would take seconds (2.3 s measured in Chromium, 2026-12-15).
 import { useEffect, useRef, useState } from 'react';
-import { readBrowseItems } from '../app/browse';
+import { readBrowseSteps } from '../app/browse';
 import type { BrowseItem } from '../core/model/browse';
 import type { StoreScanDb } from '../db/open';
 import type { CatalogSnapshotRow } from '../db/schema';
@@ -46,19 +47,23 @@ export function useBrowseRows(db: StoreScanDb, snapshot: CatalogSnapshotRow): Br
 
   useEffect(() => {
     chain.current = chain.current.then(async () => {
-      const before = latest.current;
       try {
-        const more = await readBrowseItems(db, id, before.next);
-        latest.current = {
-          snapshotId: id,
-          items: more.items.length === 0 ? before.items : before.items.concat(more.items),
-          missing: before.missing + more.missing,
-          next: more.next,
-          state: 'ready',
-        };
+        for await (const more of readBrowseSteps(db, id, latest.current.next)) {
+          const before = latest.current;
+          latest.current = {
+            snapshotId: id,
+            items: more.items.length === 0 ? before.items : before.items.concat(more.items),
+            missing: before.missing + more.missing,
+            next: more.next,
+            state: before.state,
+          };
+          // Each step is shown while the next is read; the last one leaves the list "ready".
+          setRows(latest.current);
+        }
+        latest.current = { ...latest.current, state: 'ready' };
         keep(storeKey, latest.current);
       } catch {
-        latest.current = { ...before, state: 'failed' };
+        latest.current = { ...latest.current, state: 'failed' };
       }
       setRows(latest.current);
     });

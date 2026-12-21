@@ -255,6 +255,10 @@ export const STRINGS = {
             ? ''
             : ` — up to about ${minutes.toLocaleString()} min at the pace so far`
         }.`,
+      collections: (requests: number, collections: number, minutes: number | null): string =>
+        `Reading which products each collection holds needs about ${requests.toLocaleString()} more requests for ${collections.toLocaleString()} collections — one for every 250 products in each, as the store counts them${
+          minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`
+        }.`,
       continue: 'Continue',
     },
   },
@@ -304,10 +308,39 @@ export const STRINGS = {
     noProducts: 'This collection lists no products.',
     allIsCatalog:
       'On Shopify, “all” usually stands for every product: loading the product list above is the complete way to read it.',
+    membership: 'Read which products each collection holds',
+    membershipBusy: 'Reading which products each collection holds…',
+    membershipHint:
+      'Reads the collection list again, then every collection’s products: one request for every 250 products in each. It asks first when that needs more than 50 requests. The product list’s collection filter uses it.',
+    membershipHeading: 'Which products each collection holds',
+    membershipRead: (read: number, collections: number): string =>
+      read === collections
+        ? `Every collection’s products were read (${collections.toLocaleString()}).`
+        : `${read.toLocaleString()} of ${collections.toLocaleString()} collections’ products were read in full.`,
+    membershipMembers: (n: number): string =>
+      n === 1
+        ? '1 product listed in a collection.'
+        : `${n.toLocaleString()} products listed in collections, counted once per collection.`,
+    membershipNotPublished: (n: number): string =>
+      n === 1
+        ? '1 collection isn’t published to the online store: it lists no products to visitors.'
+        : `${n.toLocaleString()} collections aren’t published to the online store: they list no products to visitors.`,
+    membershipGaps: (handles: string[]): string =>
+      `Not read in full: ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ` and ${(handles.length - 10).toLocaleString()} more` : ''}.`,
+    membershipNotReached: (n: number): string =>
+      `${n.toLocaleString()} collections weren’t reached: the run stopped first.`,
+    membershipStop: {
+      'stopped-by-store':
+        'The store stopped the run (a password page or bot protection). What was read is kept.',
+      'format-changed': 'Shopify’s answer for a collection’s products changed; the run stopped.',
+      'pages-failing': 'The store stopped serving its collections’ products; the run stopped.',
+    },
   },
   browse: {
     heading: 'Browse products',
     reading: 'Reading the saved products…',
+    readingSoFar: (n: number): string =>
+      `Reading the saved products… ${n.toLocaleString()} listed so far.`,
     readFailed: 'The saved products couldn’t be read. Close and reopen the panel to try again.',
     missing: (n: number): string =>
       `${n.toLocaleString()} saved products couldn’t be read and aren’t listed.`,
@@ -325,6 +358,7 @@ export const STRINGS = {
     sort: 'Sort',
     sorts: {
       store: 'Store order',
+      collection: 'Collection order',
       'created-new': 'Newest created',
       'created-old': 'Oldest created',
       'published-new': 'Newest published',
@@ -337,6 +371,14 @@ export const STRINGS = {
     },
     filters: (on: number): string => (on === 0 ? 'Filters' : `Filters (${on.toLocaleString()} on)`),
     clearFilters: 'Clear filters',
+    collection: 'Collection',
+    collectionNone:
+      'To filter by collection, read which products each collection holds (under Collections, below).',
+    collectionAsOf: (time: string): string => `Collections as read at ${time}.`,
+    collectionNotLoaded: (n: number): string =>
+      n === 1
+        ? '1 product a collection lists isn’t in this product list.'
+        : `${n.toLocaleString()} products the collections list aren’t in this product list.`,
     any: 'Any',
     vendor: 'Vendor',
     productType: 'Product type',
@@ -363,6 +405,7 @@ export const STRINGS = {
     imagesSome: 'At least one',
     imagesSeveral: 'More than one',
     untitled: '(no title)',
+    imageUnavailable: 'Preview not available',
     money: (amount: string, currency: string | null): string =>
       currency === null ? `${amount} (currency not confirmed)` : `${currency} ${amount}`,
     priceRange: (min: string, max: string, currency: string | null): string =>
@@ -406,8 +449,24 @@ export const STRINGS = {
       description: 'Description',
       noDescription: 'No description.',
       plainText: 'Shown as plain text.',
+      formatted: 'Formatted',
+      formattedNote: (blocked: number): string =>
+        'Formatted, with no scripts or links; images only from Shopify’s image CDN and this store.' +
+        (blocked === 0
+          ? ''
+          : blocked === 1
+            ? ' 1 image from another site was blocked.'
+            : ` ${blocked.toLocaleString()} images from other sites were blocked.`),
+      formattedFrame: 'Description, formatted',
+      externalBlocked: 'external image blocked',
+      storeImageUnavailable: 'image not available',
+      storeImageReading: 'reading the image…',
       images: (n: number): string =>
-        n === 0 ? 'No images.' : `${n.toLocaleString()} images; pictures come in a later build.`,
+        n === 0 ? 'No images.' : n === 1 ? '1 image.' : `${n.toLocaleString()} images.`,
+      gallery: 'Images',
+      imageAlt: (title: string, at: number, of: number): string =>
+        `${title}, image ${at.toLocaleString()} of ${of.toLocaleString()}`,
+      showAllImages: (n: number): string => `Show all ${n.toLocaleString()} images`,
     },
   },
   jobs: {
@@ -416,6 +475,7 @@ export const STRINGS = {
     catalogGraphql: 'Product list (Storefront API)',
     catalogSitemap: 'Product list (sitemap)',
     collectionsList: 'Collection list',
+    membership: 'Which products each collection holds',
     collection: (title: string): string => `Collection: ${title}`,
     progress: (done: number, total: number | undefined, unit: string): string => {
       const what = unit === 'collections' ? 'collections' : 'products';

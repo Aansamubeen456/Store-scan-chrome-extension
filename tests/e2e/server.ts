@@ -42,11 +42,33 @@ export const FIXTURE_META = {
 /** Two digits, for the made-up dates. */
 const two = (n: number): string => String(n).padStart(2, '0');
 
+/** A 1×1 PNG: the made-up store's product pictures. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/**
+ * Pictures on the store's own `/cdn/shop/` address (DESIGN §9.8): one sent with CORS headers, one
+ * without, and one refused to an `<img>` request (as a hotlink guard would). The panel reads all
+ * three itself; none may carry the shopper's cookie.
+ */
+export const IMAGES = {
+  cors: '/cdn/shop/files/fixture-1.png',
+  noCors: '/cdn/shop/files/no-cors.png',
+  fetchOnly: '/cdn/shop/files/fetch-only.png',
+  description: '/cdn/shop/files/swatch.png',
+  /** On another host, where nothing answers (port 9): a placeholder. */
+  elsewhere: 'http://img.test:9/missing.png',
+} as const;
+
 /**
  * The made-up store's products, as `products.json` lists them: as many as `/meta.json` reports.
  * They differ in vendor, type, tags, prices, sales, availability, dates and variant count, so the
  * product list's search, filters and sorts have something to find (SRS F7). Product 6 has an
- * accented title, and a description with an outside image that plain text must never load.
+ * accented title, and a description with an outside image that must never load, and one on the
+ * store's own address. Products 1–4 have a picture each (`IMAGES`); a picture's address is written
+ * relative to the store, since the test store's port changes.
  */
 export const FIXTURE_PRODUCTS = Array.from(
   { length: FIXTURE_META.published_products_count },
@@ -68,7 +90,8 @@ export const FIXTURE_PRODUCTS = Array.from(
       handle: `fixture-product-${n + 1}`,
       body_html:
         n === 5
-          ? '<p>Made up for tests.</p><ul><li>Lawn</li><li>Cotton</li></ul><img src="https://tracker.test/pixel.gif">'
+          ? '<p>Made up for tests.</p><ul><li>Lawn</li><li>Cotton</li></ul><img src="https://tracker.test/pixel.gif">' +
+            `<img src="${IMAGES.description}" alt="Lawn swatch">`
           : '<p>Made up for tests.</p>',
       created_at: `2026-${two(1 + (n % 12))}-15T10:00:00+05:00`,
       published_at: `2026-${two(1 + (n % 12))}-16T10:00:00+05:00`,
@@ -76,7 +99,16 @@ export const FIXTURE_PRODUCTS = Array.from(
       product_type: n % 2 === 0 ? 'Shirt' : 'Scarf',
       tags: n % 5 === 0 ? ['fixture', 'summer'] : ['fixture'],
       options: [{ name: 'Size', position: 1, values: twoSizes ? ['M', 'L'] : ['M'] }],
-      images: [],
+      images:
+        n < 4
+          ? [
+              {
+                id: 6_000 + n,
+                src: [IMAGES.cors, IMAGES.noCors, IMAGES.fetchOnly, IMAGES.elsewhere][n],
+                position: 1,
+              },
+            ]
+          : [],
       variants: twoSizes
         ? [
             variant(8_000_000_000_001 + n, 'M', price),
@@ -304,8 +336,8 @@ export interface SeenRequest {
 export interface PageServer {
   url(host: string, path: string): string;
   /**
-   * Requests for `/meta.json`, the home page, the address `moved.test` points to, and the online
-   * store's `/products.json`, `/cart.js` and collections, oldest first.
+   * Requests for `/meta.json`, the home page, the address `moved.test` points to, the online
+   * store's `/products.json`, `/cart.js` and collections, and pictures, oldest first.
    */
   seen: SeenRequest[];
   /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
@@ -387,6 +419,26 @@ export async function startPageServer(): Promise<PageServer> {
     const path = address.pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
     const catalog = host === STORES.online && isCatalogPath(path);
+    // Pictures, the store's and other hosts': recorded, to check what each request carried. The
+    // store page's own theme files under `/cdn/shop/t/` are the page's, not ours: not recorded.
+    const picture =
+      path.startsWith('/cdn/shop/files/') || host === 'img.test' || host === 'tracker.test';
+    if (picture) {
+      seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
+      if (host !== STORES.online || !path.endsWith('.png')) {
+        return send(response, 'text/plain', 'Not found', 404);
+      }
+      // An `<img>` asks for images first; the panel's own read asks for anything. (Over plain
+      // http Chrome sends no `Sec-Fetch-Dest` to tell them apart.)
+      if (path === IMAGES.fetchOnly && (request.headers.accept ?? '').startsWith('image/')) {
+        return send(response, 'text/plain', 'Hotlinking refused', 403);
+      }
+      const cors: Record<string, string> =
+        path === IMAGES.noCors || path === IMAGES.fetchOnly
+          ? {}
+          : { 'access-control-allow-origin': '*' };
+      return send(response, 'image/png', PNG, 200, cors);
+    }
     const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
     if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog || hidden) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });

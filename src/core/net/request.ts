@@ -4,6 +4,7 @@
 import {
   REQUEST_STALL_MS,
   RESPONSE_HTML_MAX_BYTES,
+  RESPONSE_IMAGE_MAX_BYTES,
   RESPONSE_JSON_MAX_BYTES,
   RESPONSE_SITEMAP_MAX_BYTES,
 } from '../../shared/limits';
@@ -11,15 +12,17 @@ import {
 /**
  * What the caller expects back; it sets the size limit (§5.4). `ajax`: Shopify's Ajax `.js`
  * endpoints (`/cart.js`, `/products/{handle}.js`), JSON served as `text/javascript`. `xml`: a
- * sitemap (§6.6).
+ * sitemap (§6.6). `image`: a picture the panel shows when the browser can't load it without
+ * cookies itself (§9.8, §11.3), kept as bytes.
  */
-export type Expect = 'json' | 'ajax' | 'html' | 'xml';
+export type Expect = 'json' | 'ajax' | 'html' | 'xml' | 'image';
 
 const MAX_BYTES: Record<Expect, number> = {
   json: RESPONSE_JSON_MAX_BYTES,
   ajax: RESPONSE_JSON_MAX_BYTES,
   html: RESPONSE_HTML_MAX_BYTES,
   xml: RESPONSE_SITEMAP_MAX_BYTES,
+  image: RESPONSE_IMAGE_MAX_BYTES,
 };
 
 /**
@@ -34,7 +37,11 @@ export interface AnswerHeaders {
 }
 
 export type RawAnswer =
-  | { kind: 'answer'; status: number; headers: AnswerHeaders; body: string }
+  /**
+   * `body`: the answer as UTF-8 text. For an image, `bytes` holds it and `body` is read only when
+   * the answer is a page (a password page or a challenge, §5.4).
+   */
+  | { kind: 'answer'; status: number; headers: AnswerHeaders; body: string; bytes?: Uint8Array }
   /** `redirect: "manual"`: Chrome hides where it points (§5.5). */
   | { kind: 'redirected' }
   | { kind: 'network-error' }
@@ -110,8 +117,18 @@ export async function request(url: string, options: RequestOptions): Promise<Raw
       return { kind: 'too-large' };
     }
     progress();
-    const body = await readText(response, maxBytes, progress, own);
-    return { kind: 'answer', status: response.status, headers, body };
+    const bytes = await readBytes(response, maxBytes, progress, own);
+    if (options.expect !== 'image') {
+      return { kind: 'answer', status: response.status, headers, body: decode(bytes) };
+    }
+    const page = /^(text\/html|application\/xhtml\+xml)\b/.test(headers.contentType);
+    return {
+      kind: 'answer',
+      status: response.status,
+      headers,
+      body: page ? decode(bytes) : '',
+      bytes,
+    };
   } catch {
     return failure();
   } finally {
@@ -119,14 +136,16 @@ export async function request(url: string, options: RequestOptions): Promise<Raw
   }
 }
 
-/** Reads the body as UTF-8 text, counting bytes as they arrive (§5.4 size limits). */
-async function readText(
+const decode = (bytes: Uint8Array): string => new TextDecoder('utf-8').decode(bytes);
+
+/** Reads the body, counting bytes as they arrive (§5.4 size limits). */
+async function readBytes(
   response: Response,
   maxBytes: number,
   progress: () => void,
   own: AbortController,
-): Promise<string> {
-  if (response.body === null) return '';
+): Promise<Uint8Array> {
+  if (response.body === null) return new Uint8Array(0);
   const reader = response.body.getReader();
   // Each read also ends when our own signal fires (a stall or the size limit), whether or not the
   // body stream notices the abort itself.
@@ -137,8 +156,7 @@ async function readText(
     });
   });
   stopped.catch(() => undefined);
-  const decoder = new TextDecoder('utf-8');
-  const parts: string[] = [];
+  const parts: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
@@ -150,12 +168,17 @@ async function readText(
         throw new Error(TOO_LARGE);
       }
       progress();
-      parts.push(decoder.decode(value, { stream: true }));
+      parts.push(value);
     }
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     throw error;
   }
-  parts.push(decoder.decode());
-  return parts.join('');
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.byteLength;
+  }
+  return bytes;
 }

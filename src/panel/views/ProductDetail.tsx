@@ -1,15 +1,19 @@
-// A product's details (SRS F7 detail view): its facts, the variants table (options, price,
-// compare-at, SKU, available to buy) and tags, and the description as plain text. Store text is
-// shown as text only (F2); the description's HTML is parsed into an inert document and only its
-// text is kept (panel/dom/text.ts), so nothing in it is fetched or run.
+// A product's details (SRS F7 detail view): its facts, the gallery, the variants table (options,
+// price, compare-at, SKU, available to buy), tags and the description. Store text is shown as text
+// only (F2). The description is plain text by default — its HTML parsed into an inert document and
+// only its text kept (panel/dom/text.ts) — or, on request, formatted in a sandboxed frame (§11.3).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readProduct } from '../../app/browse';
+import type { ImageRecord } from '../../core/catalog/record';
 import type { SavedProduct } from '../../db/browse';
 import type { StoreScanDb } from '../../db/open';
 import { productAvailability, productPrice } from '../../core/model/definitions';
+import { GALLERY_WIDTH } from '../../core/shopify/images';
 import { STRINGS } from '../../shared/strings';
 import { htmlToText } from '../dom/text';
+import { FormattedDescription } from './FormattedDescription';
 import { amountText, priceText } from './money';
+import { RemoteImage } from './RemoteImage';
 
 const D = STRINGS.browse.detail;
 
@@ -31,6 +35,47 @@ function Facts({ saved, currency }: { saved: SavedProduct; currency: string | nu
         <li key={i}>{line}</li>
       ))}
     </ul>
+  );
+}
+
+/** Shown at first: a product may list up to 250 images, and each is a request. */
+const GALLERY_FIRST = 12;
+
+function Gallery({
+  images,
+  origin,
+  title,
+}: {
+  images: readonly ImageRecord[];
+  origin: string;
+  title: string;
+}) {
+  const [all, setAll] = useState(false);
+  if (images.length === 0) return null;
+  const shown = all ? images : images.slice(0, GALLERY_FIRST);
+  return (
+    <>
+      <h4 className="browse__subheading">{D.gallery}</h4>
+      <ul className="browse__gallery">
+        {shown.map((image, i) => (
+          <li key={`${i}:${image.src}`}>
+            <RemoteImage
+              key={image.src}
+              src={image.src}
+              origin={origin}
+              width={GALLERY_WIDTH}
+              alt={image.alt ? image.alt : D.imageAlt(title, i + 1, images.length)}
+              className="browse__picture"
+            />
+          </li>
+        ))}
+      </ul>
+      {shown.length < images.length ? (
+        <button type="button" onClick={() => setAll(true)}>
+          {D.showAllImages(images.length)}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -76,16 +121,20 @@ export function ProductDetail({
   db,
   snapshotId,
   productId,
+  origin,
   currency,
   onBack,
 }: {
   db: StoreScanDb;
   snapshotId: string;
   productId: string;
+  /** The store's, from the connected address: images are judged against it (§9.8, §11.3). */
+  origin: string;
   currency: string | null;
   onBack(): void;
 }) {
   const [saved, setSaved] = useState<SavedProduct | null | 'reading' | 'failed'>('reading');
+  const [formatted, setFormatted] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -128,6 +177,7 @@ export function ProductDetail({
         <>
           <h3 className="profile__subheading">{title}</h3>
           <Facts saved={saved} currency={currency} />
+          <Gallery images={product.images} origin={origin} title={title} />
           <Variants saved={saved} currency={currency} />
           <h4 className="browse__subheading">{D.tags}</h4>
           {product.tags.length === 0 ? (
@@ -144,15 +194,32 @@ export function ProductDetail({
             <p className="panel__muted">{D.noDescription}</p>
           ) : (
             <>
-              <p className="panel__muted">{D.plainText}</p>
-              <div
-                className="browse__description"
-                role="region"
-                aria-label={D.description}
-                tabIndex={0}
+              <button
+                type="button"
+                aria-pressed={formatted}
+                onClick={() => setFormatted((on) => !on)}
               >
-                {description}
-              </div>
+                {D.formatted}
+              </button>
+              {formatted ? (
+                <FormattedDescription
+                  key={product.id}
+                  html={product.bodyHtml ?? ''}
+                  origin={origin}
+                />
+              ) : (
+                <>
+                  <p className="panel__muted">{D.plainText}</p>
+                  <div
+                    className="browse__description"
+                    role="region"
+                    aria-label={D.description}
+                    tabIndex={0}
+                  >
+                    {description}
+                  </div>
+                </>
+              )}
             </>
           )}
         </>

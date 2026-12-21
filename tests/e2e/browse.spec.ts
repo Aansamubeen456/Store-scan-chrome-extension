@@ -1,9 +1,11 @@
 // The product list in the real extension (SRS F7): search, filters, sort, a product's details and
-// the selection, over a loaded catalog; the partial-results banner over a load still running.
+// the selection, over a loaded catalog; the partial-results banner over a load still running;
+// thumbnails and the "Formatted" description, loaded without cookies (DESIGN §9.8, §11.3); and the
+// collection filter and order from the membership run (F6 step 4, D77).
 import { expect, type Page, type Request } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { clickIcon, heading, openTab, test, unique } from './page-fixture';
-import { FIXTURE_PRODUCTS, STORES } from './server';
+import { FIXTURE_PRODUCTS, IMAGES, STORES } from './server';
 
 const B = STRINGS.browse;
 const TOTAL = FIXTURE_PRODUCTS.length;
@@ -28,7 +30,7 @@ async function loaded(
 const rowTitles = (list: ReturnType<Page['locator']>) =>
   list.locator('.browse__open').allInnerTexts();
 
-test('[F7] search, filters and sort combine; a product opens with its variants and plain-text description', async ({
+test('[F7] [F7-acceptance] search, filters and sort combine; a product opens with its variants and plain-text description', async ({
   context,
   extensionId,
   panel,
@@ -126,7 +128,7 @@ test('[F7] [D76] the list stays as it was after switching to another tab and bac
   await expect(again.getByLabel(B.sort)).toHaveValue('price-high');
 });
 
-test('[F7] [D76] the selection survives a rescan of the same store', async ({
+test('[F7] [F7-acceptance] [D76] the selection survives a rescan of the same store', async ({
   context,
   extensionId,
   panel,
@@ -146,7 +148,7 @@ test('[F7] [D76] the selection survives a rescan of the same store', async ({
   await expect(again.getByRole('checkbox', { name: B.select('Fixture product 2') })).toBeChecked();
 });
 
-test('[F7] a load still running shows what it covers so far, and "no match" never means the store has none', async ({
+test('[F7] [F7-acceptance] a load still running shows what it covers so far, and "no match" never means the store has none', async ({
   context,
   extensionId,
   panel,
@@ -234,4 +236,156 @@ test('[F7] a load still running shows what it covers so far, and "no match" neve
   await list.getByRole('searchbox', { name: B.search }).fill('nothing like this');
   await expect(list.getByText(B.noMatchYet)).toBeVisible();
   await expect(list.getByText(B.noMatch, { exact: true })).toHaveCount(0);
+});
+
+const rowOf = (list: ReturnType<Page['locator']>, title: string) =>
+  list.locator('.browse__row', {
+    has: list.page().getByRole('button', { name: title, exact: true }),
+  });
+
+test('[F7] [D20] thumbnails: the store’s pictures are read by the panel without cookies or referrer; another host’s get a placeholder', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const page = await openTab(context, url);
+  // A cookie the store set for the shopper: no picture request may carry it (P9). With the click's
+  // access, Chrome sends it even for an `<img crossorigin="anonymous">` (measured 2026-12-21), so
+  // the store's pictures are never an `<img>` address.
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  const before = server.seen.length;
+  const list = await loaded(context, extensionId, panel, url);
+  const width = (img: HTMLImageElement) => img.naturalWidth;
+
+  // With CORS headers, without, or refused to an `<img>` (as a hotlink guard would): all the same.
+  for (const title of ['Fixture product 1', 'Fixture product 2', 'Fixture product 3']) {
+    const thumb = rowOf(list, title).locator('img.browse__thumb');
+    await expect(thumb).toHaveAttribute('src', /^blob:chrome-extension:/);
+    await expect(thumb).toHaveAttribute('crossorigin', 'anonymous');
+    await expect(thumb).toHaveAttribute('referrerpolicy', 'no-referrer');
+    await expect.poll(() => thumb.evaluate(width)).toBe(1);
+  }
+  // Another host: a placeholder, and nothing asked of it.
+  await expect(
+    rowOf(list, 'Fixture product 4').locator('.browse__thumb[data-image="unavailable"]'),
+  ).toBeVisible();
+  // Products without pictures hold the place.
+  await expect(rowOf(list, 'Fixture product 5').locator('img')).toHaveCount(0);
+
+  const pictures = server.seen.slice(before).filter((seen) => seen.path.startsWith('/cdn/shop/'));
+  expect(pictures.map((seen) => seen.path).sort()).toEqual(
+    [IMAGES.cors, IMAGES.fetchOnly, IMAGES.noCors].sort(),
+  );
+  for (const seen of pictures)
+    expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+  expect(server.seen.slice(before).filter((seen) => seen.host === 'img.test')).toEqual([]);
+});
+
+test('[F7] [D6] "Formatted" shows the description in a frame with no permissions: the store’s image inline, an outside one blocked and never asked for', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const page = await openTab(context, url);
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  const list = await loaded(context, extensionId, panel, url);
+  const asked: string[] = [];
+  const onRequest = (request: Request) => asked.push(request.url());
+  panel.on('request', onRequest);
+  const before = server.seen.length;
+
+  await list.getByRole('searchbox', { name: B.search }).fill('café');
+  await list.getByRole('button', { name: 'Café shirt' }).click();
+  const detail = panel.getByRole('article', { name: 'Café shirt' });
+  const formatted = detail.getByRole('button', { name: B.detail.formatted });
+  await expect(formatted).toHaveAttribute('aria-pressed', 'false');
+  await formatted.click();
+  await expect(formatted).toHaveAttribute('aria-pressed', 'true');
+  await expect(detail.getByText(B.detail.formattedNote(1))).toBeVisible();
+
+  const frame = detail.locator('iframe.browse__frame');
+  await expect(frame).toHaveAttribute('sandbox', '');
+  await expect(frame).toHaveAttribute('title', B.detail.formattedFrame);
+  // The store's picture, once read, is in the frame as a `data:` address.
+  await expect.poll(() => frame.getAttribute('srcdoc')).toContain('src="data:image/png;base64,');
+  const srcdoc = (await frame.getAttribute('srcdoc')) ?? '';
+  expect(srcdoc).toContain(B.detail.externalBlocked);
+  expect(srcdoc).toContain('Content-Security-Policy');
+  expect(srcdoc).not.toContain('tracker.test');
+  expect(srcdoc).not.toContain('<script');
+
+  // Back to plain text, as before.
+  await formatted.click();
+  await expect(detail.getByRole('region', { name: B.detail.description })).toBeVisible();
+  panel.off('request', onRequest);
+  expect(asked.filter((address) => address.includes('tracker.test'))).toEqual([]);
+  const swatch = server.seen.slice(before).filter((seen) => seen.path === IMAGES.description);
+  expect(swatch).toEqual([
+    { host: STORES.online, path: IMAGES.description, cookie: undefined, referer: undefined },
+  ]);
+});
+
+test('[F7] [F7-acceptance] [D77] the collection filter and collection order, from reading which products each collection holds', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const page = await openTab(context, url);
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  const list = await loaded(context, extensionId, panel, url);
+  await list.locator('summary', { hasText: B.filters(0) }).click();
+  await expect(list.getByText(B.collectionNone)).toBeVisible();
+
+  const section = panel.getByRole('region', { name: STRINGS.collections.heading });
+  const before = server.seen.length;
+  await section.getByRole('button', { name: STRINGS.collections.membership }).click();
+  await expect(
+    section.getByText(`${STRINGS.jobs.membership} — ${STRINGS.jobs.state.completed}`),
+  ).toBeVisible();
+  await expect(section.getByText(STRINGS.collections.membershipRead(3, 3))).toBeVisible();
+  await expect(section.getByText(STRINGS.collections.membershipMembers(5))).toBeVisible();
+  // The list, then each collection's products: no `/cart.js`, no cookies, no referrer (R282, P9).
+  const asked = server.seen.slice(before).filter((seen) => !seen.path.startsWith('/cdn/'));
+  expect(asked).toEqual(
+    [
+      '/collections.json',
+      '/collections/shirts/products.json',
+      '/collections/all/products.json',
+      '/collections/gifts/products.json',
+    ].map((path) => ({ host: STORES.online, path, cookie: undefined, referer: undefined })),
+  );
+
+  const choice = list.getByRole('combobox', { name: B.collection, exact: true });
+  await choice.selectOption({ label: 'Shirts (5)' });
+  await expect(list.getByText(B.shown(5, TOTAL), { exact: false })).toBeVisible();
+  await expect(list.locator('summary', { hasText: B.filters(1) })).toBeVisible();
+  await list.getByLabel(B.sort).selectOption({ label: B.sorts.collection });
+  expect(await rowTitles(list)).toEqual([
+    'Fixture product 5',
+    'Fixture product 4',
+    'Fixture product 3',
+    'Fixture product 2',
+    'Fixture product 1',
+  ]);
+  // With another filter (AND), then the collection cleared: its order is no longer offered.
+  await list.getByLabel(B.onSale).check();
+  await expect(list.getByText(B.shown(2, TOTAL), { exact: false })).toBeVisible();
+  await list.getByRole('button', { name: B.clearFilters }).click();
+  await expect(list.getByText(B.shown(TOTAL, TOTAL), { exact: false })).toBeVisible();
+  await expect(list.getByLabel(B.sort)).toHaveValue('store');
+  await expect(
+    list.getByLabel(B.sort).locator('option', { hasText: B.sorts.collection }),
+  ).toHaveCount(0);
 });

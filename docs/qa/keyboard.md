@@ -11,7 +11,9 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 
 - **Time:** about 10 minutes.
 - **Requests:** Store Scan asks the Dawn demo store for `/meta.json` on the click, then `/cart.js`
-  and one `products.json` page for the load: about 3 requests in all.
+  and one `products.json` page for the load, then the pictures of the rows on screen and of the
+  products you open; step 15 asks for the collection list and one page per collection (the panel
+  says how many first). A few dozen requests in all.
 - **Build, Chrome, profile and load:** as in `docs/qa/m1-side-panel.md` (Before you start).
 - **Mouse:** use it only for step 1's click on the icon. After that, keyboard only.
 - **Record only** pass or fail and what Store Scan showed in its own words. Copy nothing from a
@@ -32,6 +34,11 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 9   | **Tab** to the description and use the arrow keys.                                                                                  | The description has focus (a visible ring) and scrolls when it is longer than its box.                                                                    | Not run |
 | 10  | **Shift+Tab** to "Back to the list" and press **Enter**.                                                                            | The list as you left it (search, sort, selection), with focus on the name of the product you opened.                                                      | Not run |
 | 11  | Optional, with a screen reader (Windows Narrator: **Ctrl+Win+Enter**): type in "Search products".                                   | The new "N of M products shown." is read out without moving focus.                                                                                       | Not run |
+| 12  | Open a product with more than one picture (**Enter** on its name). **Tab** to the gallery.                                          | Pictures show, or "Preview not available"; a "Show all N images" button where there are more than 12, which shows the rest with **Enter**.              | Not run |
+| 13  | **Tab** to "Formatted" and press **Space**.                                                                                         | The button reads as pressed; the description shows formatted in a box, with a note if an outside image was blocked.                                      | Not run |
+| 14  | Press **Space** on "Formatted" again, then go back to the list.                                                                     | The plain-text description returns; the list as you left it.                                                                                            | Not run |
+| 15  | **Tab** to Collections' "Read which products each collection holds" and press **Enter**; continue if it asks first.                 | Progress is announced; the run ends with "Which products each collection holds" and its counts.                                                         | Not run |
+| 16  | In the list's filters, **Tab** to "Collection" and pick one with the arrow keys; then **Tab** to "Sort" and pick "Collection order". | The count shrinks to that collection's loaded products; "Collection order" is offered only while a collection is chosen.                                | Not run |
 
 ## Record
 

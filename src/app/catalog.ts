@@ -28,6 +28,7 @@ import { whenOnline } from '../platform/online';
 import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import { collectionsListRun } from './collections';
+import { membershipRun } from './membership';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
 import { pinStoreCeiling } from './net';
 import { PAUSED, SnapshotLoad, turnReaderOff, type CatalogDeps, type Step } from './snapshot-load';
@@ -291,8 +292,8 @@ export interface CollectionsStart {
 }
 
 /**
- * The panel's catalog jobs — the product list, its fallbacks, the collection list and a single
- * collection's products: start, resume, pause, cancel. A job that paused itself resumes by itself
+ * The panel's catalog jobs — the product list, its fallbacks, the collection list, a single
+ * collection's products and the membership run: start, resume, pause, cancel. A job that paused itself resumes by itself
  * while this panel stays open: on the `online` event, or once when the store's wait is over (§5.4,
  * §5.6). A Resume, Pause or Cancel click cancels that.
  */
@@ -314,8 +315,14 @@ export class CatalogJobs {
     };
     const catalog = catalogRun(withPause);
     const list = collectionsListRun(withPause);
+    const membership = membershipRun(withPause);
     // One run for every type, so Resume works without knowing which kind of job it is.
-    this.run = (ctx) => (ctx.job.type === 'collections-list' ? list(ctx) : catalog(ctx));
+    this.run = (ctx) =>
+      ctx.job.type === 'collections-list'
+        ? list(ctx)
+        : ctx.job.type === 'membership'
+          ? membership(ctx)
+          : catalog(ctx);
   }
 
   async start(input: CatalogStart, settings: Settings): Promise<StartResult> {
@@ -348,6 +355,26 @@ export class CatalogJobs {
     const { result } = await this.engine.start(
       {
         type: 'collections-list',
+        storeKey: input.storeKey,
+        scope: { origin: input.origin, prefix: input.prefix, reported: input.reported },
+        settings,
+        unit: 'collections',
+        snapshotId: crypto.randomUUID(),
+      },
+      this.run,
+      'write',
+    );
+    return result;
+  }
+
+  /**
+   * Reads which products every collection holds (F6 step 4, D77): the list again, then each
+   * collection's products. Past 50 requests it pauses for the user's OK.
+   */
+  async startMembership(input: CollectionsStart, settings: Settings): Promise<StartResult> {
+    const { result } = await this.engine.start(
+      {
+        type: 'membership',
         storeKey: input.storeKey,
         scope: { origin: input.origin, prefix: input.prefix, reported: input.reported },
         settings,

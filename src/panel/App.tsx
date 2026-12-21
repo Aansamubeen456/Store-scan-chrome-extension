@@ -91,7 +91,7 @@ function jobToolsFor(db: StoreScanDb): JobTools {
       extensionVersion: version,
       parseSitemap: readSitemapXml,
     });
-    made = { access, tools: { db, engine, catalog } };
+    made = { access, tools: { db, engine, catalog, access } };
     jobTools.set(db, made);
   }
   return made;

@@ -36,7 +36,9 @@ export type AskUnit =
   /** The sitemap's product files, then one request per product. */
   | 'sitemap-files'
   /** One `.js` per product. */
-  | 'products';
+  | 'products'
+  /** The membership run (F6 step 4): each collection's `products.json`, one request per page. */
+  | 'collections';
 
 /** Asked before a fallback goes past 50 requests: the estimate the user agrees to (V244). */
 export interface FallbackAsk {
@@ -47,6 +49,8 @@ export interface FallbackAsk {
   perRequest: number | null;
   /** At the pace so far, one request after another; null before any answer. */
   timeMs: number | null;
+  /** The membership run: collections still to read. */
+  collections?: number;
 }
 
 interface FallbackCursorBase extends JobCursor {
@@ -238,7 +242,7 @@ export function askFor(
   };
 }
 
-const ASK_UNITS: readonly AskUnit[] = ['pages', 'sitemap-files', 'products'];
+const ASK_UNITS: readonly AskUnit[] = ['pages', 'sitemap-files', 'products', 'collections'];
 
 const countOrNull = (value: unknown): boolean =>
   value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
@@ -247,9 +251,10 @@ const countOrNull = (value: unknown): boolean =>
 export function askOf(cursor: JobCursor | null): FallbackAsk | null {
   const ask = cursor?.ask;
   if (typeof ask !== 'object' || ask === null) return null;
-  const { unit, requests, perRequest, timeMs } = ask as Record<string, unknown>;
+  const { unit, requests, perRequest, timeMs, collections } = ask as Record<string, unknown>;
   if (!ASK_UNITS.includes(unit as AskUnit)) return null;
   if (!countOrNull(requests) || !countOrNull(perRequest) || !countOrNull(timeMs)) return null;
+  if (collections !== undefined && !countOrNull(collections)) return null;
   return ask as FallbackAsk;
 }
 

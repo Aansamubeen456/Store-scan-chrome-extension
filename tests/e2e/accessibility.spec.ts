@@ -1,7 +1,9 @@
 // Accessibility (SRS B8; docs/DESIGN.md §13.9, D60): axe-core checks every view M1's panel can
 // show against the WCAG 2.1 A and AA rules — each page state S0–S6, the store profile and theme
 // (F2, F3), a loaded product list with its job and report (F5), the product browser with its
-// filters open and one product's details (F7), a loaded collection list and one collection (F6), the "Scan anyway" wait (F1), the
+// filters open and one product's details with its picture and formatted description (F7), a
+// loaded collection list, one collection and the membership run with the collection filter (F6,
+// F7), the "Scan anyway" wait (F1), the
 // history section with its confirm step open (F13) — and the welcome page (F0). Any violation fails the test. What axe can't check (keyboard-only
 // use, visible focus, what a screen reader announces) is for `docs/qa/keyboard.md`.
 import AxeBuilder from '@axe-core/playwright';
@@ -102,6 +104,10 @@ test('[D60] S3 with its profile and theme, a loaded product list and collections
   await list.getByRole('button', { name: STRINGS.browse.clearFilters }).click();
   await list.getByRole('button', { name: 'Fixture product 1', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Fixture product 1' })).toBeVisible();
+  await expect(panel.locator('.browse__gallery img')).toHaveCount(1);
+  expect(await violations(panel)).toEqual([]);
+  await panel.getByRole('button', { name: STRINGS.browse.detail.formatted }).click();
+  await expect(panel.locator('iframe.browse__frame')).toBeVisible();
   expect(await violations(panel)).toEqual([]);
   await panel.getByRole('button', { name: STRINGS.browse.detail.back }).click();
 
@@ -111,6 +117,18 @@ test('[D60] S3 with its profile and theme, a loaded product list and collections
   await expect(collections.getByText(STRINGS.catalog.complete)).toBeVisible();
   await collections.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
   await expect(collections.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  // Which products each collection holds, and the product list filtered by one (F6 step 4, F7).
+  await collections.getByRole('button', { name: STRINGS.collections.membership }).click();
+  await expect(collections.getByText(STRINGS.collections.membershipMembers(5))).toBeVisible();
+  // The filters are still unfolded from above.
+  await list
+    .getByRole('combobox', { name: STRINGS.browse.collection, exact: true })
+    .selectOption({ label: 'Shirts (5)' });
+  await list
+    .getByLabel(STRINGS.browse.sort)
+    .selectOption({ label: STRINGS.browse.sorts.collection });
   expect(await violations(panel)).toEqual([]);
 
   await panel.locator('summary', { hasText: STRINGS.history.heading }).click();

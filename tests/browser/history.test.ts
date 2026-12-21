@@ -76,7 +76,7 @@ async function seedSnapshot(id: string, from: number, count: number, extra = 0):
   for (let n = 0; n < extra; n += 1) {
     void tx
       .objectStore('memberships')
-      .put({ snapshotId: id, collectionId: 'c1', productId: `p${n}` });
+      .put({ snapshotId: id, collectionId: 'c1', productId: `p${n}`, position: n });
   }
   void tx.objectStore('collections').put({
     snapshotId: id,

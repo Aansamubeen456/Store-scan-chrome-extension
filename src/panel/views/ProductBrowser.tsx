@@ -8,6 +8,7 @@ import {
   browse,
   facetsOf,
   filtersOn,
+  membershipCounts,
   NO_FILTERS,
   SORTS,
   type BrowseFilters,
@@ -15,14 +16,23 @@ import {
   type BrowseSort,
 } from '../../core/model/browse';
 import { isDecimal } from '../../core/model/definitions';
+import { THUMBNAIL_WIDTH } from '../../core/shopify/images';
+import type { SavedMembership } from '../../app/browse';
 import type { StoreScanDb } from '../../db/open';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import { useBrowseRows } from '../browseItems';
+import { imageQueue } from '../images';
 import { rememberScroll, scrollOf, useListView } from '../listView';
+import { useMembership } from '../membership';
 import { useSelection } from '../selection';
 import { priceText } from './money';
 import { ProductDetail } from './ProductDetail';
+import { RemoteImage } from './RemoteImage';
+
+/** A day and time in the user's own format. */
+const whenOf = (at: number): string =>
+  new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 /** One row's height in pixels: rows are one size, so scrolling never jumps. */
 const ROW_HEIGHT = 60;
@@ -87,6 +97,44 @@ function ValueChoice({
   );
 }
 
+/** The collection filter (F7): from the newest membership run, each with its loaded products. */
+function CollectionChoice({
+  value,
+  saved,
+  counts,
+  onChange,
+}: {
+  value: string | null;
+  saved: SavedMembership;
+  counts: ReadonlyMap<string, number>;
+  onChange(value: string | null): void;
+}) {
+  const { collections } = saved;
+  const index =
+    value === null ? -1 : collections.findIndex((collection) => collection.collectionId === value);
+  return (
+    <label className="browse__field">
+      {STRINGS.browse.collection}
+      <select
+        value={String(index)}
+        onChange={(event) => {
+          const chosen = collections[Number(event.target.value)];
+          onChange(chosen === undefined ? null : chosen.collectionId);
+        }}
+      >
+        <option value="-1">{STRINGS.browse.any}</option>
+        {collections.map((collection, i) => (
+          <option key={collection.collectionId} value={String(i)}>
+            {`${collection.title === '' ? collection.handle : collection.title} (${(
+              counts.get(collection.collectionId) ?? 0
+            ).toLocaleString()})`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function TextField({
   label,
   type,
@@ -120,17 +168,24 @@ function TextField({
 function FilterForm({
   filters,
   items,
+  saved,
   onChange,
   unfolded,
   onFold,
 }: {
   filters: BrowseFilters;
   items: readonly BrowseItem[];
+  /** The newest membership run, or null: the collection filter needs one (F6 step 4). */
+  saved: SavedMembership | null;
   onChange(filters: BrowseFilters): void;
   unfolded: boolean;
   onFold(unfolded: boolean): void;
 }) {
   const facets = useMemo(() => facetsOf(items), [items]);
+  const members = useMemo(
+    () => (saved === null ? null : membershipCounts(items, saved.membership)),
+    [items, saved],
+  );
   const set = <K extends keyof BrowseFilters>(key: K, value: BrowseFilters[K]) =>
     onChange({ ...filters, [key]: value });
   const priceError = (text: string) =>
@@ -143,6 +198,24 @@ function FilterForm({
       onToggle={(event) => onFold(event.currentTarget.open)}
     >
       <summary>{STRINGS.browse.filters(on)}</summary>
+      {saved === null || members === null ? (
+        <p className="panel__muted">{STRINGS.browse.collectionNone}</p>
+      ) : (
+        <>
+          <CollectionChoice
+            value={filters.collection}
+            saved={saved}
+            counts={members.counts}
+            onChange={(value) => set('collection', value)}
+          />
+          <p className="panel__muted">
+            {STRINGS.browse.collectionAsOf(whenOf(saved.snapshot.finishedAt))}
+            {members.notLoaded > 0
+              ? ` ${STRINGS.browse.collectionNotLoaded(members.notLoaded)}`
+              : ''}
+          </p>
+        </>
+      )}
       <ValueChoice
         label={STRINGS.browse.vendor}
         value={filters.vendor}
@@ -260,12 +333,14 @@ function FilterForm({
 
 function Row({
   item,
+  origin,
   currency,
   checked,
   onToggle,
   onOpen,
 }: {
   item: BrowseItem;
+  origin: string;
   currency: string | null;
   checked: boolean;
   onToggle(): void;
@@ -286,6 +361,19 @@ function Row({
         checked={checked}
         onChange={onToggle}
       />
+      {/* Beside its title the picture adds nothing a screen reader needs: decorative. */}
+      {item.thumb === null ? (
+        <span className="browse__thumb remote-image--placeholder" aria-hidden="true" />
+      ) : (
+        <RemoteImage
+          key={item.thumb}
+          src={item.thumb}
+          origin={origin}
+          width={THUMBNAIL_WIDTH}
+          alt=""
+          className="browse__thumb"
+        />
+      )}
       <div className="browse__text">
         <button type="button" className="browse__open" data-product={item.id} onClick={onOpen}>
           {title}
@@ -298,6 +386,7 @@ function Row({
 
 function ProductRows({
   shown,
+  origin,
   currency,
   selected,
   onToggle,
@@ -306,6 +395,7 @@ function ProductRows({
   focusOn,
 }: {
   shown: readonly BrowseItem[];
+  origin: string;
   currency: string | null;
   selected: ReadonlySet<string>;
   onToggle(id: string): void;
@@ -336,7 +426,11 @@ function ProductRows({
     <div
       ref={scroller}
       className="browse__scroll"
-      onScroll={(event) => rememberScroll(storeKey, event.currentTarget.scrollTop)}
+      onScroll={(event) => {
+        rememberScroll(storeKey, event.currentTarget.scrollTop);
+        // Thumbnails wait until the list has been still for a moment (§9.8).
+        imageQueue.scrolled();
+      }}
     >
       <ul className="browse__rows" style={{ height: rows.getTotalSize() }}>
         {rows.getVirtualItems().map((row) => {
@@ -350,6 +444,7 @@ function ProductRows({
             >
               <Row
                 item={item}
+                origin={origin}
                 currency={currency}
                 checked={selected.has(item.id)}
                 onToggle={() => onToggle(item.id)}
@@ -374,14 +469,35 @@ export function ProductBrowser({
   const { items } = loaded;
   const [view, setView] = useListView(snapshot.storeKey);
   const { query, filters, sort, open } = view;
+  const saved = useMembership(snapshot.storeKey);
+  const membership = saved?.membership ?? null;
+  // A collection's order is offered only while that collection is chosen.
+  const sorts = filters.collection === null ? SORTS.filter((key) => key !== 'collection') : SORTS;
+  const setFilters = (value: BrowseFilters): void =>
+    setView(
+      value.collection === null && sort === 'collection'
+        ? { filters: value, sort: 'store' }
+        : { filters: value },
+    );
   const [closed, setClosed] = useState<string | null>(null);
   const selection = useSelection(snapshot.storeKey);
   // Typing stays quick however many products there are: the list catches up a moment later.
   const searched = useDeferredValue(query);
   const shown = useMemo(
-    () => browse(items, searched, filters, sort),
-    [items, searched, filters, sort],
+    () => browse(items, searched, filters, sort, membership),
+    [items, searched, filters, sort, membership],
   );
+
+  // A newer membership run that no longer lists the chosen collection: the filter lets go of it.
+  const gone =
+    filters.collection !== null && membership !== null && !membership.has(filters.collection);
+  useEffect(() => {
+    if (!gone) return;
+    setView({
+      filters: { ...filters, collection: null },
+      ...(sort === 'collection' ? { sort: 'store' } : {}),
+    });
+  }, [gone, filters, sort, setView]);
   const loading = snapshot.status === 'in-progress';
   const readAll =
     loaded.state === 'ready' && items.length + loaded.missing >= snapshot.report.received;
@@ -414,6 +530,7 @@ export function ProductBrowser({
           db={db}
           snapshotId={snapshot.id}
           productId={open}
+          origin={snapshot.origin}
           currency={snapshot.currency}
           onBack={() => {
             setClosed(open);
@@ -429,8 +546,10 @@ export function ProductBrowser({
     <div className="browse">
       <h3 className="profile__subheading">{STRINGS.browse.heading}</h3>
       {banner}
-      {loaded.state === 'reading' && items.length === 0 ? (
-        <p className="panel__muted">{STRINGS.browse.reading}</p>
+      {loaded.state === 'reading' ? (
+        <p className="panel__muted">
+          {items.length === 0 ? STRINGS.browse.reading : STRINGS.browse.readingSoFar(items.length)}
+        </p>
       ) : null}
       {loaded.missing > 0 ? <p>{STRINGS.browse.missing(loaded.missing)}</p> : null}
       <label className="browse__field">
@@ -445,13 +564,14 @@ export function ProductBrowser({
       <Choice<BrowseSort>
         label={STRINGS.browse.sort}
         value={sort}
-        options={SORTS.map((key) => [key, STRINGS.browse.sorts[key]] as const)}
+        options={sorts.map((key) => [key, STRINGS.browse.sorts[key]] as const)}
         onChange={(value) => setView({ sort: value })}
       />
       <FilterForm
         filters={filters}
         items={items}
-        onChange={(value) => setView({ filters: value })}
+        saved={saved}
+        onChange={setFilters}
         unfolded={view.filtersOpen}
         onFold={(value) => setView({ filtersOpen: value })}
       />
@@ -480,6 +600,7 @@ export function ProductBrowser({
       {shown.length > 0 ? (
         <ProductRows
           shown={shown}
+          origin={snapshot.origin}
           currency={snapshot.currency}
           selected={selection.selected}
           onToggle={selection.toggle}

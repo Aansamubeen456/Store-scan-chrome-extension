@@ -21,6 +21,8 @@ const answer = (
   headers: { contentType: '', retryAfter: null, cfMitigated: null, poweredBy: null, ...headers },
 });
 
+const now0 = 0;
+
 describe('request', () => {
   it('[D20] sends no cookies or referrer, skips the cache and never follows a redirect', async () => {
     const fetchFn = vi.fn<typeof fetch>(() =>
@@ -35,6 +37,19 @@ describe('request', () => {
       cache: 'no-store',
       redirect: 'manual',
     });
+  });
+
+  it('[D20] an image the panel reads itself comes back as bytes, with no cookies either', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const fetchFn = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(png, { headers: { 'content-type': 'image/png' } })),
+    );
+    const got = await request('https://shop.example/cdn/shop/a.png', { expect: 'image', fetchFn });
+    expect(got).toMatchObject({ kind: 'answer', status: 200, body: '', bytes: png });
+    expect(fetchFn.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'manual' });
+    expect(
+      readAnswer({ ...(got as Extract<RawAnswer, { kind: 'answer' }>) }, now0, 'image'),
+    ).toEqual({ kind: 'image', bytes: png, contentType: 'image/png' });
   });
 
   it('[D20] [D40] a GraphQL query is the one POST: a JSON body, still no cookies or referrer', async () => {
@@ -195,6 +210,21 @@ describe('readAnswer', () => {
     expect(
       readAnswer(answer(200, '<html></html>', { contentType: 'text/html' }), now, 'xml'),
     ).toEqual({ kind: 'unexpected-page' });
+  });
+
+  it('[F7] an image is read only where one was asked for; a page or empty answer is not one', () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const image = { ...answer(200, '', { contentType: 'image/webp' }), bytes } as RawAnswer;
+    expect(readAnswer(image, now, 'image')).toEqual({
+      kind: 'image',
+      bytes,
+      contentType: 'image/webp',
+    });
+    expect(readAnswer(image, now, 'json')).toEqual({ kind: 'unexpected-answer' });
+    const empty = { ...answer(200, '', { contentType: 'image/png' }), bytes: new Uint8Array(0) };
+    expect(readAnswer(empty as RawAnswer, now, 'image')).toEqual({ kind: 'unexpected-answer' });
+    const text = { ...answer(200, 'x', { contentType: 'text/plain' }), bytes } as RawAnswer;
+    expect(readAnswer(text, now, 'image')).toEqual({ kind: 'unexpected-answer' });
   });
 
   it('[F5] reads each status as §5.4 says', () => {

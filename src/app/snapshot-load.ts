@@ -114,9 +114,11 @@ export function stepOf(outcome: Outcome, now: number): Step {
       return { kind: 'failed', reason: outcome.kind };
     case 'not-available':
       return { kind: 'failed', reason: 'not-available' };
+    // A load never asks for an image: `image` can't answer it.
     case 'unexpected-answer':
     case 'unexpected-page':
     case 'html':
+    case 'image':
       return { kind: 'failed', reason: 'unexpected-answer' };
   }
 }

@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.24 · **Date:** 2026-12-16 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.25 · **Date:** 2026-12-21 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -17,7 +17,8 @@ while building the catalog load (R255–R259); v1.19 applies slice B's live chec
 load (R261–R266); v1.21 applies the fallbacks' live check (R267–R270, `docs/qa/m2-fallback-live.md`);
 v1.22 applies what M2 slice D found while building collections (R271–R274); v1.23 applies the
 collections' live check (R275–R276, `docs/qa/m2-collections-live.md`); v1.24 applies what M2 slice
-E1 found while building the product list (R277–R281).
+E1 found while building the product list (R277–R281); v1.25 applies what M2 slice E2 found while
+building thumbnails, "Formatted" and the collection filter (R282–R285).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -25,7 +26,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -526,11 +527,15 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      a full catalog load first. A product found through a collection but missing from a completed
      catalog scan is reported by F5 step 7.
   4. **Product → collections map** only when a feature needs it (export by collection, "Collection"
-     CSV column, collection filter). It costs one request per 250 products in **every** collection
-     (a store with 300 collections → 300+ requests), so the cost estimate and consent rule apply.
-     **The run confirms its currency once** (R276): one `/cart.js` at its start (F5 step 0), pinned
-     for every collection in it, and counted in the estimate. One collection's load confirms its
-     own, as a catalog load does.
+     CSV column, collection filter), started by the user. It costs one request per 250 products in
+     **every** collection (a store with 300 collections → 300+ requests), so the cost estimate and
+     consent rule apply. The run reads the collection list again, then each collection's products,
+     and saves **only which products each collection holds, in collection order** (R282, DESIGN
+     D77): no product data, so it asks for no `/cart.js` and never pauses for the tab. What it
+     feeds works over the loaded catalog (F7's collection filter and "Collection order"); a product
+     a collection lists that isn't in that catalog is counted and reported, never shown without
+     its data. A collection that answers 404 is "not published", not a gap; one that can't be read
+     to its end is a gap, named in the report.
 - **Collections export (CSV / JSON):** handle, title, description (plain text), image URL,
   product count (store-reported), products loaded, and how the collection was found. Needed for
   migrations; not part of Shopify's product CSV.
@@ -565,7 +570,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     filtered "0 results" during loading never reads as "the store has none".
 - **List:** virtualized grid/table. **Thumbnails:** request a small size from Shopify's image CDN
   (size option to confirm in the store matrix; fall back to the original if it fails) and load
-  only rows on screen.
+  only rows on screen. Images on Shopify's CDN load as images; images on the store's own address
+  are read by Store Scan itself, without cookies, while it has access to the store, and shown
+  from what it read — Chrome sends the store's cookies to an image loaded there (R284). Any other
+  host, or a store image once the access has ended, shows "Preview not available".
 - **Definitions (the same everywhere: list, filters, stats, exports):**
   | Term | Definition |
   |---|---|
@@ -581,12 +589,16 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   word of the search must match, each in any of these fields; two fields never join to make a
   match. Marks are dropped only after Latin, Greek, Cyrillic, Arabic and Hebrew letters: Japanese
   voicing marks and Indic vowel signs change the word, so they stay (R278).
-- **Filters:** collection, vendor, type, tag, available to buy (any variant / none), price range,
+- **Filters:** collection (R283), vendor, type, tag, available to buy (any variant / none), price range,
   on sale, discount at least N %, created/published date range, variants (one / more than one),
   images (none / at least one / more than one) (R281). A date filter uses the day written in the
   store's own timestamp, not the computer's time zone: a product created at 00:30 store time
-  counts on that day wherever the user is (R279).
-- **Sort:** store order (as received, F5), collection order (inside one collection, F6), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
+  counts on that day wherever the user is (R279). The collection filter needs F6 step 4's run: it
+  offers the collections of the newest finished run, each with how many loaded products it holds,
+  says when that run read them, and counts the products the collections list that aren't loaded
+  (R283).
+- **Sort:** store order (as received, F5), collection order (offered only while the collection
+  filter has a collection chosen, F6 step 4, R283), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
   bestseller rank (F7b). A missing value (no date, no price, no discount) always sorts last,
   whichever the direction; equal values keep store order; titles sort in the browser's language
   order, ignoring case and accents, with numbers in order ("Product 2" before "Product 10")
@@ -600,9 +612,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   methods fail: hide the feature for that store and say why.
 - **Detail view:** gallery, variants table (options, price, compare-at, SKU, available to buy),
   tags. **Description:** plain text by default. A "Formatted" toggle shows sanitized HTML in a
-  sandboxed frame (no scripts), loading images **only from Shopify's image CDN and the store's own
+  sandboxed frame (no scripts), with images **only from Shopify's image CDN and the store's own
   domain**; any other image (e.g. a tracking pixel in the description) is blocked and marked
-  "external image blocked".
+  "external image blocked". The store's own images are read by Store Scan, without cookies, and
+  put into the frame, which itself loads only from Shopify's CDN; links in it don't open, and a
+  style naming an address is dropped (R285).
 - **Selection:** checkboxes + "select all filtered" → feeds F8/F9. Kept by product id, so it
   survives filter changes **and rescans**; products no longer in the store drop out with a notice.
   In v1 it is kept in memory for each store while the panel is open, together with the list's
@@ -1616,6 +1630,10 @@ max 1 MB, 7 days.
 | R279 | M2 slice E1: F7's date filters didn't say whose day counts; a product created at 00:30 in Pakistan is the previous day in UTC | F7 Filters: the day written in the store's own timestamp. |
 | R280 | M2 slice E1: F7's sorts didn't say where products without the value go, how ties are ordered, or how titles with numbers sort | F7 Sort: missing values last in both directions; ties in store order; titles in the browser's language order with numbers in order. |
 | R281 | M2 slice E1: "has variants", "image count" and "discount %" weren't choices a filter can offer | F7 Filters: variants one / more than one; images none / at least one / more than one; discount at least N %. |
+| R282 | M2 slice E2: F6 step 4's run would have loaded every collection's products, with one `/cart.js` for its currency (R276), though the features that need it — the collection filter, "Collection order", export by collection — need only which products each collection holds | F6 step 4: the run saves only which products each collection holds, in collection order (DESIGN D77); no product data, so no `/cart.js` (R276's single request is dropped) and no pause when the tab leaves. What it feeds works over the loaded catalog; a product a collection lists that isn't loaded is counted and reported. |
+| R283 | M2 slice E2: F7's collection filter and "Collection order" didn't say where their data comes from, or when the order can be chosen | F7 Filters and Sort: the newest finished run of F6 step 4, with each collection's count of loaded products, the time it was read and the products not loaded; "Collection order" only while a collection is chosen. |
+| R284 | M2 slice E2: with the click's access to the store, Chrome sent the store's cookies with an `<img crossorigin="anonymous">` for the store's own address (end-to-end test, 2026-12-21; DESIGN V280) | F7 Thumbnails: only Shopify's CDN loads as an image; the store's own pictures are read by Store Scan without cookies, while it has access, and shown from what it read; any other host, or access ended, shows a placeholder. |
+| R285 | M2 slice E2: "Formatted" was to load the store's own images in its frame, but a frame with no permissions can't show what the panel read as a `blob:` address (DESIGN V279), and an image loaded there could carry cookies as in R284 | F7 Detail view: the store's own images are read by Store Scan and put into the frame; the frame loads only from Shopify's CDN; links don't open; a style naming an address is dropped. |
 
 ## B13. Milestones (after SRS sign-off)
 

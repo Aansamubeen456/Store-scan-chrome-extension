@@ -18,6 +18,8 @@ export type Answer =
   | { kind: 'html'; text: string; poweredBy: string | null }
   /** 200 XML when a sitemap was asked for (§6.6, V240); parsed by the panel (§6.5). */
   | { kind: 'xml'; text: string }
+  /** 200 with an image type, when an image was asked for (§9.8, §11.3): its bytes, never parsed. */
+  | { kind: 'image'; bytes: Uint8Array; contentType: string }
   /** 200 that isn't JSON or HTML, or JSON that doesn't parse. */
   | { kind: 'unexpected-answer' }
   /** 200 HTML, when JSON was asked for, that is neither a password page nor a challenge. */
@@ -90,6 +92,12 @@ export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json')
   }
   if (expect === 'xml') {
     return isXml(headers.contentType) ? { kind: 'xml', text: body } : { kind: 'unexpected-answer' };
+  }
+  if (expect === 'image') {
+    const type = headers.contentType.split(';')[0]?.trim() ?? '';
+    return /^image\/[\w.+-]+$/.test(type) && raw.bytes !== undefined && raw.bytes.byteLength > 0
+      ? { kind: 'image', bytes: raw.bytes, contentType: type }
+      : { kind: 'unexpected-answer' };
   }
   const readable =
     isJson(headers.contentType) || (expect === 'ajax' && isJavaScript(headers.contentType));

@@ -5,10 +5,12 @@ import {
   browse,
   facetsOf,
   filtersOn,
+  membershipCounts,
   NO_FILTERS,
   toBrowseItem,
   type BrowseFilters,
   type BrowseItem,
+  type Membership,
 } from '../../src/core/model/browse';
 import {
   compareDecimal,
@@ -235,6 +237,14 @@ describe('filters and sorts (SRS F7)', () => {
     expect(only({ createdFrom: '2026-03-01', createdTo: '2026-03-01' })).toEqual(['apple scarf']);
   });
 
+  it('[F7] a row’s thumbnail is its first image', () => {
+    expect(items.map((one) => one.thumb)).toEqual([
+      'https://cdn.shopify.com/a.jpg',
+      null,
+      'https://cdn.shopify.com/b.jpg',
+    ]);
+  });
+
   it('[F7] sorts put a missing value last and keep store order between equals', () => {
     const sorted = (sort: Parameters<typeof browse>[3]) =>
       titles(browse(items, '', NO_FILTERS, sort));
@@ -247,6 +257,47 @@ describe('filters and sorts (SRS F7)', () => {
     expect(sorted('published-new')).toEqual(['Banana shirt', 'apple scarf', '']);
     expect(sorted('discount')).toEqual(['Banana shirt', '', 'apple scarf']);
     expect(sorted('variants')).toEqual(['Banana shirt', 'apple scarf', '']);
+  });
+
+  it('[D77] the collection filter keeps the collection’s products; its order sorts them', () => {
+    const [banana, apple, untitled] = items.map((one) => one.id) as [string, string, string];
+    // The collection lists the untitled product first, then Banana; a product not loaded last.
+    const membership: Membership = new Map([
+      [
+        'c1',
+        new Map([
+          [untitled, 0],
+          ['999', 1],
+          [banana, 2],
+        ]),
+      ],
+      ['c2', new Map([[apple, 0]])],
+    ]);
+    const inC1 = { ...NO_FILTERS, collection: 'c1' };
+    expect(titles(browse(items, '', inC1, 'store', membership))).toEqual(['Banana shirt', '']);
+    expect(titles(browse(items, '', inC1, 'collection', membership))).toEqual(['', 'Banana shirt']);
+    // Combined with the other filters, and counted as one filter on.
+    expect(titles(browse(items, '', { ...inC1, images: 'several' }, 'store', membership))).toEqual([
+      '',
+    ]);
+    expect(filtersOn(inC1)).toBe(1);
+    // Without the membership, a chosen collection matches nothing; without a collection chosen,
+    // "collection order" is store order.
+    expect(browse(items, '', inC1, 'store', null)).toEqual([]);
+    expect(titles(browse(items, '', NO_FILTERS, 'collection', membership))).toEqual([
+      'Banana shirt',
+      'apple scarf',
+      '',
+    ]);
+    // Counts are of loaded products; a product the collections list but the list doesn't hold is
+    // counted once, however many collections list it.
+    expect(membershipCounts(items, membership)).toEqual({
+      counts: new Map([
+        ['c1', 2],
+        ['c2', 1],
+      ]),
+      notLoaded: 1,
+    });
   });
 
   it('[F7] the vendor, type and tag choices are the loaded values with their counts', () => {

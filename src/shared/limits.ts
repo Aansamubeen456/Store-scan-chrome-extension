@@ -57,6 +57,21 @@ export const RESPONSE_JSON_MAX_BYTES = 20_000_000;
 export const RESPONSE_HTML_MAX_BYTES = 10_000_000;
 /** §5.4, §6.6: a sitemap file — the Sitemaps protocol's own limit. */
 export const RESPONSE_SITEMAP_MAX_BYTES = 50_000_000;
+/** §4.3, §9.8: an image the panel reads itself, as bytes. */
+export const RESPONSE_IMAGE_MAX_BYTES = 20_000_000;
+
+/**
+ * §9.8: the panel starts no image while its list has scrolled within this long, so a fast scroll
+ * through 25,000 products asks for nothing it only passed.
+ */
+export const IMAGE_SCROLL_QUIET_MS = 150;
+
+/**
+ * §11.3: a formatted description's images on the store's own address are read by the panel and
+ * shown inline (`data:`); at most this many per description, each at most this large.
+ */
+export const DESCRIPTION_IMAGES_MAX = 30;
+export const DESCRIPTION_IMAGE_MAX_BYTES = 5_000_000;
 
 /** §5.4, F5, F14: requests in flight to one host — where each limiter starts, and its hard maximum. */
 export const STORE_REQUESTS_START = 2;

@@ -7,6 +7,9 @@ import { clickIcon, heading, openTab, test, unique } from './page-fixture';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
+/** A product's picture, which the product list reads once products are loaded (F7). */
+const isPicture = (path: string): boolean => path.startsWith('/cdn/shop/files/');
+
 test('[F5] [D20] loads every product, labels the currency, and sends no cookies', async ({
   context,
   extensionId,
@@ -34,11 +37,14 @@ test('[F5] [D20] loads every product, labels the currency, and sends no cookies'
     panel.getByText(`${STRINGS.jobs.catalog} — ${STRINGS.jobs.state.completed}`),
   ).toBeVisible();
 
+  // The load's own requests; the product list then reads the rows' pictures (DESIGN §9.8), which
+  // carry no cookie or referrer either.
   const asked = server.seen.slice(before);
-  expect(asked).toEqual([
+  expect(asked.filter((seen) => !isPicture(seen.path))).toEqual([
     { host: STORES.online, path: '/cart.js', cookie: undefined, referer: undefined },
     { host: STORES.online, path: '/products.json', cookie: undefined, referer: undefined },
   ]);
+  for (const seen of asked) expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
   // Done: the Load button is back.
   await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toBeEnabled();
 });
@@ -76,7 +82,7 @@ test('[F5] [D37] a page cut off by Pause was sent without cookies or referrer; R
   await expect(panel.getByText(STRINGS.catalog.count(total, total))).toBeVisible();
   // Nothing was saved before the pause, so the resumed job checks the currency again.
   const asked = server.seen.slice(before);
-  expect(asked.map((seen) => seen.path)).toEqual([
+  expect(asked.map((seen) => seen.path).filter((path) => !isPicture(path))).toEqual([
     '/cart.js',
     '/products.json',
     '/cart.js',

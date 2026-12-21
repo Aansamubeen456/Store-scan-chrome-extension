@@ -8,6 +8,7 @@ import { readAnswer } from '../core/net/answer';
 import { HostLimiter, limitedRequest, withRequestSlot, type Outcome } from '../core/net/limiter';
 import { request, type Expect } from '../core/net/request';
 import { storeConcurrency } from '../core/settings/schema';
+import { SHOPIFY_IMAGE_CDN } from '../core/shopify/images';
 import { followHostLimits, readHostLimits, shareHostLimits } from '../platform/limits';
 import { isOnline } from '../platform/online';
 import { followSettings, readSettings } from './settings';
@@ -74,6 +75,20 @@ function storeLimiter(host: string): Promise<HostLimiter> {
     followHostLimits((other, limits) => void limiters.get(other)?.then((l) => l.merge(limits)));
   }
   return limiter;
+}
+
+let cdnLimiter: HostLimiter | null = null;
+
+/**
+ * The limiter an image host's loads follow (§5.4, §9.8): Shopify's image CDN has its own, up to 6
+ * at once (SRS F9); any other host — the store's own `/cdn/shop/` address — the store's.
+ */
+export function imageLimiter(host: string): Promise<HostLimiter> {
+  if (host === SHOPIFY_IMAGE_CDN) {
+    cdnLimiter ??= new HostLimiter('cdn');
+    return Promise.resolve(cdnLimiter);
+  }
+  return storeLimiter(host);
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<boolean> {

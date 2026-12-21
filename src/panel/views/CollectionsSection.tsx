@@ -1,5 +1,6 @@
-// The store's collections (SRS F6): load the collection list, find a collection in it, and load
-// one collection's products in its own order. Shares the Products section's market choice, so a
+// The store's collections (SRS F6): load the collection list, find a collection in it, load one
+// collection's products in its own order, and read which products every collection holds (the
+// membership run, F6 step 4) for the product list's collection filter (F7). Shares the Products section's market choice, so a
 // list and its collections are read under the same prefix (P8). Store-supplied text is shown as
 // plain text only (F2).
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -28,7 +29,7 @@ const COLLECTIONS_SHOWN = 100;
 const ALL = 'all';
 
 const isCollectionJob = (job: JobRecord): boolean =>
-  job.type === 'collections-list' || job.type === 'collection';
+  job.type === 'collections-list' || job.type === 'collection' || job.type === 'membership';
 
 const isActive = (job: JobRecord): boolean => job.state === 'running' || job.state === 'queued';
 
@@ -96,6 +97,31 @@ function ListLines({ list }: { list: CollectionListSnapshotRow }) {
   );
 }
 
+/** What a membership run found (F6 step 4): read, not published, gaps, and why it stopped. */
+function MembershipLines({ list }: { list: CollectionListSnapshotRow }) {
+  const report = list.membership;
+  if (report === undefined) return null;
+  const C = STRINGS.collections;
+  const lines: string[] = [];
+  if (report.done)
+    lines.push(C.membershipRead(report.read, report.collections - report.notPublished));
+  lines.push(C.membershipMembers(report.members));
+  if (report.notPublished > 0) lines.push(C.membershipNotPublished(report.notPublished));
+  if (report.gaps.length > 0) lines.push(C.membershipGaps(report.gaps.map((gap) => gap.handle)));
+  if (report.notReached > 0) lines.push(C.membershipNotReached(report.notReached));
+  if (report.stop !== null) lines.push(C.membershipStop[report.stop]);
+  return (
+    <>
+      <h4 className="browse__subheading">{C.membershipHeading}</h4>
+      <ul className="panel__list">
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function LatestList({ list }: { list: CollectionListSnapshotRow }) {
   const status =
     list.status === 'complete'
@@ -110,6 +136,7 @@ function LatestList({ list }: { list: CollectionListSnapshotRow }) {
       <p>{status}</p>
       <p className="panel__muted">{STRINGS.catalog.market(list.market)}</p>
       <ListLines list={list} />
+      <MembershipLines list={list} />
       <p className="panel__muted">{STRINGS.collections.onlyListed}</p>
       <p className="panel__muted">
         {STRINGS.catalog.times(timeOf(list.startedAt), timeOf(list.finishedAt))}
@@ -194,6 +221,10 @@ export function CollectionsBlock({
   const collectionReaderOff = isReaderOff('collection-products.json');
   const listBusy = jobs.some((job) => job.type === 'collections-list' && isActive(job));
   const collectionBusy = jobs.some((job) => job.type === 'collection' && isActive(job));
+  // A paused run counts too: Resume or Cancel it rather than start another.
+  const membershipBusy = jobs.some(
+    (job) => job.type === 'membership' && (isActive(job) || job.state === 'paused'),
+  );
 
   // The newest load of each collection, by handle (newest first already).
   const loadOf = useMemo(() => {
@@ -227,6 +258,11 @@ export function CollectionsBlock({
       tools.catalog.startCollections({ storeKey, origin, prefix, reported }, settings),
     );
 
+  const readMembership = (): void =>
+    begin((settings) =>
+      tools.catalog.startMembership({ storeKey, origin, prefix, reported }, settings),
+    );
+
   const loadCollection = (row: CollectionRow): void => {
     const { id, handle, title, productsCountReported } = row.record;
     const collection: CollectionRef = { handle, id };
@@ -248,6 +284,19 @@ export function CollectionsBlock({
         <button type="button" disabled={listBusy || starting} onClick={loadList}>
           {listBusy ? STRINGS.collections.loading : STRINGS.collections.load}
         </button>
+      )}
+      {readerOff || collectionReaderOff ? null : (
+        <>
+          <button
+            type="button"
+            className="collections__membership"
+            disabled={membershipBusy || starting}
+            onClick={readMembership}
+          >
+            {membershipBusy ? STRINGS.collections.membershipBusy : STRINGS.collections.membership}
+          </button>
+          <p className="panel__muted">{STRINGS.collections.membershipHint}</p>
+        </>
       )}
       {note ? <p className="panel__muted">{note}</p> : null}
       {jobs.length > 0 ? (
