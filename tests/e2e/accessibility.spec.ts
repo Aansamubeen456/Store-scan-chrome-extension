@@ -7,7 +7,7 @@
 // history section with its confirm step open (F13) — and the welcome page (F0). Any violation fails the test. What axe can't check (keyboard-only
 // use, visible focus, what a screen reader announces) is for `docs/qa/keyboard.md`.
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { pageUrl } from './extension';
 import { clickIcon, heading, openTab, OTHER, test, unique } from './page-fixture';
@@ -78,7 +78,21 @@ test('[D60] S1 before a click and S0 on Chrome’s own pages: no WCAG 2.1 A or A
   expect(await violations(panel)).toEqual([]);
 });
 
-test('[D60] S3 with its profile and theme, a loaded product list and collections, then history with its confirm step open: no WCAG 2.1 A or AA violations', async ({
+/** S3, the click's store with its profile and theme, with its product list loaded. */
+async function loadedStore(
+  context: BrowserContext,
+  extensionId: string,
+  panel: Page,
+  url: string,
+): Promise<void> {
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+}
+
+test('[D60] S3 with its profile and theme, then a loaded product list, its filters, export dialog and one product: no WCAG 2.1 A or AA violations', async ({
   context,
   extensionId,
   panel,
@@ -102,6 +116,11 @@ test('[D60] S3 with its profile and theme, a loaded product list and collections
   await list.getByLabel(STRINGS.browse.onSale).check();
   expect(await violations(panel)).toEqual([]);
   await list.getByRole('button', { name: STRINGS.browse.clearFilters }).click();
+  // The export dialog (F8).
+  await list.getByRole('button', { name: STRINGS.export.open }).click();
+  await expect(list.getByRole('region', { name: STRINGS.export.heading })).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+  await list.getByRole('button', { name: STRINGS.export.open }).click();
   await list.getByRole('button', { name: 'Fixture product 1', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Fixture product 1' })).toBeVisible();
   await expect(panel.locator('.browse__gallery img')).toHaveCount(1);
@@ -109,7 +128,16 @@ test('[D60] S3 with its profile and theme, a loaded product list and collections
   await panel.getByRole('button', { name: STRINGS.browse.detail.formatted }).click();
   await expect(panel.locator('iframe.browse__frame')).toBeVisible();
   expect(await violations(panel)).toEqual([]);
-  await panel.getByRole('button', { name: STRINGS.browse.detail.back }).click();
+});
+
+test('[D60] S3 with collections loaded, the list filtered by one, then history with its confirm step open: no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  const list = panel.locator('.browse');
 
   // The collection list with its filter, and one collection loaded (F6).
   const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
@@ -122,7 +150,7 @@ test('[D60] S3 with its profile and theme, a loaded product list and collections
   // Which products each collection holds, and the product list filtered by one (F6 step 4, F7).
   await collections.getByRole('button', { name: STRINGS.collections.membership }).click();
   await expect(collections.getByText(STRINGS.collections.membershipMembers(5))).toBeVisible();
-  // The filters are still unfolded from above.
+  await list.locator('summary', { hasText: STRINGS.browse.filters(0) }).click();
   await list
     .getByRole('combobox', { name: STRINGS.browse.collection, exact: true })
     .selectOption({ label: 'Shirts (5)' });

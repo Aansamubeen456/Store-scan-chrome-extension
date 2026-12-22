@@ -6,6 +6,7 @@ import { build, defineConfig, type Plugin } from 'vite';
 import { buildManifest, type Manifest } from './scripts/manifest.ts';
 import { packageOf, readNotice, renderNotices, type Notice } from './scripts/notices.ts';
 import { PAGE_SCRIPTS, pageScriptConfig } from './vite.inject.config.ts';
+import { UPLOAD_CORE_ALIAS } from './scripts/upload-core.ts';
 
 const fromRoot = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -25,6 +26,30 @@ function manifest(): Plugin {
   };
 }
 
+/** npm packages whose code is in the build; Vite builds each worker as a bundle of its own first. */
+const shippedPackages = new Set<string>();
+
+type Outputs = Record<string, { type: string; moduleIds?: readonly string[] }>;
+
+function recordPackages(bundle: Outputs): void {
+  for (const output of Object.values(bundle)) {
+    for (const id of output.type === 'chunk' ? (output.moduleIds ?? []) : []) {
+      const name = packageOf(id);
+      if (name !== null) shippedPackages.add(name);
+    }
+  }
+}
+
+/** In each worker's own build: what it bundles ships too (§4.5). */
+function workerPackages(): Plugin {
+  return {
+    name: 'storescan-worker-packages',
+    generateBundle(_options, bundle) {
+      recordPackages(bundle);
+    },
+  };
+}
+
 /**
  * Writes THIRD_PARTY_NOTICES.txt for every npm package whose code is in the build, and fails the
  * build on a licence outside the allowed list (§2, §14.1, D31).
@@ -33,17 +58,10 @@ function licenceNotices(): Plugin {
   return {
     name: 'storescan-licence-notices',
     generateBundle(_options, bundle) {
-      const packages = new Set<string>();
-      for (const output of Object.values(bundle)) {
-        if (output.type !== 'chunk') continue;
-        for (const id of output.moduleIds) {
-          const name = packageOf(id);
-          if (name !== null) packages.add(name);
-        }
-      }
+      recordPackages(bundle);
       const notices: Notice[] = [];
       const refused: string[] = [];
-      for (const name of packages) {
+      for (const name of [...shippedPackages].sort()) {
         const result = readNotice(join(fromRoot('node_modules'), name));
         if (result.kind === 'ok') notices.push(result.notice);
         else refused.push(result.reason);
@@ -83,6 +101,9 @@ export default defineConfig({
   root: fromRoot('src'),
   publicDir: fromRoot('public'),
   plugins: [react(), manifest(), licenceNotices(), pageScripts()],
+  resolve: { alias: UPLOAD_CORE_ALIAS },
+  // Module workers, loaded from our own files (§4.5).
+  worker: { format: 'es', plugins: () => [workerPackages()] },
   build: {
     outDir: fromRoot('dist'),
     emptyOutDir: true,

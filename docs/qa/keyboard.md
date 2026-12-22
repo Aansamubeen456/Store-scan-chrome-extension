@@ -42,6 +42,9 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 16  | In the list's filters, **Tab** to "Collection" and pick one with the arrow keys; then **Tab** to "Sort" and pick "Collection order". | The count shrinks to that collection's loaded products; "Collection order" is offered only while a collection is chosen.                                | Not run |
 | 17  | Clear the filters, tick two products with **Space**, then **Tab** to "Add barcodes and weights to the 2 selected products" and press **Enter**. | The text below it says 2 requests first. The run ends with "Barcodes and weights" under the latest load, and its counts. | Not run |
 | 18  | Open one of the two products (**Enter** on its name).                                                                               | When its own data was read is shown above the variants; a Barcode column only if the store gave one.                                                    | Not run |
+| 19  | Go back to the list. **Tab** to "Export…" and press **Enter**. | The dialog opens below the button; "Selected products (2)" is chosen. | Not run |
+| 20  | **Tab** through it; change the products and the file with the arrow keys, and "Between columns" with a CSV chosen. | Every control shows focus. The separator is gone for JSON. | Not run |
+| 21  | **Tab** to "Export" and press **Enter**. | Progress is announced; the job ends with two "Saved in your Downloads folder" lines, and both files are there. | Not run |
 
 ## Record
 

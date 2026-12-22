@@ -1,0 +1,22 @@
+{
+  "commit": "2271d675c05f1f563f17b39eb43ee4d1a273e54c",
+  "committedAt": "2026-11-30T18:40:45+05:00",
+  "files": {
+    "catalog/types.ts": "7d7379353b37605621bf195559f115f5eb297f0a1fa43af043e1c3146bdedc82",
+    "findings.ts": "5ff1abd1c25e1190d7ba34cfd8cb6d8909be3ac4acdaf117732fd4d940bf0bf2",
+    "fixes.ts": "30ea825537187779c0f73b182b2e845afad9e685d066918a1090c2221394ba08",
+    "headers/columns.ts": "e841bc8a3901d28fb0b0f6d2abeec009562d39a0f27dea90b05f052866ed115f",
+    "headers/map-headers.ts": "0e83a9642545d67b77ee83b83723de275051385698b94a31c8f60099dbcd7b03",
+    "model/build-drafts.ts": "68e1b4ebeea04a3eb9544c2a4e0c6822b75fdde9878776d4127ff591d277a9b0",
+    "model/types.ts": "e061eeac733e315dd6e221bf810804c6843429bff0eb74add0efb562790b7cf3",
+    "normalize/values.ts": "8bba56231d10977b002bd173bdb39a61946a1d8ab81f2656a08032546e531aad",
+    "parse/parse-file.ts": "5912177ddd1ef12e924c62200028d131c2b0f524c6f1390910884abd7cfcdd23",
+    "pipeline/validate.ts": "84d4d76eb61c5ce5eee3d315312da1d3692caa78993f237ce2e5a8d45da674e2",
+    "rules/context.ts": "144911926c8118b8df6b621003c27df4c1f3c9036b90512d8c1dab2a3f23f525",
+    "rules/file-rules.ts": "247e869d1f8b2b6879285371b388166085b03906b739634ecdf2c7c229d2b0ff",
+    "rules/image-rules.ts": "e89ff0cd812ebd051989d265853b56579cf5fcf2401feb09d03fccd57aed1484",
+    "rules/index.ts": "e0f9151def112622ac4ac5657c22a152237dec50057084685d9cec0bb9efdf86",
+    "rules/product-rules.ts": "6ebdf59985681fddf3d5cea951f3cce1840b0817abc39c9393979e7675113eac",
+    "rules/variant-rules.ts": "b694b1add121087b0f24ec8c8e5398f8be0ecd56d70f5b2d759d023f3c63db6e"
+  }
+}

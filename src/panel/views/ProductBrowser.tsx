@@ -15,11 +15,11 @@ import {
   type BrowseItem,
   type BrowseSort,
 } from '../../core/model/browse';
-import { isDecimal } from '../../core/model/definitions';
+import { discountPercent, isDecimal } from '../../core/model/definitions';
 import { THUMBNAIL_WIDTH } from '../../core/shopify/images';
 import type { SavedMembership } from '../../app/browse';
 import { isReaderOff } from '../../app/catalog';
-import { followSettings, readSettings } from '../../app/settings';
+import { readSettings } from '../../app/settings';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import { useBrowseRows } from '../browseItems';
@@ -28,13 +28,12 @@ import { imageQueue } from '../images';
 import { rememberScroll, scrollOf, useListView } from '../listView';
 import { useMembership } from '../membership';
 import { useSelection } from '../selection';
+import { useSetting } from '../settings';
+import { ExportBlock, type ExportBusy, type ExportChoice } from './ExportBlock';
+import { whenOf } from './JobRow';
 import { priceText } from './money';
 import { ProductDetail } from './ProductDetail';
 import { RemoteImage } from './RemoteImage';
-
-/** A day and time in the user's own format. */
-const whenOf = (at: number): string =>
-  new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 /** One row's height in pixels: rows are one size, so scrolling never jumps. */
 const ROW_HEIGHT = 60;
@@ -352,7 +351,7 @@ function Row({
   const facts = [
     priceText(item.price, currency),
     STRINGS.browse.availabilityOf[item.availability],
-    ...(item.discount === null ? [] : [STRINGS.browse.discount(Math.round(item.discount * 100))]),
+    ...(item.discount === null ? [] : [STRINGS.browse.discount(discountPercent(item.discount))]),
     ...(item.vendor === null ? [] : [item.vendor]),
   ];
   return (
@@ -460,23 +459,6 @@ function ProductRows({
   );
 }
 
-/** The setting "Ask before barcode enrichment of more than N products" (F14), followed live. */
-function useAskAbove(): number | null {
-  const [askAbove, setAskAbove] = useState<number | null>(null);
-  useEffect(() => {
-    let live = true;
-    void readSettings().then((settings) => {
-      if (live) setAskAbove(settings.askBeforeEnrichment);
-    });
-    const stop = followSettings((settings) => setAskAbove(settings.askBeforeEnrichment));
-    return () => {
-      live = false;
-      stop();
-    };
-  }, []);
-  return askAbove;
-}
-
 /**
  * Barcodes and weights for the selection, or else the products shown (SRS F5 "Enrichment", D78):
  * one request per product, said before it starts; above the setting the job asks first.
@@ -494,7 +476,8 @@ function EnrichBlock({
   selection: boolean;
   busy: boolean;
 }) {
-  const askAbove = useAskAbove();
+  /** "Ask before barcode enrichment of more than N products" (F14). */
+  const askAbove = useSetting('askBeforeEnrichment');
   const [starting, setStarting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const E = STRINGS.browse.enrich;
@@ -538,11 +521,14 @@ export function ProductBrowser({
   tools,
   snapshot,
   enrichBusy,
+  exportBusy,
 }: {
   tools: CatalogTools;
   snapshot: CatalogSnapshotRow;
   /** A job of this store's product list is running, waiting or paused: enrichment waits. */
   enrichBusy: boolean;
+  /** Why an export has to wait, if it does. */
+  exportBusy: ExportBusy;
 }) {
   const { db } = tools;
   const loaded = useBrowseRows(db, snapshot);
@@ -622,6 +608,15 @@ export function ProductBrowser({
   }
 
   const shownIds = shown.map((item) => item.id);
+  // Widest first: the export starts from the narrowest choice the user has made (F8 "Scopes").
+  const exportChoices: ExportChoice[] = [{ kind: 'all', count: items.length }];
+  if (shown.length !== items.length || sort !== 'store') {
+    exportChoices.push({ kind: 'filtered', count: shown.length, productIds: shownIds });
+  }
+  if (selected.size > 0) {
+    const productIds = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+    exportChoices.push({ kind: 'selected', count: productIds.length, productIds });
+  }
   return (
     <div className="browse">
       <h3 className="profile__subheading">{STRINGS.browse.heading}</h3>
@@ -684,6 +679,9 @@ export function ProductBrowser({
           busy={enrichBusy}
         />
       )}
+      {items.length > 0 ? (
+        <ExportBlock tools={tools} snapshot={snapshot} choices={exportChoices} busy={exportBusy} />
+      ) : null}
       {shown.length === 0 && items.length > 0 ? (
         <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
       ) : null}

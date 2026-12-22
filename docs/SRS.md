@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.26 · **Date:** 2026-12-21 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.27 · **Date:** 2026-12-22 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -19,7 +19,8 @@ v1.22 applies what M2 slice D found while building collections (R271–R274); v1
 collections' live check (R275–R276, `docs/qa/m2-collections-live.md`); v1.24 applies what M2 slice
 E1 found while building the product list (R277–R281); v1.25 applies what M2 slice E2 found while
 building thumbnails, "Formatted" and the collection filter (R282–R285); v1.26 applies what M2 slice
-F found while building barcode and weight enrichment (R286–R290).
+F found while building barcode and weight enrichment (R286–R290); v1.27 applies what M2 slice G1
+found while building the analysis CSV and JSON exports (R291–R296).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -27,7 +28,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -644,7 +645,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   label; the partial-results banner shows whenever loading is unfinished.
 
 ### F8 — Export
-- **Scopes:** all / filtered / selected / collection.
+- **Scopes:** all / filtered / selected / collection. All and selected keep the store's order;
+  filtered keeps the order the list shows (R294).
 - **Formats:**
   1. **Shopify import CSV** — current headers by default, legacy headers as an option;
      one row per variant, extra rows per additional image; Option1 "Title"/"Default Title" for
@@ -654,19 +656,22 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      template and the legacy names disagree (e.g. "Barcodes" vs "Variant Barcodes"). So we
      **export a real CSV from aansa-dev and lock both the headers and the value formats to it**
      (true/false spelling, weight values, status values, option and tag separators), cross-checked
-     with upload tool `columns.ts`. Not made in M0: it is made at the start of M2's export work,
-  before the CSV writer (R251).
+     with upload tool `columns.ts`. Not made in M0 (R251), and the Shopify CSV waits for it: the
+     analysis CSV and JSON were built first (R291).
      **Row order:** one product's rows are always together and in Shopify's order — product row,
      further variant rows, then extra image rows. Never re-sorted (Shopify separates image rows
      from their product if a file is sorted).
   2. **Analysis CSV** (one row per variant, flat, Excel-friendly, UTF-8 BOM, formula-injection-safe).
      Its columns use **F7's definitions**, so the file agrees with the screen: product handle,
-     title, variant options, SKU, price, compare-at, **currency** (or "not confirmed"), on sale,
-     discount %, **available to buy**, vendor, type, tags, created/published dates, product
-     `source`, scan time. With the semicolon separator (F14), prices and discount % use a decimal
+     title, variant options, SKU, barcode, price, compare-at, **currency** (or "not confirmed"),
+     on sale, discount %, **available to buy**, weight in grams, vendor, type, tags,
+     created/published dates, product `source` (both, when enrichment filled something), scan
+     time. What isn't known is blank, never a guess; a product listed without variants still gets
+     one row (R293). With the semicolon separator (F14), prices and discount % use a decimal
      comma — text only, never recalculated (R179).
   3. **JSON** (normalized catalog with a metadata header: store, scan times, request mode,
-     currency status, language).
+     currency status, language). Every product as Store Scan holds it, with its source, when it
+     was read and what enrichment filled.
   4. **Collections list** (CSV / JSON, defined in F6).
   5. XLSX — v1.1.
 - **Large exports:** every format is built in a Web Worker, streamed from IndexedDB in chunks,
@@ -682,8 +687,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     Run a dry run in `shopify-upload-tool` first" — it shows create / update / blocked per
     product.
 - **Gate on incomplete data:** if the catalog finished with gaps or the currency isn't confirmed,
-  a Shopify-import export needs an explicit **"Export anyway"**, and the affected products are
+  **every format** needs an explicit **"Export anyway"** (R292), and the affected products are
   listed in `report.txt`.
+- **An export that is cancelled or fails** while its one file is being built saves nothing, and
+  starts again from the beginning. Asked for products that are no longer saved, it writes the
+  rest, ends "completed with gaps" and the report says how many (R295).
 - **Defaults that protect the target store:** Status = **draft** (Shopify's own default is
   *active* — we always write the column; "Active" is a setting, F14, and the dialog then warns); "Published on online store" = false; inventory columns
   blank (not public); cost blank; SEO blank; image alt only where products.json exposes it.
@@ -704,7 +712,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **`report.txt` contents:** source store and myshopify domain, scan start and finish, request
   mode (public, no cookies), currency and whether confirmed, language, product/variant/image
   counts, completeness gaps (F5), products cut off at 250 variants, skipped fields (and why),
-  titles with invisible characters (below), links to the source domain, oversized images, all warnings
+  titles with invisible characters (below), broken and control characters (DESIGN §8.7), links to the source domain, oversized images, all warnings
   shown in the dialog, the user's "Export anyway" choice, extension version.
 - **Invisible characters in titles** (U+2060–U+2064; spike 14 saw U+2062–U+2064 around translated
   Arabic titles): written exactly as received, never stripped silently; `report.txt` counts the
@@ -1655,6 +1663,12 @@ max 1 MB, 7 days.
 | R288 | M2 slice F: F5 listed `inventory_management` among what `.js` adds, then said only barcode and weight are taken | F5 Enrichment: barcode, weight and stock tracking, each only where the list's is blank; prices compared only (R213). |
 | R289 | M2 slice F: "per-product failures listed" didn't say which failures stop the run, or what happens when a handle now names another product | F5 Enrichment: a 404 is counted and the run goes on; another product behind the handle gives nothing; other variants are counted with "load it again"; two failures in a row stop it, what it filled kept; S6 stops it at once. |
 | R290 | M2 slice F: an enriched load holds values the next load of the same store won't have until it is enriched too, so every enriched product would look changed (DESIGN D78) | F13: values enrichment filled are compared only when both snapshots have the product enriched. |
+| R291 | M2 slice G: the CSVs in `docs/` came from another tool, not from aansa-dev's admin, so there is still nothing to lock the Shopify CSV to (R251) | F8 is built in two parts (user's choice 2026-12-22): **G1** the export job, the CSV writer, the analysis CSV, JSON, names, report and download; **G2**, once a real admin export is in `docs/`: the Shopify import CSV, its parts, the validator's result in the dialog, the migration warnings, and the report's links to the source store and oversized images. The collections list (F6) comes after them. |
+| R292 | M2 slice G1: F8's gate named only the Shopify CSV, its acceptance any export | F8 Gate: every format needs "Export anyway" when the load isn't complete or the currency isn't confirmed. |
+| R293 | M2 slice G1: the analysis CSV had no column for the barcodes and weights F5 fills, and nothing said what an unknown value looks like | F8 format 2: barcode and weight columns; blank when unknown; discount in whole percent and dates as the store's own day, as on screen (R279); both sources when enrichment filled something; one row for a product listed without variants. |
+| R294 | M2 slice G1: "filtered / selected" didn't say in which order | F8 Scopes: filtered in the list's order, all and selected in the store's. |
+| R295 | M2 slice G1: nothing said what a cancelled single-file export leaves, or what happens when a chosen product is gone | F8: nothing is saved before the whole file is built; a missing product is counted in the report and the export ends with gaps. |
+| R296 | M2 slice G1: `report.txt` lists the products concerned, which could be all 25,000 | F8 report: at most 1,000 handles are named for each reason, then "… and N more"; the count is always whole. |
 
 ## B13. Milestones (after SRS sign-off)
 

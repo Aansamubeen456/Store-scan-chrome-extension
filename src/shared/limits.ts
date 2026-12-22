@@ -118,6 +118,12 @@ export const JOB_ERRORS_KEPT = 50;
 /** §7.2: rows removed per transaction when a snapshot is deleted. */
 export const DELETE_CHUNK_ROWS = 500;
 
+/** §8.1: an export reads the saved products in chunks of this many, or about this many bytes. */
+export const EXPORT_CHUNK_PRODUCTS = 500;
+export const EXPORT_CHUNK_BYTES = 5_000_000;
+/** §8.7: products an export's report names for one reason; past these it counts the rest. */
+export const EXPORT_NAMED_MAX = 1_000;
+
 /** SRS F5: products asked for per `products.json` page — Shopify's own maximum. */
 export const PRODUCTS_PAGE_SIZE = 250;
 

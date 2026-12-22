@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClickAccess } from '../app/access';
 import { CatalogJobs } from '../app/catalog';
+import { ExportJobs } from '../app/export';
 import { JobEngine } from '../app/jobs';
 import { watchPage, type PageState, type PageWatch } from '../app/page';
 import { followStartup, type StartupState } from '../app/startup';
@@ -91,7 +92,8 @@ function jobToolsFor(db: StoreScanDb): JobTools {
       extensionVersion: version,
       parseSitemap: readSitemapXml,
     });
-    made = { access, tools: { db, engine, catalog, access } };
+    const exports = new ExportJobs(engine, { db, extensionVersion: version });
+    made = { access, tools: { db, engine, catalog, exports, access } };
     jobTools.set(db, made);
   }
   return made;

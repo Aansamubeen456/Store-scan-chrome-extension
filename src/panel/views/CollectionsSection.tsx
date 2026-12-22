@@ -5,6 +5,7 @@
 // plain text only (F2).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isReaderOff } from '../../app/catalog';
+import { readExportScope } from '../../app/export';
 import type { StartResult } from '../../app/jobs';
 import { readSettings } from '../../app/settings';
 import { isListComplete, type CollectionRef } from '../../core/catalog/collections';
@@ -19,6 +20,7 @@ import type {
 } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
+import { ExportBlock, type ExportBusy } from './ExportBlock';
 import { JobRow, timeOf } from './JobRow';
 
 const JOBS_SHOWN = 5;
@@ -28,8 +30,14 @@ const COLLECTIONS_SHOWN = 100;
 /** Shopify's built-in "every product" collection; a store may also list its own under it (F6). */
 const ALL = 'all';
 
+const isCollectionExport = (job: JobRecord): boolean =>
+  job.type === 'export' && readExportScope(job.scope)?.kind === 'collection';
+
 const isCollectionJob = (job: JobRecord): boolean =>
-  job.type === 'collections-list' || job.type === 'collection' || job.type === 'membership';
+  job.type === 'collections-list' ||
+  job.type === 'collection' ||
+  job.type === 'membership' ||
+  isCollectionExport(job);
 
 const isActive = (job: JobRecord): boolean => job.state === 'running' || job.state === 'queued';
 
@@ -154,13 +162,17 @@ function loadedLine(load: CollectionSnapshotRow): string {
 }
 
 function CollectionItem({
+  tools,
   row,
   load,
+  exportBusy,
   disabled,
   onLoad,
 }: {
+  tools: CatalogTools;
   row: CollectionRow;
   load: CollectionSnapshotRow | undefined;
+  exportBusy: ExportBusy;
   disabled: boolean;
   onLoad(): void;
 }) {
@@ -188,6 +200,16 @@ function CollectionItem({
       >
         {STRINGS.collections.loadOneShort}
       </button>
+      {load !== undefined && load.report.received > 0 ? (
+        <ExportBlock
+          key={load.id}
+          label={STRINGS.export.openCollection(name)}
+          tools={tools}
+          snapshot={load}
+          choices={[{ kind: 'collection', count: load.report.received }]}
+          busy={exportBusy}
+        />
+      ) : null}
     </li>
   );
 }
@@ -221,6 +243,7 @@ export function CollectionsBlock({
   const collectionReaderOff = isReaderOff('collection-products.json');
   const listBusy = jobs.some((job) => job.type === 'collections-list' && isActive(job));
   const collectionBusy = jobs.some((job) => job.type === 'collection' && isActive(job));
+  const exporting = jobs.some((job) => isCollectionExport(job) && isActive(job));
   // A paused run counts too: Resume or Cancel it rather than start another.
   const membershipBusy = jobs.some(
     (job) => job.type === 'membership' && (isActive(job) || job.state === 'paused'),
@@ -331,6 +354,8 @@ export function CollectionsBlock({
             {shown.map((row) => (
               <CollectionItem
                 key={row.collectionId}
+                tools={tools}
+                exportBusy={collectionBusy ? 'loading' : exporting ? 'exporting' : null}
                 row={row}
                 load={loadOf.get(row.record.handle)}
                 disabled={collectionBusy || starting || collectionReaderOff}

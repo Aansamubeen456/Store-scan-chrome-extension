@@ -2,6 +2,7 @@
 // shared by the Products and Collections sections.
 import { useState } from 'react';
 import { readCatalogScope } from '../../app/catalog';
+import { readExportScope, savedFilesOf } from '../../app/export';
 import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
 import type { FallbackReader } from '../../core/catalog/load';
 import { madeByNewer, type JobRecord } from '../../core/jobs/job';
@@ -10,6 +11,10 @@ import type { CatalogTools } from '../catalog';
 
 export const timeOf = (at: number): string =>
   new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** A day and time in the user's own format. */
+export const whenOf = (at: number): string =>
+  new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 const minutesOf = (ms: number | null): number | null =>
   ms === null ? null : Math.max(1, Math.ceil(ms / 60_000));
@@ -21,6 +26,9 @@ function jobLabel(job: JobRecord): string {
   if (job.type === 'collections-list') return STRINGS.jobs.collectionsList;
   if (job.type === 'membership') return STRINGS.jobs.membership;
   if (job.type === 'enrich') return STRINGS.jobs.enrich;
+  if (job.type === 'export') {
+    return STRINGS.jobs.exportAs(readExportScope(job.scope)?.format ?? 'analysis-csv');
+  }
   const scope = readCatalogScope(job.scope);
   if (job.type === 'collection') {
     const collection = scope?.collection;
@@ -60,7 +68,14 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
     void action().finally(() => setBusy(false));
   };
   const newer = madeByNewer(job);
-  const reason = job.stateReason === undefined ? '' : STRINGS.jobs.reason[job.stateReason];
+  const isExport = job.type === 'export';
+  const jobs = isExport ? tools.exports : tools.catalog;
+  const reason =
+    job.stateReason === undefined
+      ? ''
+      : isExport && job.stateReason === 'finished-with-gaps'
+        ? STRINGS.jobs.exportGaps
+        : STRINGS.jobs.reason[job.stateReason];
   const resumeAt = job.state === 'paused' ? tools.catalog.resumeTime(job.id) : null;
   const waiting = job.state === 'paused' || job.state === 'queued';
   const live = waiting || job.state === 'running';
@@ -74,6 +89,11 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
         {STRINGS.jobs.progress(job.progress.done, job.progress.total, job.progress.unit)}
       </p>
       {reason ? <p className="panel__muted">{reason}</p> : null}
+      {savedFilesOf(job).map((name) => (
+        <p key={name} className="panel__muted">
+          {STRINGS.export.saved(name)}
+        </p>
+      ))}
       {ask !== null ? <p>{askText(ask)}</p> : null}
       {job.stateReason === 'access-ended' && job.state === 'paused' ? (
         <p className="panel__muted">{STRINGS.jobs.accessHint}</p>
@@ -84,7 +104,8 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
       {newer ? <p className="panel__muted">{STRINGS.catalog.newerJob}</p> : null}
       {live ? (
         <div className="jobs__actions">
-          {job.state === 'running' ? (
+          {/* An export has no half-way point to carry on from: it is cancelled or finishes. */}
+          {job.state === 'running' && !isExport ? (
             <button
               type="button"
               disabled={busy}
@@ -94,24 +115,18 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
             </button>
           ) : null}
           {waiting && !newer ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => act(() => tools.catalog.resume(job.id))}
-            >
+            <button type="button" disabled={busy} onClick={() => act(() => jobs.resume(job.id))}>
               {job.state === 'queued'
                 ? STRINGS.jobs.start
                 : ask !== null
                   ? STRINGS.catalog.ask.continue
-                  : STRINGS.jobs.resume}
+                  : isExport
+                    ? STRINGS.jobs.startAgain
+                    : STRINGS.jobs.resume}
             </button>
           ) : null}
           {newer ? null : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => act(() => tools.catalog.cancel(job.id))}
-            >
+            <button type="button" disabled={busy} onClick={() => act(() => jobs.cancel(job.id))}>
               {STRINGS.jobs.cancel}
             </button>
           )}

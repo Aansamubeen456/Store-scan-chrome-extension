@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.27 · **Date:** 2026-12-21 · **Implements:** SRS v1.26
+**Version:** 1.28 · **Date:** 2026-12-22 · **Implements:** SRS v1.27
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -14,8 +14,8 @@ V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V
 (`docs/qa/m2-catalog-live.md`), M2 slice C's readers in V234–V241, its fallback load in V242–V251, and the fallbacks' live
 check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, its live check in V266–V269
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
-thumbnails, "Formatted" and collection filter in V278–V285, and M2 slice F's barcode and weight
-enrichment in V286–V292.
+thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
+enrichment in V286–V292, and M2 slice G1's analysis CSV and JSON exports in V293–V301.
 
 ---
 
@@ -145,7 +145,7 @@ tool's settings target Node. So there are four projects, checked together by `ts
 compile with and without a document.
 
 The copied validator files compile unchanged: the strictness matches, and `Bundler` resolution
-accepts their extensionless imports `[confirm at M2]`.
+accepts their extensionless imports (confirmed at M2, V293).
 
 ## 4. Runtime architecture
 
@@ -371,7 +371,13 @@ can't load modules, and a small file injects fast.
 
 Workers are module workers loaded from our own files
 (`new Worker(new URL("…", import.meta.url), {type: "module"})`), which our page rules allow. No
-blob-URL workers.
+blob-URL workers. Vite builds each worker as a bundle of its own, so the licence notices collect
+its packages too (§14.1, V294).
+
+**One worker per export** (V294): the panel starts `csv.worker`, sends one request
+(`core/export/protocol.ts`), gets the products done after each chunk, then the whole file as a Blob
+with its counts — or an error's name, never store data — and ends the worker. Cancel ends it at
+once. There is no heartbeat yet: a worker that hangs shows a count that stands still, and Cancel.
 
 - **How many at once** (D34), so the panel stays within the SRS's 300 MB goal (B8):
 
@@ -499,6 +505,10 @@ cancelled`. Every final state comes with a report (P2).
   store at a time, never while its catalog loads: the panel's button is off while either runs,
   waits or (for an enrichment) is paused. The job holds `snapshot:<snapshotId>` exclusively, as a
   scan writing it does (§5.2), so an export never sees the load change and a delete waits.
+- **An `export` job** (V296; SRS F8): its scope names the snapshot, the kind of export, the format
+  and how many products are asked for. A filtered or selected export's product ids, in the file's
+  order, are its one `jobItems` row, written with the job. Its cursor lists the files saved, by the
+  names Chrome gave them. The panel offers Cancel but no Pause, since it can only start again.
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -519,6 +529,7 @@ timer throttling can break `[confirm in M2]`.
 | `cleanup` | The panel running clean-up (§7.4) | Two windows never clean up at once |
 | `permissions` | A panel checking and removing site access (§12.2) | No site is removed while another window is checking or starting to use it |
 | `settings` | A panel running settings upgrade steps (§12.1) | Two windows can't upgrade settings over each other |
+| `csv-worker` | A running export, while its worker builds the file | One `csv.worker` in every window (§4.5) |
 | `snapshot:<snapshotId>` | **Shared** by an export reading it; **exclusive** for a scan writing it and for a delete (D46) | An export never sees the snapshot change. A scan and an export of one store can't overlap anyway (one heavy job per store); this lock also makes a delete wait |
 
 - **Starting a job:** take `job:<id>`, then (if heavy) `heavy:<storeKey>`, then a free heavy
@@ -1231,7 +1242,12 @@ What we do:
      complete Blob.
 7. The report (§8.6) is written last.
 
-- **A cancelled or failed export** keeps the parts already finished, but its report is still
+- **Built so far** (slice G1, V296): one file per export, analysis CSV or JSON, through the
+  downloads API. Parts, step 5 and the chosen folder come with the Shopify CSV (G2) and F11. Each
+  chunk becomes a Blob in the worker at once and the file is a Blob of those, so the worker holds
+  one chunk, not the file. Until the whole file is built nothing is saved, so a cancelled or failed
+  export leaves nothing behind.
+- **A cancelled or failed export in parts** keeps the parts already finished, but its report is still
   written and says at the top: "Export incomplete — parts 1–2 of 4 written. Don't import these
   files." (If the total isn't known yet: "parts 1–2 written; the rest is missing.") An unfinished
   part is never left behind.
@@ -1252,8 +1268,8 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 
 ### 8.3 Shopify import CSV
 
-- **Columns and value formats** come from `core/export/shopify-columns.lock.json`, made in M0 from
-  the real aansa-dev export and cross-checked with the copied `columns.ts` (F8, R18). A test
+- **Columns and value formats** come from `core/export/shopify-columns.lock.json`, made in slice G2
+  (SRS R291) from the real aansa-dev export and cross-checked with the copied `columns.ts` (F8, R18). A test
   compares our header row and value formats with the locked sample **byte for byte** (B11).
 - **Legacy headers** use the same mapping through `columns.ts`'s aliases.
 - Writing rules: the Shopify profile (§8.2).
@@ -1321,6 +1337,11 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
   applied in SRS v1.2 (§16, item 6).**
 - **Contents:** built from the job report and the dialog's state, with exactly the fields F8
   lists. One generator serves every export and is tested against a golden file.
+- **The same words everywhere** (V297): what a load's report says is one list
+  (`core/catalog/lines.ts`), shown by the panel, the export dialog and the report. The dialog's
+  warnings and the gate are `core/export/notes.ts`, which the report calls again, so it can't miss
+  a warning the dialog showed (F8 acceptance).
+- **At most 1,000 products are named for one reason** (`EXPORT_NAMED_MAX`, SRS R296), then counted.
 - **Store text can't fake report lines:** a product title containing a line break and "No
   warnings" would otherwise print a fake line. So store text in the report is one value per line,
   line breaks and other control characters are shown escaped (`\n`), and text-direction
@@ -1334,6 +1355,8 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **Control characters** (NUL and the others except tab, CR and LF) can break Excel or an import.
   They are kept as they are — removing them would change the data — and the products are listed
   in the report.
+- **JSON has neither problem:** `JSON.stringify` writes both as escapes, so nothing is swapped and
+  nothing is reported.
 - Nothing changes without being reported (P2).
 
 ## 9. Image pipeline (F9, F10, F11)
@@ -1485,6 +1508,10 @@ writes it once and the manifest points to it (F9).
   blob URL before it counts as failed (spike 4, V127). Closing the panel doesn't stop it: Chrome
   reads the blob when the download starts, so "Downloads outlive the panel" above covers blob
   parts too.
+- **An export's files** (V298) go one after the other, the report last. No download id is stored:
+  starting an export again makes a new file in a new folder. A panel closed between the two leaves
+  the data file without its report. A download the user cancelled, or a full disk, isn't tried
+  again; the full disk pauses the job, any other reason ends it `download-failed`.
 
 ### 9.7 Page scan in the helper (F10)
 
@@ -2098,6 +2125,9 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   optional host permission, and the test removes it while a job runs. `[confirm in M2 that a test
   can grant it without Chrome's prompt; if not, the pause is tested with a faked
   permissions.onRemoved event, and the real path is in the manual QA scripts (§13.10)]`
+- **Real downloads** (V299): Playwright saves each under a name of its own, in a folder of its own,
+  so nothing reaches the user's Downloads. The export tests note the names our code asks Chrome for,
+  and read the saved files from the paths `downloads.search` gives.
 
 ### 13.3 Fixtures
 
@@ -2408,6 +2438,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   `chrome.*`, with fast refresh — for UI work only.
 - `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
   `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
+- `npm run sync:upload-core`: copies the upload tool's validator again (§8.5). It refuses while
+  those files have uncommitted changes there, or import a file outside the list.
 - By hand only: `npm run smoke:live` before a release, `npm run live:m1` for M1's
   acceptance, `npm run live:catalog` for the catalog load, `npm run live:fallback` for the
   fallback loads and `npm run live:collections` for collections (§13.7); `npm run fixtures:synthetic` and
@@ -2959,3 +2991,12 @@ R numbers.
 | V290 | M2 slice F: the panel had no place to start enrichment or see what it did | `ProductBrowser`'s enrich block: the selection, else the products shown; the count and the setting said before it starts; off while the store's catalog or an enrichment runs, waits or is paused, and while the load is in progress. The latest load shows the enrichment report; the detail view a Barcode column once one is filled, and when the product's `.js` was read. |
 | V291 | M2 slice F: the end-to-end store answered no `.js` | §13.2: `.js` products, with one barcode, one price changed and one product gone. |
 | V292 | M2 slice F: the keyboard script had no steps for enrichment | `docs/qa/keyboard.md`: steps 17–18. |
+| V293 | M2 slice G1: whether the copied validator compiles and runs here was open (§3.1) | Measured: the 16 files compile unchanged under our strictness, and `validateFile` runs in Chromium with `csv-parse`'s browser build (browser test). `vite.config.ts` and the browser tests share the one alias. |
+| V294 | M2 slice G1: `csv.worker` is the first worker, and Vite builds workers apart, so what they bundle would have been missing from the licence notices | §4.5: one worker per export and its messages; the notices collect every worker's packages. |
+| V295 | M2 slice G1: "exports run one after another" had no lock behind it: two stores' exports can run in two heavy slots | §5.2: the `csv-worker` lock. |
+| V296 | M2 slice G1: §5.1 gave exports a row and nothing else, and §8.1 describes parts, which only the Shopify CSV has | §5.1: the job's scope, item and cursor; §8.1: what is built so far, and Blobs per chunk. SRS R291, R294, R295. |
+| V297 | M2 slice G1: the report must list every warning the dialog showed, but the panel wrote its own | §8.6: one list of lines, one set of warnings, called by all three. SRS R292, R296. |
+| V298 | M2 slice G1: §9.6 is written for image jobs that resume; an export starts again | §9.6: an export's files, and what isn't tried again. Closing the panel never cancels a started download. |
+| V299 | M2 slice G1, measured: Playwright saves every download under a name of its own | §13.2: names are checked as asked for, contents from the saved files. |
+| V300 | M2 slice G1: the accessibility test of S3 grew past its 30 seconds with the export dialog | Two tests: the product list with its export dialog, and collections with History. |
+| V301 | M2 slice G1: the keyboard script had no steps for exports | `docs/qa/keyboard.md`: steps 19–21. |

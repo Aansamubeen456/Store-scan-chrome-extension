@@ -35,6 +35,10 @@ export const DIAGNOSTIC_CODES = [
   'graphql.format-changed',
   // The same for a `collections.json` page (F6 step 1).
   'collections.format-changed',
+  // The export worker failed or crashed (§4.5); `detail` is the error's name.
+  'export.worker-failed',
+  // Chrome didn't save an export's file; `detail` is Chrome's own reason code.
+  'export.download-failed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

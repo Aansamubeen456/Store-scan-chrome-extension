@@ -123,7 +123,9 @@ export type JobReason =
   | 'format-changed'
   | 'finished'
   | 'finished-with-gaps'
-  | 'nothing-saved';
+  | 'nothing-saved'
+  /** Chrome didn't finish saving an export's file, or the user cancelled the download (F8). */
+  | 'download-failed';
 
 /** §5.6 (D37): the moves a job may make. A job is created queued or running. */
 const MOVES: Readonly<Record<JobState, readonly JobState[]>> = {

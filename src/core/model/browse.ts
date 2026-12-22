@@ -48,7 +48,7 @@ export interface BrowseItem {
 }
 
 /** The date as the timestamp writes it: the store's own day (or UTC's, for a `Z` time). */
-function dayOf(timestamp: string | undefined): string | null {
+export function dayOf(timestamp: string | undefined): string | null {
   return timestamp !== undefined && /^\d{4}-\d{2}-\d{2}/.test(timestamp)
     ? timestamp.slice(0, 10)
     : null;

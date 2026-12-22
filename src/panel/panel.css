@@ -247,6 +247,19 @@ body {
   margin: 0 0 var(--space);
 }
 
+/* F8: the export dialog, opened by its button in the product list or under a loaded collection. */
+.export__block {
+  margin: 0 0 var(--space);
+}
+
+.export {
+  margin-top: calc(var(--space) / 2);
+}
+
+.export label {
+  display: block;
+}
+
 .browse__scroll {
   height: min(60vh, 480px);
   overflow-y: auto;
