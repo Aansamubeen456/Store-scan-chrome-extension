@@ -552,8 +552,6 @@ export const STRINGS = {
       statuses: { draft: 'Draft', active: 'Active' },
       target: 'Target store currency (optional)',
       targetHint: 'Three letters, such as USD',
-      provisional:
-        'The format follows a sample from another tool, not yet a real Shopify export. Import one or two products first and check them.',
       unchanged:
         'Shopify imports the prices unchanged, as amounts in your target store’s own currency.',
       sameCurrency: (code: string): string => `Your target store uses ${code} too.`,
@@ -565,7 +563,7 @@ export const STRINGS = {
       active:
         'Status is Active: products are active in your target store as soon as they are imported. They still aren’t published on its online store.',
       handles:
-        'If your target store already has products with these handles, the import replaces them when “Overwrite products with matching handles” is ticked, and empties what this file leaves blank: cost, SEO, category and stock. Do a dry run in shopify-upload-tool first.',
+        'If your target store already has products with these handles, the import replaces them when “Overwrite products with matching handles” is ticked, and empties what this file leaves blank: cost, SEO, category, tax code, stock tracking, and any barcode, weight or picture alt text that wasn’t loaded. Do a dry run in shopify-upload-tool first.',
       images:
         'Pictures stay on the source store’s address. Shopify copies them during the import, so import before they are removed there.',
       collections:

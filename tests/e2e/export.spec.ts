@@ -144,7 +144,7 @@ test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save a
   await expect(dialog.getByText(E.notForShopify)).toBeVisible();
   await dialog.getByLabel(E.formats['shopify-csv']).check();
   await expect(dialog.getByText(E.notForShopify)).toHaveCount(0);
-  for (const line of [E.shopify.provisional, E.shopify.unchanged, E.shopify.drafts]) {
+  for (const line of [E.shopify.unchanged, E.shopify.drafts, E.shopify.handles]) {
     await expect(dialog.getByText(line)).toBeVisible();
   }
   // Typed letter by letter: only a whole code is taken, and it is kept as a setting.
@@ -181,7 +181,7 @@ test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save a
   const first = rows.filter((one) => one['Title'] !== '');
   expect(first).toHaveLength(TOTAL);
   for (const one of first) {
-    expect(one).toMatchObject({ Status: 'active', 'Published on online store': 'FALSE' });
+    expect(one).toMatchObject({ Status: 'active', 'Published on online store': 'false' });
   }
   expect(report).toContain('Format: Shopify import CSV, current column names, status active\n');
   expect(report).toContain('You chose “Save anyway”.');

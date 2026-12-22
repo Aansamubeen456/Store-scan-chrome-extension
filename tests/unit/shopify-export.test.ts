@@ -23,6 +23,7 @@ import { checkPart } from '../../src/core/export/validate-part';
 import { SHOPIFY_PART_BYTES } from '../../src/shared/limits';
 import { STRINGS } from '../../src/shared/strings';
 import { COLUMN_BY_HEADER } from '../../vendor/upload-tool-core/headers/columns';
+import { parseBarcodes } from '../../vendor/upload-tool-core/normalize/values';
 import { validateFile } from '../../vendor/upload-tool-core/pipeline/validate';
 
 const ORIGIN = 'https://shop.example';
@@ -109,21 +110,20 @@ const filled = (row: Record<string, string> | undefined): Record<string, string>
   Object.fromEntries(Object.entries(row ?? {}).filter(([, value]) => value !== ''));
 
 describe('columns and spellings (DESIGN §8.3)', () => {
-  it('[F8] the older header row is the sample’s, byte for byte, without its market columns', () => {
+  it('[F8] the older header row is the real export’s, byte for byte, without the columns we leave out', () => {
     const { finished } = exported([mug]);
     const [header = ''] = textOf(finished[0]).split('\n');
     const sample = lock.sample.header.split(',');
     const kept = sample.filter((name) => !lock.sample.leftOut.columns.includes(name));
     expect(header).toBe(kept.join(','));
-    expect(kept).toHaveLength(sample.length - 2);
+    expect(kept).toHaveLength(sample.length - lock.sample.leftOut.columns.length);
   });
 
   it('[F8] [D11] the current names are the upload tool’s, for the same columns, one barcode column', () => {
-    const field = (key: string): string => (key === 'barcodeLegacy' ? 'barcodes' : key);
     const current = SHOPIFY_COLUMNS.current;
     for (const { header } of current) expect(COLUMN_BY_HEADER.get(header)?.header).toBe(header);
     expect(current.map(({ key }) => key).sort()).toEqual(
-      SHOPIFY_COLUMNS.legacy.map(({ key }) => field(key)).sort(),
+      SHOPIFY_COLUMNS.legacy.map(({ key }) => key).sort(),
     );
     for (const columns of Object.values(SHOPIFY_COLUMNS)) {
       expect(columns.filter(({ header }) => /barcode/i.test(header))).toHaveLength(1);
@@ -132,9 +132,10 @@ describe('columns and spellings (DESIGN §8.3)', () => {
 });
 
 describe('rows (SRS F8 "Row order")', () => {
-  it('[F8] the product with its first variant and picture, its other variants, its other pictures', () => {
+  it('[F8] variant n and picture n share row n, as Shopify’s admin writes them', () => {
     const rows = rowsOf(exported([shirt]).finished[0]);
-    expect(rows).toHaveLength(4);
+    // Two variants and three pictures.
+    expect(rows).toHaveLength(3);
     expect(filled(rows[0])).toEqual({
       Handle: 'lawn-shirt',
       Title: 'Lawn shirt, "Summer"',
@@ -143,22 +144,22 @@ describe('rows (SRS F8 "Row order")', () => {
       Type: 'Shirts',
       Tags: 'new, lawn',
       // Blank would publish the product, and an absent status would make it active.
-      Published: 'FALSE',
+      Published: 'false',
       Status: 'draft',
       'Option1 Name': 'Size',
       'Option1 Value': 'M',
       'Option2 Name': 'Colour',
       'Option2 Value': 'Red',
       'Variant SKU': 'LS-M',
-      'Variant Barcode': '4006381333931',
+      'Variant Barcodes': '4006381333931',
       'Variant Grams': '250',
       'Variant Weight Unit': 'g',
       'Variant Inventory Policy': 'deny',
       'Variant Fulfillment Service': 'manual',
       'Variant Price': '64.80',
       'Variant Compare At Price': '80.00',
-      'Variant Requires Shipping': 'TRUE',
-      'Variant Taxable': 'TRUE',
+      'Variant Requires Shipping': 'true',
+      'Variant Taxable': 'true',
       'Image Src': cdn('a.jpg'),
       'Image Position': '1',
       'Image Alt Text': 'Front',
@@ -173,16 +174,18 @@ describe('rows (SRS F8 "Row order")', () => {
       'Variant Inventory Policy': 'deny',
       'Variant Fulfillment Service': 'manual',
       'Variant Price': '70.00',
-      'Variant Taxable': 'FALSE',
+      'Variant Taxable': 'false',
       'Variant Image': cdn('b.jpg'),
-    });
-    expect(filled(rows[2])).toEqual({
-      Handle: 'lawn-shirt',
       'Image Src': cdn('b.jpg'),
       'Image Position': '2',
       'Image Alt Text': 'Back',
     });
-    expect(filled(rows[3])).toMatchObject({ 'Image Position': '3' });
+    // No variant is left for the third picture: only the picture's own cells.
+    expect(filled(rows[2])).toEqual({
+      Handle: 'lawn-shirt',
+      'Image Src': cdn('c.jpg'),
+      'Image Position': '3',
+    });
   });
 
   it('[F8] a product without options is "Title" / "Default Title"; Active is written when chosen', () => {
@@ -192,8 +195,88 @@ describe('rows (SRS F8 "Row order")', () => {
       'Option1 name': 'Title',
       'Option1 value': 'Default Title',
       Status: 'active',
-      'Published on online store': 'FALSE',
+      'Published on online store': 'false',
     });
+  });
+
+  it('[F8] a product without variants or pictures has its row; more variants than pictures too', () => {
+    const rows = rowsOf(
+      exported([
+        { ...mug, variants: [] },
+        { ...shirt, images: shirt.images.slice(0, 1) },
+      ]).finished[0],
+    );
+    expect(rows.map((row) => [row['Handle'], row['Variant Price'], row['Image Position']])).toEqual(
+      [
+        ['mug', '', ''],
+        ['lawn-shirt', '64.80', '1'],
+        ['lawn-shirt', '70.00', ''],
+      ],
+    );
+  });
+
+  it('[F8] a barcode or SKU is written as it is: no apostrophe, and the list’s own signs escaped', () => {
+    const odd = 'upc:12;3\\4';
+    const { finished } = exported([
+      {
+        ...mug,
+        variants: [{ id: '1', options: [], sku: '00131', barcode: '850033318005', price: '1.00' }],
+      },
+      { ...mug, handle: 'odd', variants: [{ id: '2', options: [], barcode: odd, price: '1.00' }] },
+    ]);
+    expect(rowsOf(finished[0])[0]).toMatchObject({
+      'Variant SKU': '00131',
+      'Variant Barcodes': '850033318005',
+    });
+    // The column takes several barcodes; the upload tool still reads this one as one.
+    const read = validateFile(finished[0]?.bytes ?? new Uint8Array());
+    const barcodes = read.products[1]?.variants[0]?.fields.barcodes;
+    const parsed = parseBarcodes(barcodes?.state === 'value' ? barcodes.value : '');
+    expect(parsed.ok ? parsed.value.map((barcode) => barcode.value) : parsed).toEqual([odd]);
+  });
+
+  it('[F8] [D79] what public data never gives keeps its column, always blank, and the dialog says so', () => {
+    const [first] = shirt.variants;
+    const known: ProductRecord = {
+      ...shirt,
+      options: [...shirt.options, { name: 'Fit', values: ['Slim'] }],
+      variants: [{ ...first!, options: ['M', 'Red', 'Slim'], inventoryManagement: 'shopify' }],
+    };
+    const rows = rowsOf(exported([known]).finished[0]);
+    const blank = SHOPIFY_COLUMNS.legacy
+      .map((column) => column.header)
+      .filter((name) => rows.every((row) => row[name] === ''));
+    expect(blank).toEqual([
+      'Product Category',
+      'Variant Inventory Tracker',
+      'Gift Card',
+      'SEO Title',
+      'SEO Description',
+      'Variant Tax Code',
+      'Cost per item',
+    ]);
+    // An import that overwrites a product empties these, so the warning has to name them (R300).
+    for (const name of ['cost', 'SEO', 'category', 'tax code', 'stock tracking', 'barcode']) {
+      expect(STRINGS.export.shopify.handles).toContain(name);
+    }
+  });
+
+  it('[F8] an option the store itself calls "Title" keeps its values', () => {
+    const wax: ProductRecord = {
+      ...mug,
+      options: [{ name: 'Title', values: ['Ski wax', 'Special ski wax'] }],
+      variants: ['Ski wax', 'Special ski wax'].map((option, i) => ({
+        id: String(i),
+        options: [option],
+        price: '24.95',
+      })),
+    };
+    const { finished, check } = exported([wax]);
+    expect(rowsOf(finished[0]).map((row) => [row['Option1 Name'], row['Option1 Value']])).toEqual([
+      ['Title', 'Ski wax'],
+      ['', 'Special ski wax'],
+    ]);
+    expect(check.errors.found).toEqual([]);
   });
 
   it('[F8] picture addresses get a scheme or their store, and are otherwise untouched', () => {
@@ -386,7 +469,7 @@ describe('what the dialog warns of, and the report repeats (SRS F8, F6)', () => 
 
   it('[F8] [F6] currency, drafts or active, matching handles, pictures, collections, language', () => {
     const plain = importNotes(source, settings);
-    for (const line of [S.provisional, S.unchanged, S.drafts, S.handles, S.images, S.collections]) {
+    for (const line of [S.unchanged, S.drafts, S.handles, S.images, S.collections]) {
       expect(plain).toContain(line);
     }
     const target = (code: string, over: Partial<ExportSource> = {}): string[] =>

@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.29 · **Date:** 2026-12-22 · **Implements:** SRS v1.28
+**Version:** 1.30 · **Date:** 2026-12-22 · **Implements:** SRS v1.29
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D78 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D79 are agreed (D19 replaced by
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314.
 
 ---
 
@@ -1277,17 +1277,18 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **Columns and value formats** come from `core/export/shopify-columns.lock.json` and are
   cross-checked with the copied `columns.ts` (F8, R18). A test compares our header row with the
   locked sample **byte for byte** (B11).
-- **The lock is provisional** (V302, SRS R297): made from `docs/all_products.csv`, which another tool
-  wrote, until the aansa-dev export is here. Its `provisional` flag puts the warning in the dialog
-  and the report. **To replace it:** put the real export's header, its columns under the older or
-  the current names and its value spellings in the lock, set `provisional` to false, and set F14's
-  default headers to the ones it uses. No code changes, unless the real file orders rows differently.
+- **The lock comes from a real admin export** (V311, SRS R304) the user made on 2026-12-22. The file
+  itself isn't in the repository, since it holds real product data; the lock keeps its header
+  without that store's own metafield and market columns, and names the columns we leave out and why.
+  A newer export replaces it the same way: header, both lists of names, spellings.
 - **Two header sets, one mapping:** the lock lists the same columns under the older and the current
   names; `columns.ts` says which value each name holds, so a name it doesn't know fails at once.
   Either set has one barcode column (Shopify refuses a file with two).
-- **Rows** (`core/export/shopify.ts`, V303): the product with its first variant and picture; its
-  other variants; its other pictures. Prices exactly as the store gave them; a picture's alt text
+- **Rows** (`core/export/shopify.ts`, V303, V312): variant n and picture n share row n, as the admin
+  writes them; the product's own cells are on row 1. Prices exactly as the store gave them; a picture's alt text
   from the picture, or from a variant that shows it; `//cdn…` gets `https:`, a bare path its store.
+- **Columns nothing public fills stay, blank** (D79): cost, SEO, category, tax code, stock tracker, gift
+  card. A test names them, so a new one can't appear without the overwrite warning being looked at.
 - Writing rules: the Shopify profile (§8.2).
 
 ### 8.4 Analysis CSV, Excel and JSON
@@ -2181,7 +2182,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - Every Shopify CSV fixture passes the copied `validateFile` with no errors (unit test) and the
   upload tool's CLI `validate` (a script that needs the upload tool's folder; required before M2
   sign-off).
-- The header row matches the locked sample byte for byte (B11); the sample is provisional (V302).
+- The header row matches the locked admin export byte for byte (B11, V311).
 - **Automated read-back** (unit test, every run): each export made from a fixture is read back
   with the copied parser and compared with its source data — titles, handles, options, variants,
   prices, image links. Quoting, line-break and part-boundary bugs show up on every run, not only
@@ -2619,6 +2620,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D76 | The product selection, the list's view (search, filters, sort, filters unfolded, open product, scroll) and the list rows already read are kept in the panel page's memory, per store, while it is open; nothing is written to disk. Rows are kept for the last 3 stores used | Switching to another tab and back re-reads the page and rebuilds the store's view (F1), which wiped the list (found by the accessibility check, which opens a tab); reading 25,000 saved products again took 2.3 s each time. SRS F7 asks the selection to survive filter changes and rescans, not a closed panel | Component state only (lost on every tab switch); an IndexedDB table (survives a closed panel, but adds a table, a schema change and saved choices of products that may have gone from the store) | Agreed 2026-12-16 (M2 slice E1, SRS R277) |
 | D77 | F6 step 4's product → collections map is **membership rows only**: a `membership` job reads the collection list again, then each collection's products, and saves which products each holds, in collection order, on its own collection-list snapshot — no product data. What uses it (the collection filter and "Collection order", later export by collection) works over the loaded catalog, and counts what a collection lists that isn't loaded | The filter and the order need only ids and positions; copying every collection's products would write a second, partial copy of the catalog and need a `/cart.js` for its currency (R276), and a store with 300 collections would cost the same requests either way. Without product data the run needs no currency and no tab (D56) | A collection snapshot per collection (D74) for every collection (the same requests, many snapshots, a currency each); filling the map from F5's load (`products.json` doesn't say which collections a product is in) | Agreed 2026-12-21 (M2 slice E2, SRS R282) |
 | D78 | F5's barcode and weight enrichment **fills the catalog snapshot it was run on**: each product it reads gets a new record with the blanks filled (barcode, weight, stock tracking — never a value the list gave, never a price) and its `snapshotProducts` row records `enriched` (source, time, fields); the header gains an `enrichment` report; the load keeps its `finishedAt`, status and report | What the user browses and exports is one load; enrichment completes it, so the list, the detail view and the exports (F8) read one product, not a merge. Records stay content-addressed and shared (D18): the row moves to the new record, and the old one goes only when nothing else names it. The comparison (F13, M6) leaves enriched fields out unless both snapshots enriched the product (SRS R290) | A new snapshot copying the load with the enriched products (a second copy of 25,000 rows for 1,000 barcodes, and two loads of one moment in History); separate enrichment rows read beside each record (schema version 2, and every reader merges) | Agreed 2026-12-21 by the user (M2 slice F, SRS R286) |
+| D79 | The Shopify CSV **keeps the planned columns that public data never fills**, blank: cost, SEO title and description, category, tax code, stock tracker, gift card. The dialog and the report say what an overwriting import would empty | The user's choice; SRS F8 already planned them blank. The cost is that an import with "Overwrite products with matching handles" ticked empties those values, so the warning must name them all | Leaving the columns out (offered, not chosen): should keep a matching product's values | Agreed 2026-12-22 (SRS R308) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -3036,3 +3038,7 @@ R numbers.
 | V308 | M2 slice G2: importing the validator where its results are shown added about 47 kB to the panel | §8.5: two files; only the worker loads it. |
 | V309 | M2 slice G2: the keyboard script and the accessibility test had nothing for the Shopify CSV | `docs/qa/keyboard.md`: steps 22–24; an accessibility test of its own covers the export dialog, its choices and the "Save anyway" row. |
 | V310 | M2 slice G2: switching to another tab and back closed an open export dialog, while the list kept its view; the target store's currency is looked up in another tab | §7.1: the dialog keeps whether it is open, its products and its file, per load, in the panel page's memory. "Export anyway" is asked again. |
+| V311 | The user's admin export of all products arrived (2026-12-22) | §8.3: the lock is made from it; the `provisional` flag and its warning are gone. SRS R304. |
+| V312 | The real export's rows and spellings, compared cell by cell with ours made from the same 100 products: the same 237 rows in the same order. What differs is meant: draft and unpublished, whole grams, no apostrophes, unknown cells blank | §8.3: picture n on variant n's row. SRS R305–R307. A gift card is written as an ordinary product: public data doesn't say it is one. |
+| V313 | The copied validator reads the real export's own weights (`0.0`, `118.0`) as errors and keeps the apostrophe as part of a SKU | Nothing here: our files have neither. For the upload tool to fix, then `sync:upload-core`. |
+| V314 | The overwrite warning named cost, SEO, category and stock tracking, but tax codes are blank too, and so is any barcode, weight or alt text the load doesn't have (`products.json` never gives a barcode; enrichment does) | §8.3: the blank columns, and a test that names them; the dialog's and the report's line. Gift card is blank too, but not in the warning: whether an import changes it on an existing product isn't known. SRS R308, D79. |

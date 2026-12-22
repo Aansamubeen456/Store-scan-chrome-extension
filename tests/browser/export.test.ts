@@ -406,7 +406,7 @@ describe('the Shopify import CSV as a job (SRS F8 format 1; DESIGN §8.1, §8.5)
     expect(rows.find((row) => row['Image Src'] !== '')?.['Image Src']).toBe(
       'http://shop.example/a.jpg',
     );
-    expect(rows[0]).toMatchObject({ Status: 'active', Published: 'FALSE' });
+    expect(rows[0]).toMatchObject({ Status: 'active', Published: 'false' });
     expect(await text(1)).toContain('You chose “Save anyway”.');
   });
 

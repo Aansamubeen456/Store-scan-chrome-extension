@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.28 · **Date:** 2026-12-22 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.29 · **Date:** 2026-12-22 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -21,7 +21,9 @@ E1 found while building the product list (R277–R281); v1.25 applies what M2 sl
 building thumbnails, "Formatted" and the collection filter (R282–R285); v1.26 applies what M2 slice
 F found while building barcode and weight enrichment (R286–R290); v1.27 applies what M2 slice G1
 found while building the analysis CSV and JSON exports (R291–R296); v1.28 applies what M2 slice G2
-found while building the Shopify import CSV, whose format is provisional (R297–R303).
+found while building the Shopify import CSV, whose format was provisional (R297–R303); v1.29 locks
+that format to a real export of Shopify's admin (R304–R307) and keeps the columns public data can't
+fill, blank (R308).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -29,7 +31,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -649,26 +651,26 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Scopes:** all / filtered / selected / collection. All and selected keep the store's order;
   filtered keeps the order the list shows (R294).
 - **Formats:**
-  1. **Shopify import CSV** — the older (legacy) headers by default for now, current headers as an
-     option (R297); one row per variant, extra rows per additional image; Option1 "Title"/"Default Title" for
+  1. **Shopify import CSV** — the older (legacy) headers by default, which Shopify's admin still
+     writes, current headers as an option (R304); one row per variant, extra rows per additional image; Option1 "Title"/"Default Title" for
      single-variant products; exactly one barcode column (Shopify fails a file with both `Barcode`
      and `Barcodes` — from upload tool's column notes). UTF-8, LF line endings, no BOM.
      **Source of truth for headers and value formats:** Shopify's docs table, its 61-column sample
      template and the legacy names disagree (e.g. "Barcodes" vs "Variant Barcodes"). So we
      **export a real CSV from aansa-dev and lock both the headers and the value formats to it**
      (true/false spelling, weight values, status values, option and tag separators), cross-checked
-     with upload tool `columns.ts`. Not made in M0 (R251), so the analysis CSV and JSON were built
-     first (R291).
-     **Provisional until that export is here** (R297, user's choice 2026-12-22): the format follows
-     the CSVs in `docs/`, which another tool made. The dialog and the report say so and advise
-     importing one or two products first. The aansa-dev export then replaces the locked sample, and
-     current headers become the default again if it uses them.
+     with upload tool `columns.ts`. **Locked since 2026-12-22** (R304) to the export of all products
+     the user made from Shopify's admin. Left out: that store's own metafield and market columns, and
+     columns nothing public fills and that weren't planned (linked options, unit price, packed size).
+     Two spellings differ on purpose (R306): SKUs and barcodes have no apostrophe, weights are whole
+     grams.
      **Rows:** what describes the product (title, description, vendor, type, tags, published, option
      names, status) is on its first row only, as in Shopify's template (R299). Inventory policy is
      `deny` and fulfilment service `manual` on every variant row (R298). Weight and its unit are
      blank when the weight isn't known.
-     **Row order:** one product's rows are always together and in Shopify's order — product row,
-     further variant rows, then extra image rows. Never re-sorted (Shopify separates image rows
+     **Row order:** one product's rows are always together and in Shopify's order — variant n and
+     image n share row n; when there are more images than variants, the rest are rows of their own
+     (R305). Never re-sorted (Shopify separates image rows
      from their product if a file is sorted).
   2. **Analysis CSV** (one row per variant, flat, Excel-friendly, UTF-8 BOM, formula-injection-safe).
      Its columns use **F7's definitions**, so the file agrees with the screen: product handle,
@@ -695,7 +697,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     Shopify's import replaces them when 'Overwrite products with matching handles' is ticked.
     Run a dry run in `shopify-upload-tool` first" — it shows create / update / blocked per
     product. The dialog also says that such an import **empties what the file leaves blank**: cost,
-    SEO, category and stock (R300).
+    SEO, category, tax code and stock tracking, and any barcode, weight or picture alt text that
+    wasn't loaded (R300, R308).
   - The migration warnings are shown for this format only: the other files can't be imported (R303).
 - **Gate on incomplete data:** if the catalog finished with gaps or the currency isn't confirmed,
   **every format** needs an explicit **"Export anyway"** (R292), and the affected products are
@@ -705,7 +708,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   rest, ends "completed with gaps" and the report says how many (R295).
 - **Defaults that protect the target store:** Status = **draft** (Shopify's own default is
   *active* — we always write the column; "Active" is a setting, F14, and the dialog then warns); "Published on online store" = false; inventory columns
-  blank (not public); cost blank; SEO blank; image alt only where products.json exposes it.
+  blank (not public); cost blank; SEO blank — the columns stay in the file (R308); image alt only where products.json exposes it.
 - **Shopify limits checked before export (warn, never silently drop):** 15 MB per file → split
   by whole products; 3 options; 250 images; 250 tags; handles letters/numbers/dashes only (flag
   others); image URLs must be public https; **images larger than 5000 × 5000 px flagged**
@@ -1149,7 +1152,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | **Product browser** | | | |
   | Product description view | Plain text | Plain text / Formatted | F7 |
   | **Export** | | | |
-  | Shopify CSV headers | Legacy, for now (R297) | Current / Legacy | F8 |
+  | Shopify CSV headers | Legacy (R304) | Current / Legacy | F8 |
   | Status column in Shopify CSV | Draft | Draft / Active | F8 |
   | "Collection" column rule | None | None / First found / Most specific | F6 |
   | Analysis CSV separator | Comma | Comma / Semicolon, with decimal commas (Excel in some regions; R179) | F8 |
@@ -1690,6 +1693,11 @@ max 1 MB, 7 days.
 | R301 | M2 slice G2: F8 said the user "sees the same errors", not what happens then | F8 Validation: nothing is saved until "Save anyway"; the report lists the problems and that choice. |
 | R302 | M2 slice G2: "points at the source store's domain" missed relative links and pictures on cdn.shopify.com, where most stores' description pictures are | F8 Links back: both count, in `srcset` too. |
 | R303 | M2 slice G2: "the dialog always shows" the migration warnings, but only one format can be imported | F8 dialog: they are shown with the Shopify CSV; the other formats say Shopify can't import them. |
+| R304 | 2026-12-22: the user added the admin's own export of all products (100 products, 237 rows, 63 columns) | F8 format 1, F14: the format is locked to it and no longer provisional; it replaces R297's sample. It writes the older column names, so Legacy stays the default; `true` / `false` in lower case; one `Variant Barcodes` column; no quantity column. |
+| R305 | The real export puts image n on variant n's row; F8 said image rows come after all variant rows | F8 Row order follows the export. |
+| R306 | The real export writes an apostrophe before SKUs and barcodes of digits only, and weights with decimals. In the 103 variants with a SKU that are also in the store's public data, the SKU is the same without the apostrophe; Shopify's help asks for grams without decimals | F8: SKUs and barcodes exactly as the store has them, no apostrophe (P1); whole grams. |
+| R307 | `Variant Barcodes` holds several barcodes, split by `;`, with an optional `type:` before each | F8: ours is always one, so those signs in a barcode are escaped with a backslash, as Shopify's help describes. |
+| R308 | Columns Store Scan can never fill (cost, SEO, category, tax code, stock tracker) empty a matching product's values on an overwriting import; leaving the columns out should keep them. The warning didn't name tax codes, or barcodes, weights and alt text that weren't loaded | F8: the columns stay, blank (user's choice 2026-12-22, DESIGN D79); the dialog and the report name what such an import would empty. Gift card is blank too, but whether an import changes it isn't known (DESIGN V314). |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1820,7 +1828,8 @@ pixel-frame address pattern (F4), thumbnail size option (F7), Shopify CDN size s
    review (F4, F15, R161):** seed from the Apache-2.0 list (~300 apps) with attribution, verify the
    top 50 by hand on matrix stores, never copy GPL data.
 2. ~~Shopify CSV default?~~ **Settled during review (F8, R18, R82):** current headers and value
-   formats locked from a real aansa-dev export; legacy headers as an option.
+   formats locked from a real aansa-dev export; legacy headers as an option. That export writes the
+   legacy names, so they are the default and the current ones the option (R304).
 3. ~~Should exports also support WooCommerce CSV?~~ **Decided 2026-12-10 (user):** later, in v1.1
    (stays in the B13b backlog); v1 exports only for Shopify and analysis.
 4. ~~Snapshot retention default (5?) and whether to auto-snapshot on every visit.~~ **Settled in

@@ -71,7 +71,7 @@ export const SETTINGS = {
   // Product browser
   descriptionView: choice('plain', ['plain', 'formatted'] as const, 'F7'),
   // Export
-  // The older names are those of the sample the format is locked to for now (SRS R297).
+  // The older names are the ones Shopify's own admin writes (SRS R304).
   csvHeaders: choice('legacy', ['current', 'legacy'] as const, 'F8'),
   csvStatus: choice('draft', ['draft', 'active'] as const, 'F8'),
   collectionColumn: choice('none', ['none', 'firstFound', 'mostSpecific'] as const, 'F6'),

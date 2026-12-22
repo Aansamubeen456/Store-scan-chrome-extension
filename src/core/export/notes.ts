@@ -8,7 +8,6 @@ import { catalogLines } from '../catalog/lines';
 import type { CatalogReport } from '../catalog/load';
 import type { ProductSource } from '../catalog/record';
 import type { Settings } from '../settings/schema';
-import { FORMAT_IS_PROVISIONAL } from './shopify-columns';
 
 /** What an export needs to know about the load it writes: a products snapshot's header (§7.2). */
 export interface ExportSource {
@@ -74,7 +73,6 @@ export function importNotes(source: ExportSource, settings: ImportSettings): str
               : S.otherCurrency(target, source.currency),
           ];
   return [
-    ...(FORMAT_IS_PROVISIONAL ? [S.provisional] : []),
     S.unchanged,
     ...currency,
     settings.csvStatus === 'active' ? S.active : S.drafts,

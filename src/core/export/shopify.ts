@@ -1,6 +1,7 @@
-// The Shopify import CSV (SRS F8 format 1; docs/DESIGN.md §8.3): a product's rows, always together —
-// the product with its first variant and picture, its other variants, then a row for each further
-// picture. Prices, text and picture addresses are the store's own, exactly (P1, B7).
+// The Shopify import CSV (SRS F8 format 1; docs/DESIGN.md §8.3): a product's rows, always together,
+// as Shopify's admin writes them — variant n and picture n share row n, whichever there are more of
+// decides how many rows (R305). Prices, text and picture addresses are the store's own, exactly
+// (P1, B7).
 import type { ColumnKey } from '../../../vendor/upload-tool-core/headers/columns';
 import type { ImageRecord, ProductRecord, VariantRecord } from '../catalog/record';
 import type { Cell } from './csv-writer';
@@ -56,14 +57,16 @@ function imageCells(product: ProductRecord, at: number, origin: string): Row {
   };
 }
 
+/** The column takes several, split by `;`, each with an optional `type:`: ours is always one. */
+const barcodeCell = (barcode: string): string => barcode.replace(/[\\;:]/g, '\\$&');
+
 function variantCells(product: ProductRecord, variant: VariantRecord, origin: string): Row {
   const image = imageOf(product, variant);
-  const barcode = variant.barcode ?? '';
   return {
     sku: variant.sku ?? '',
-    // One of the two is in the file, never both: Shopify refuses that (F8).
-    barcodes: barcode,
-    barcodeLegacy: barcode,
+    // The admin writes an apostrophe before a SKU or barcode of digits only. It isn't part of either:
+    // the store's public data doesn't have it, so neither does this file (R306).
+    barcodes: barcodeCell(variant.barcode ?? ''),
     price: variant.price ?? '',
     compareAtPrice: variant.compareAtPrice ?? '',
     chargeTax: yesNo(variant.taxable),
@@ -93,37 +96,35 @@ function optionCells(
   return row;
 }
 
+/** What describes the product. */
+const productCells = (product: ProductRecord, format: ShopifyFormat): Row => ({
+  title: product.title ?? '',
+  description: product.bodyHtml ?? '',
+  vendor: product.vendor ?? '',
+  type: product.productType ?? '',
+  tags: product.tags.join(V.tagSeparator),
+  // Shopify publishes a product whose cell is blank, so it is always written (F8).
+  published: V.no,
+  status: V.status[format.status],
+});
+
 /**
  * A product's rows. What describes the product is on its first row only, as in Shopify's template;
  * cost, SEO, category, gift card and stock are never public, so they stay blank.
  */
 function rowsOf(product: ProductRecord, format: ShopifyFormat): Row[] {
-  const [firstVariant, ...otherVariants] = product.variants;
-  const rows: Row[] = [
-    {
-      handle: product.handle,
-      title: product.title ?? '',
-      description: product.bodyHtml ?? '',
-      vendor: product.vendor ?? '',
-      type: product.productType ?? '',
-      tags: product.tags.join(V.tagSeparator),
-      // Shopify publishes a product whose cell is blank, so it is always written (F8).
-      published: V.no,
-      status: V.status[format.status],
-      ...optionCells(product, firstVariant, true),
-      ...(firstVariant === undefined ? {} : variantCells(product, firstVariant, format.origin)),
-      ...imageCells(product, 0, format.origin),
-    },
-  ];
-  for (const variant of otherVariants) {
+  const rows: Row[] = [];
+  // A product listed without variants or pictures still has its row.
+  const length = Math.max(1, product.variants.length, product.images.length);
+  for (let at = 0; at < length; at += 1) {
+    const variant = product.variants[at];
     rows.push({
       handle: product.handle,
-      ...optionCells(product, variant, false),
-      ...variantCells(product, variant, format.origin),
+      ...(at === 0 ? productCells(product, format) : {}),
+      ...(at === 0 || variant !== undefined ? optionCells(product, variant, at === 0) : {}),
+      ...(variant === undefined ? {} : variantCells(product, variant, format.origin)),
+      ...imageCells(product, at, format.origin),
     });
-  }
-  for (let at = 1; at < product.images.length; at += 1) {
-    rows.push({ handle: product.handle, ...imageCells(product, at, format.origin) });
   }
   return rows;
 }
