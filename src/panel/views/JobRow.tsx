@@ -2,7 +2,7 @@
 // shared by the Products and Collections sections.
 import { useState } from 'react';
 import { readCatalogScope } from '../../app/catalog';
-import { readExportScope, savedFilesOf } from '../../app/export';
+import { importAskOf, readExportScope, savedFilesOf } from '../../app/export';
 import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
 import type { FallbackReader } from '../../core/catalog/load';
 import { madeByNewer, type JobRecord } from '../../core/jobs/job';
@@ -81,6 +81,8 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
   const live = waiting || job.state === 'running';
   const ask =
     job.state === 'paused' && job.stateReason === 'needs-approval' ? askOf(job.cursor) : null;
+  const problems =
+    job.state === 'paused' && job.stateReason === 'import-errors' ? importAskOf(job) : null;
 
   return (
     <li className="jobs__row">
@@ -95,6 +97,19 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
         </p>
       ))}
       {ask !== null ? <p>{askText(ask)}</p> : null}
+      {problems !== null ? (
+        <>
+          <p>{STRINGS.export.check.found(problems.problems)}</p>
+          <ul className="panel__list jobs__problems">
+            {problems.lines.map((line, at) => (
+              <li key={at}>{line}</li>
+            ))}
+            {problems.problems > problems.lines.length ? (
+              <li>{STRINGS.export.check.more(problems.problems - problems.lines.length)}</li>
+            ) : null}
+          </ul>
+        </>
+      ) : null}
       {job.stateReason === 'access-ended' && job.state === 'paused' ? (
         <p className="panel__muted">{STRINGS.jobs.accessHint}</p>
       ) : null}
@@ -120,9 +135,11 @@ export function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) 
                 ? STRINGS.jobs.start
                 : ask !== null
                   ? STRINGS.catalog.ask.continue
-                  : isExport
-                    ? STRINGS.jobs.startAgain
-                    : STRINGS.jobs.resume}
+                  : problems !== null
+                    ? STRINGS.export.check.saveAnyway
+                    : isExport
+                      ? STRINGS.jobs.startAgain
+                      : STRINGS.jobs.resume}
             </button>
           ) : null}
           {newer ? null : (

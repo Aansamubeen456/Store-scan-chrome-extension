@@ -11,7 +11,7 @@ export interface ExportRequest {
 export type ExportMessage =
   /** Products written so far. */
   | { kind: 'progress'; done: number }
-  /** The whole file, complete: a download starts only from this (§8.1 step 6). */
-  | { kind: 'done'; file: Blob; counts: ExportCounts }
+  /** Every file, complete: a download starts only from these (§8.1 step 6). */
+  | { kind: 'done'; files: Blob[]; counts: ExportCounts }
   /** The database or the writer failed: an error's name, never store data (§11.7). */
   | { kind: 'failed'; errorName: string };

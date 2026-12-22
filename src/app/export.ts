@@ -1,9 +1,10 @@
 // Exports as jobs (SRS F8; docs/DESIGN.md §8.1; D46): the worker reads the saved products and
-// builds one complete file, which Chrome then saves with its report beside it. The export holds the
+// builds complete files, which Chrome then saves with their report beside them. The export holds the
 // load's lock in shared mode for its whole run, so a scan or a delete waits and the file never
 // mixes two states. An export that stops early leaves no file behind; Resume starts it again.
 import type { ExportContent, ExportCounts, ExportFormat } from '../core/export/build';
-import { exportNames } from '../core/export/names';
+import { importProblems, problemLines, type ImportCheck } from '../core/export/import-check';
+import { exportNames, partNames } from '../core/export/names';
 import { needsExportAnyway, type ExportSource } from '../core/export/notes';
 import type { ExportMessage, ExportRequest } from '../core/export/protocol';
 import { exportReport, type ExportScopeKind } from '../core/export/report';
@@ -14,13 +15,14 @@ import type { StoreScanDb } from '../db/open';
 import type { ProductsSnapshotRow } from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
 import { saveFile, type SaveOutcome } from '../platform/downloads';
+import { IMPORT_PROBLEMS_SHOWN } from '../shared/limits';
 import type { JobContext, JobEngine, JobOutcome, StartResult } from './jobs';
 import { hold } from './locks';
 
 /** One export at a time in every window (§4.5): each builds a whole file. */
 const WORKER_LOCK = 'csv-worker';
 
-const FORMATS: readonly ExportFormat[] = ['analysis-csv', 'json'];
+const FORMATS: readonly ExportFormat[] = ['shopify-csv', 'analysis-csv', 'json'];
 const SCOPES: readonly ExportScopeKind[] = ['all', 'filtered', 'selected', 'collection'];
 
 /** An export job's scope. The products of a filtered or selected export are its one job item. */
@@ -47,6 +49,28 @@ export function readExportScope(value: unknown): ExportScope | null {
 export function savedFilesOf(job: Pick<JobRecord, 'type' | 'cursor'>): string[] {
   const files = job.type === 'export' ? job.cursor?.['files'] : undefined;
   return Array.isArray(files) ? files.filter((name) => typeof name === 'string') : [];
+}
+
+/** What the import check found, for the user's "Save anyway" (§8.5). */
+export interface ImportAsk {
+  problems: number;
+  /** The first of them, in words; they can hold store text. */
+  lines: string[];
+}
+
+/** The question a paused Shopify export waits on; null when it asks nothing. */
+export function importAskOf(job: Pick<JobRecord, 'type' | 'cursor'>): ImportAsk | null {
+  const ask = job.type === 'export' ? job.cursor?.['ask'] : undefined;
+  if (typeof ask !== 'object' || ask === null) return null;
+  const { problems, lines } = ask as Partial<Record<keyof ImportAsk, unknown>>;
+  if (typeof problems !== 'number' || !Array.isArray(lines)) return null;
+  return { problems, lines: lines.filter((line) => typeof line === 'string') };
+}
+
+/** Problems the user has said to save with: resuming a job that asked is that answer. */
+function acceptedProblems(job: JobRecord): number {
+  const accepted = job.cursor?.['accepted'];
+  return importAskOf(job)?.problems ?? (typeof accepted === 'number' ? accepted : 0);
 }
 
 export interface ExportStart {
@@ -76,7 +100,7 @@ const startCsvWorker = (): Worker =>
   });
 
 type Built =
-  | { kind: 'built'; file: Blob; counts: ExportCounts }
+  | { kind: 'built'; files: readonly Blob[]; counts: ExportCounts }
   | { kind: 'failed'; errorName: string }
   /** The job was cancelled or its panel is closing. */
   | { kind: 'stopped' };
@@ -134,7 +158,9 @@ export class ExportJobs {
 
     // Named for when this run started: a resumed export is a new file.
     const exportedAt = Date.now();
-    const content = this.content(ctx.job, scope, snapshot, exportedAt);
+    const store = await db.get('stores', snapshot.storeKey);
+    const myshopifyDomain = store?.myshopifyDomain ?? null;
+    const content = this.content(ctx.job, scope, snapshot, exportedAt, myshopifyDomain);
     const request: ExportRequest = { snapshotId: scope.snapshotId, productIds, content };
     const own = await hold(WORKER_LOCK, 'exclusive', ctx.signal);
     const built = await this.build(ctx, scope, request).finally(() => own.release());
@@ -144,8 +170,34 @@ export class ExportJobs {
       await ctx.pause('worker-crashed');
       return { state: 'failed', reason: 'worker-crashed' };
     }
-    return this.save(ctx, scope, snapshot, exportedAt, built);
+    const check = built.counts.importCheck;
+    if (check !== undefined && importProblems(check) > acceptedProblems(ctx.job)) {
+      return this.ask(ctx, scope, built.counts, check);
+    }
+    return this.save(ctx, scope, snapshot, { exportedAt, myshopifyDomain }, built);
   };
+
+  /**
+   * Problems an import would meet: nothing is saved until the user says so. The files aren't kept
+   * while waiting; saving anyway builds them again, and asks again only if there is more to say.
+   */
+  private async ask(
+    ctx: JobContext,
+    scope: ExportScope,
+    counts: ExportCounts,
+    check: ImportCheck,
+  ): Promise<JobOutcome> {
+    const ask: ImportAsk = {
+      problems: importProblems(check),
+      lines: problemLines(check).slice(0, IMPORT_PROBLEMS_SHOWN),
+    };
+    await ctx.checkpoint([], () => undefined, {
+      cursor: { v: 1, files: [], ask },
+      progress: { done: counts.products, total: scope.planned, unit: 'products' },
+    });
+    await ctx.pause('import-errors');
+    return { state: 'failed', reason: 'nothing-saved' };
+  }
 
   /** The chosen products; null for all of them; undefined if the job's item is gone. */
   private async chosen(
@@ -162,9 +214,18 @@ export class ExportJobs {
     scope: ExportScope,
     snapshot: ProductsSnapshotRow,
     exportedAt: number,
+    myshopifyDomain: string | null,
   ): ExportContent {
     // A currency the store's cart didn't confirm is never written as if it were (F8).
     const currency = snapshot.currencyConfirmed ? snapshot.currency : null;
+    if (scope.format === 'shopify-csv') {
+      const { csvHeaders: headers, csvStatus: status } = job.settings;
+      return {
+        format: 'shopify-csv',
+        shopify: { headers, status, origin: snapshot.origin },
+        myshopifyDomain,
+      };
+    }
     if (scope.format === 'analysis-csv') {
       return { format: 'analysis-csv', separator: job.settings.analysisSeparator, currency };
     }
@@ -219,7 +280,7 @@ export class ExportJobs {
               .then(() => this.checkpoint(ctx, scope, message.done, []))
               .catch(() => undefined);
           } else if (message.kind === 'done') {
-            resolve({ kind: 'built', file: message.file, counts: message.counts });
+            resolve({ kind: 'built', files: message.files, counts: message.counts });
           } else resolve(message);
         });
         worker.postMessage(request);
@@ -231,15 +292,17 @@ export class ExportJobs {
     }
   }
 
-  /** The file first, its report last (§8.1 step 7). */
+  /** The files first, in order, their report last (§8.1 step 7). */
   private async save(
     ctx: JobContext,
     scope: ExportScope,
     snapshot: ProductsSnapshotRow,
-    exportedAt: number,
-    { file, counts }: { file: Blob; counts: ExportCounts },
+    { exportedAt, myshopifyDomain }: { exportedAt: number; myshopifyDomain: string | null },
+    { files, counts }: { files: readonly Blob[]; counts: ExportCounts },
   ): Promise<JobOutcome> {
-    const { db, extensionVersion } = this.deps;
+    const { extensionVersion } = this.deps;
+    const saver = this.deps.save ?? saveFile;
+    const { settings } = ctx.job;
     const names = exportNames({
       host: new URL(snapshot.origin).host,
       scope:
@@ -248,48 +311,65 @@ export class ExportJobs {
       at: exportedAt,
       extension: scope.format === 'json' ? 'json' : 'csv',
     });
+    // The names Chrome really used, so the report names the files beside it.
     const saved: string[] = [];
-    const put = async (blob: Blob, name: string): Promise<JobOutcome | null> => {
-      const outcome = await (this.deps.save ?? saveFile)(
-        blob,
-        `${names.folder}/${name}`,
-        ctx.signal,
+    const saveReport = (unfinished: boolean): Promise<SaveOutcome> => {
+      const text = exportReport({
+        files: saved,
+        ...(unfinished ? { unfinishedOf: files.length } : {}),
+        format: scope.format,
+        separator: settings.analysisSeparator,
+        importSettings: settings,
+        scope: scope.kind,
+        planned: scope.planned,
+        counts,
+        source: snapshot,
+        myshopifyDomain,
+        exportedAt,
+        extensionVersion,
+      });
+      return saver(
+        new Blob([text], { type: 'text/plain;charset=utf-8' }),
+        `${names.folder}/${names.report}`,
+        // Files on the disk always get their report, even when a cancel stopped the rest (§8.1).
+        // Only a closing panel can't: nothing is left to build it with.
+        ctx.signal.reason === 'panel-closed' ? ctx.signal : new AbortController().signal,
       );
+    };
+    /** Notes the files so far; a job cancelled in this very moment simply isn't saved. */
+    const noted = (files: readonly string[]): Promise<void> =>
+      this.checkpoint(ctx, scope, counts.products, files).catch((error: unknown) => {
+        if (!ctx.signal.aborted) throw error;
+      });
+
+    const parts = partNames(names.data, files.length);
+    for (const [at, file] of files.entries()) {
+      const outcome = await saver(file, `${names.folder}/${parts[at] ?? names.data}`, ctx.signal);
       if (outcome.kind === 'saved') {
         saved.push(outcome.name);
-        await this.checkpoint(ctx, scope, counts.products, saved);
-        return null;
+        await noted(saved);
+        continue;
       }
-      if (outcome.kind === 'cancelled') return { state: 'failed', reason: 'nothing-saved' };
-      logDiagnostic({ area: 'jobs', code: 'export.download-failed', detail: outcome.reason });
-      if (outcome.reason === 'FILE_NO_SPACE') await ctx.pause('disk-full');
-      return { state: 'failed', reason: 'download-failed' };
-    };
-
-    const stopped = await put(file, names.data);
-    if (stopped !== null) return stopped;
-    const store = await db.get('stores', snapshot.storeKey);
-    const report = exportReport({
-      // The name Chrome really used, so the report names the file beside it.
-      file: saved[0] ?? names.data,
-      format: scope.format,
-      separator: ctx.job.settings.analysisSeparator,
-      scope: scope.kind,
-      planned: scope.planned,
-      counts,
-      source: snapshot,
-      myshopifyDomain: store?.myshopifyDomain ?? null,
-      exportedAt,
-      extensionVersion,
-    });
-    const unsaved = await put(
-      new Blob([report], { type: 'text/plain;charset=utf-8' }),
-      names.report,
-    );
-    if (unsaved !== null) return unsaved;
+      if (saved.length > 0) await saveReport(true);
+      return this.unsaved(ctx, outcome);
+    }
+    const outcome = await saveReport(false);
+    if (outcome.kind !== 'saved') return this.unsaved(ctx, outcome);
+    await noted([...saved, outcome.name]);
     return counts.missing > 0
       ? { state: 'completed_with_gaps', reason: 'finished-with-gaps' }
       : { state: 'completed' };
+  }
+
+  /** How a file Chrome didn't save ends the export. */
+  private async unsaved(
+    ctx: JobContext,
+    outcome: Exclude<SaveOutcome, { kind: 'saved' }>,
+  ): Promise<JobOutcome> {
+    if (outcome.kind === 'cancelled') return { state: 'failed', reason: 'nothing-saved' };
+    logDiagnostic({ area: 'jobs', code: 'export.download-failed', detail: outcome.reason });
+    if (outcome.reason === 'FILE_NO_SPACE') await ctx.pause('disk-full');
+    return { state: 'failed', reason: 'download-failed' };
   }
 
   private checkpoint(
@@ -298,7 +378,7 @@ export class ExportJobs {
     done: number,
     files: readonly string[],
   ): Promise<void> {
-    const cursor: JobCursor = { v: 1, files: [...files] };
+    const cursor: JobCursor = { v: 1, files: [...files], accepted: acceptedProblems(ctx.job) };
     return ctx.checkpoint([], () => undefined, {
       cursor,
       progress: { done, total: scope.planned, unit: 'products' },

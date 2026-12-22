@@ -124,6 +124,8 @@ export type JobReason =
   | 'finished'
   | 'finished-with-gaps'
   | 'nothing-saved'
+  /** The import check found problems: the export waits for "Save anyway" (F8, §8.5). */
+  | 'import-errors'
   /** Chrome didn't finish saving an export's file, or the user cancelled the download (F8). */
   | 'download-failed';
 

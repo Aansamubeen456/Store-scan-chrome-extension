@@ -52,6 +52,16 @@ export interface ExportNames {
   report: string;
 }
 
+/** The data files' names: `_partN` only when there are several (F8). */
+export function partNames(data: string, parts: number): string[] {
+  if (parts <= 1) return [data];
+  const dot = data.lastIndexOf('.');
+  return Array.from(
+    { length: parts },
+    (_, i) => `${data.slice(0, dot)}_part${i + 1}${data.slice(dot)}`,
+  );
+}
+
 /** One folder per export, so two never mix; the report takes the data file's name (§8.6). */
 export function exportNames(input: ExportNaming, offset: number = offsetAt(input.at)): ExportNames {
   const time = localIso(input.at, offset);

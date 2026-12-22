@@ -3,17 +3,36 @@
 // text goes in through `forReport`, one value per line, so a title can't fake a line (§8.6).
 import { STRINGS } from '../../shared/strings';
 import { catalogLines, enrichmentLines } from '../catalog/lines';
-import type { ExportCounts, ExportFormat, NamedProducts } from './build';
+import type { ExportCounts, ExportFormat } from './build';
+import {
+  findingLine,
+  importProblems,
+  problemLines,
+  VALIDATOR_COMMIT,
+  type ImportCheck,
+} from './import-check';
+import type { Named } from './named';
 import { localTime, utcOffset } from './names';
-import { exportWarnings, needsExportAnyway, type ExportSource } from './notes';
+import {
+  exportWarnings,
+  importNotes,
+  needsExportAnyway,
+  type ExportSource,
+  type ImportSettings,
+} from './notes';
 import { forReport } from './text';
 
 export type ExportScopeKind = 'all' | 'filtered' | 'selected' | 'collection';
 
 export interface ExportReportInput {
-  file: string;
+  /** The files saved, by the names Chrome gave them. */
+  files: readonly string[];
+  /** Parts there should have been, when the export ended before all were saved. */
+  unfinishedOf?: number;
   format: ExportFormat;
   separator: 'comma' | 'semicolon';
+  /** The Shopify CSV's settings; unused for the other formats. */
+  importSettings: ImportSettings;
   scope: ExportScopeKind;
   /** Products asked for. */
   planned: number;
@@ -27,10 +46,10 @@ export interface ExportReportInput {
 const when = (at: number, offset: number | undefined): string =>
   `${localTime(at, offset)} (${utcOffset(at, offset)})`;
 
-function named(list: NamedProducts): string[] {
-  const rest = list.count - list.handles.length;
+function named(list: Named): string[] {
+  const rest = list.count - list.names.length;
   return [
-    ...list.handles.map((handle) => `  - ${forReport(handle)}`),
+    ...list.names.map((handle) => `  - ${forReport(handle)}`),
     ...(rest > 0 ? [`  ${STRINGS.export.report.more(rest)}`] : []),
   ];
 }
@@ -51,16 +70,62 @@ const section = (title: string, lines: readonly string[]): string[] => [
   ...lines,
 ];
 
+const count = (list: { count: number }, line: (n: number) => string, lines: string[]): string[] =>
+  list.count > 0 ? [line(list.count), ...lines] : [];
+
+const itemLines = (items: readonly string[], total: number): string[] =>
+  named({ count: total, names: [...items] });
+
+/** What only the Shopify CSV has: its parts, the import check, and what stays behind (F8). */
+function importSections(check: ImportCheck): string[] {
+  const R = STRINGS.export.report;
+  const parts = check.parts.length;
+  const problems = importProblems(check);
+  const shown = problemLines(check);
+  return [
+    ...(parts > 1
+      ? section(
+          R.parts,
+          check.parts.map((part, at) => R.part(at + 1, part.products, part.bytes)),
+        )
+      : []),
+    ...section(R.importCheck, [
+      R.checkedBy(VALIDATOR_COMMIT),
+      ...(problems === 0
+        ? [R.noErrors]
+        : [R.errors(problems), ...itemLines(shown, problems), R.savedAnyway]),
+      ...count(
+        check.warnings,
+        R.checkWarnings,
+        itemLines(
+          check.warnings.found.map((finding) => findingLine(finding, parts)),
+          check.warnings.count,
+        ),
+      ),
+      ...count(check.moreOptions, R.moreOptions, named(check.moreOptions)),
+      ...count(check.largeImages, R.largeImages, named(check.largeImages)),
+      ...count(check.formulaLike, R.formulaLike, named(check.formulaLike)),
+    ]),
+    ...section(R.staysWithSource, [
+      R.imagesHosted,
+      ...count(check.sourceLinks, R.sourceLinks, named(check.sourceLinks)),
+      ...count(check.sourceImages, R.sourceImages, named(check.sourceImages)),
+    ]),
+  ];
+}
+
 /** The report's text. `offset`: minutes east of UTC, for tests; otherwise this computer's. */
 export function exportReport(input: ExportReportInput, offset?: number): string {
   const { counts, source } = input;
   const R = STRINGS.export.report;
   const format =
-    input.format === 'json'
-      ? R.formats.json
-      : `${R.formats['analysis-csv']} (${R.separators[input.separator]})`;
+    input.format === 'shopify-csv'
+      ? R.shopifyFormat(input.importSettings.csvHeaders, input.importSettings.csvStatus)
+      : input.format === 'json'
+        ? R.formats.json
+        : `${R.formats['analysis-csv']} (${R.separators[input.separator]})`;
   const facts: [string, string][] = [
-    [R.file, input.file],
+    ...input.files.map((file): [string, string] => [R.file, file]),
     [R.format, format],
     [R.scope, R.scopes[input.scope]],
     [R.products, R.ofPlanned(counts.products, input.planned)],
@@ -125,11 +190,17 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
       ? [R.control(counts.controlIn.count), ...named(counts.controlIn)]
       : []),
   ];
-  const warnings = exportWarnings(source);
+  const warnings = [
+    ...exportWarnings(source),
+    ...(input.format === 'shopify-csv' ? importNotes(source, input.importSettings) : []),
+  ];
   return [
     R.title,
     '='.repeat(R.title.length),
     '',
+    ...(input.unfinishedOf === undefined
+      ? []
+      : [R.incomplete(input.files.length, input.unfinishedOf), '']),
     ...facts.map(([label, value]) => `${label}: ${value}`),
     ...section(R.complete, completeness),
     ...(source.enrichment === undefined
@@ -138,6 +209,7 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
           R.enrichment,
           enrichmentLines(source.enrichment, when(source.enrichment.at, offset)),
         )),
+    ...(counts.importCheck === undefined ? [] : importSections(counts.importCheck)),
     ...section(R.text, text.length === 0 ? [R.textFine] : text),
     ...section(R.warnings, [
       ...(warnings.length === 0 ? [R.noWarnings] : warnings),

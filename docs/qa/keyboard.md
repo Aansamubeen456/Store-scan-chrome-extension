@@ -45,6 +45,9 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 19  | Go back to the list. **Tab** to "Export…" and press **Enter**. | The dialog opens below the button; "Selected products (2)" is chosen. | Not run |
 | 20  | **Tab** through it; change the products and the file with the arrow keys, and "Between columns" with a CSV chosen. | Every control shows focus. The separator is gone for JSON. | Not run |
 | 21  | **Tab** to "Export" and press **Enter**. | Progress is announced; the job ends with two "Saved in your Downloads folder" lines, and both files are there. | Not run |
+| 22  | In the dialog, choose "Shopify import CSV" with the arrow keys and **Tab** through what appears. | "Column names", "Status of the products" and "Target store currency" show focus; the notes below change with the status and the currency. | Not run |
+| 23  | Type `usd` as the target currency, then **Tab** to "Export" and press **Enter**. | The box shows USD and a note compares it with the store's currency. The job ends with its files, or stops with "The import check found…". | Not run |
+| 24  | If it stopped: **Tab** to "Save anyway" and press **Enter**. | The problems can be read before the button; then the files are saved. | Not run |
 
 ## Record
 

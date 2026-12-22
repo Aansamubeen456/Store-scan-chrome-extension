@@ -71,7 +71,8 @@ export const SETTINGS = {
   // Product browser
   descriptionView: choice('plain', ['plain', 'formatted'] as const, 'F7'),
   // Export
-  csvHeaders: choice('current', ['current', 'legacy'] as const, 'F8'),
+  // The older names are those of the sample the format is locked to for now (SRS R297).
+  csvHeaders: choice('legacy', ['current', 'legacy'] as const, 'F8'),
   csvStatus: choice('draft', ['draft', 'active'] as const, 'F8'),
   collectionColumn: choice('none', ['none', 'firstFound', 'mostSpecific'] as const, 'F6'),
   analysisSeparator: choice('comma', ['comma', 'semicolon'] as const, 'F8'),

@@ -1,24 +1,24 @@
 // An export file's text, product by product (docs/DESIGN.md §8.1, §8.4), with what its report has
 // to say about it. No database and no files here: the worker feeds it and stores what it returns.
 import type { ProductRecord } from '../catalog/record';
-import { EXPORT_NAMED_MAX } from '../../shared/limits';
 import { ANALYSIS_COLUMNS, analysisRows, type ProductFacts } from './analysis';
 import { analysisProfile, BYTE_ORDER_MARK, csvRow, type CsvProfile } from './csv-writer';
+import type { ImportCheck } from './import-check';
 import { JSON_TAIL, jsonHead, jsonProduct, type JsonMeta } from './json';
+import { nameIn, noNames, type Named } from './named';
+import type { ShopifyFormat } from './shopify';
 import { brokenCharacters, hasControlCharacter, hasInvisibleCharacter } from './text';
 
-export type ExportFormat = 'analysis-csv' | 'json';
+export type ExportFormat = 'shopify-csv' | 'analysis-csv' | 'json';
 
 /** What the file holds, apart from the products themselves. */
 export type ExportContent =
   | { format: 'analysis-csv'; separator: 'comma' | 'semicolon'; currency: string | null }
-  | { format: 'json'; meta: JsonMeta; exportedAt: number; version: string };
+  | { format: 'json'; meta: JsonMeta; exportedAt: number; version: string }
+  | { format: 'shopify-csv'; shopify: ShopifyFormat; myshopifyDomain: string | null };
 
-/** Products named for one reason, the first of them by handle. */
-export interface NamedProducts {
-  count: number;
-  handles: string[];
-}
+/** The formats that are one file, written by `ExportText`; the Shopify CSV has parts. */
+export type TextContent = Exclude<ExportContent, { format: 'shopify-csv' }>;
 
 export interface ExportCounts {
   products: number;
@@ -27,25 +27,58 @@ export interface ExportCounts {
   /** Asked for, but not in the saved data. */
   missing: number;
   /** Listed with exactly 250 variants: Shopify may have cut the rest (F5 step 2b). */
-  cutIn: NamedProducts;
+  cutIn: Named;
   /** Titles with characters that can't be seen (R214): written as they are. */
-  invisibleTitles: NamedProducts;
+  invisibleTitles: Named;
   /** Broken characters UTF-8 can't hold, written as U+FFFD (§8.7). */
   brokenCharacters: number;
-  brokenIn: NamedProducts;
+  brokenIn: Named;
   /** Control characters, kept (§8.7). */
-  controlIn: NamedProducts;
+  controlIn: Named;
+  /** Only for the Shopify CSV: its parts and what an import would meet. */
+  importCheck?: ImportCheck;
 }
 
-const none = (): NamedProducts => ({ count: 0, handles: [] });
+export const newCounts = (): ExportCounts => ({
+  products: 0,
+  variants: 0,
+  images: 0,
+  missing: 0,
+  cutIn: noNames(),
+  invisibleTitles: noNames(),
+  brokenCharacters: 0,
+  brokenIn: noNames(),
+  controlIn: noNames(),
+});
 
-function name(list: NamedProducts, handle: string): void {
-  list.count += 1;
-  if (list.handles.length < EXPORT_NAMED_MAX) list.handles.push(handle);
+/**
+ * Counts a product going into the file. `texts`: its store text there, each once; none for JSON,
+ * which writes broken and control characters as escapes, so nothing is swapped or can break.
+ */
+export function countProduct(
+  counts: ExportCounts,
+  product: ProductRecord,
+  facts: ProductFacts,
+  texts: Iterable<string> = [],
+): void {
+  counts.products += 1;
+  counts.variants += product.variants.length;
+  counts.images += product.images.length;
+  if (facts.variantsMayBeCut === true) nameIn(counts.cutIn, product.handle);
+  if (hasInvisibleCharacter(product.title ?? '')) nameIn(counts.invisibleTitles, product.handle);
+  let broken = 0;
+  let control = false;
+  for (const text of texts) {
+    broken += brokenCharacters(text);
+    control ||= hasControlCharacter(text);
+  }
+  counts.brokenCharacters += broken;
+  if (broken > 0) nameIn(counts.brokenIn, product.handle);
+  if (control) nameIn(counts.controlIn, product.handle);
 }
 
 /** The store's text that an analysis row holds, each once. */
-function* textsOf(product: ProductRecord): Generator<string> {
+export function* textsOf(product: ProductRecord): Generator<string> {
   yield product.handle;
   yield product.title ?? '';
   yield product.vendor ?? '';
@@ -60,20 +93,10 @@ function* textsOf(product: ProductRecord): Generator<string> {
 }
 
 export class ExportText {
-  readonly counts: ExportCounts = {
-    products: 0,
-    variants: 0,
-    images: 0,
-    missing: 0,
-    cutIn: none(),
-    invisibleTitles: none(),
-    brokenCharacters: 0,
-    brokenIn: none(),
-    controlIn: none(),
-  };
+  readonly counts: ExportCounts = newCounts();
   private readonly profile: CsvProfile | null;
 
-  constructor(private readonly content: ExportContent) {
+  constructor(private readonly content: TextContent) {
     this.profile = content.format === 'analysis-csv' ? analysisProfile(content.separator) : null;
   }
 
@@ -88,23 +111,11 @@ export class ExportText {
   product(product: ProductRecord, facts: ProductFacts): string {
     const { counts } = this;
     const first = counts.products === 0;
-    counts.products += 1;
-    counts.variants += product.variants.length;
-    counts.images += product.images.length;
-    if (facts.variantsMayBeCut === true) name(counts.cutIn, product.handle);
-    if (hasInvisibleCharacter(product.title ?? '')) name(counts.invisibleTitles, product.handle);
-    // JSON writes both kinds as escapes, so nothing in it is swapped or can break a reader.
-    if (this.content.format === 'json') return jsonProduct(product, facts, first);
-
-    let broken = 0;
-    let control = false;
-    for (const text of textsOf(product)) {
-      broken += brokenCharacters(text);
-      control ||= hasControlCharacter(text);
+    if (this.content.format === 'json') {
+      countProduct(counts, product, facts);
+      return jsonProduct(product, facts, first);
     }
-    counts.brokenCharacters += broken;
-    if (broken > 0) name(counts.brokenIn, product.handle);
-    if (control) name(counts.controlIn, product.handle);
+    countProduct(counts, product, facts, textsOf(product));
     const profile = this.profile ?? analysisProfile(this.content.separator);
     return analysisRows(product, facts, this.content.currency)
       .map((cells) => csvRow(cells, profile))

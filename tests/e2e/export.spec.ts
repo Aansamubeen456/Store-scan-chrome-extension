@@ -124,3 +124,66 @@ test('[F8] [F6] a loaded collection exports on its own, in its own order', async
   expect(new Set(rows.map((row) => row['Handle'])).size).toBe(5);
   expect(report).toContain('Collection: Shirts (shirts)\n');
 });
+
+test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save anyway" and its report', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+
+  const list = panel.locator('.browse');
+  await list.getByRole('button', { name: E.open }).click();
+  const dialog = list.getByRole('region', { name: E.heading });
+  await expect(dialog.getByText(E.notForShopify)).toBeVisible();
+  await dialog.getByLabel(E.formats['shopify-csv']).check();
+  await expect(dialog.getByText(E.notForShopify)).toHaveCount(0);
+  for (const line of [E.shopify.provisional, E.shopify.unchanged, E.shopify.drafts]) {
+    await expect(dialog.getByText(line)).toBeVisible();
+  }
+  // Typed letter by letter: only a whole code is taken, and it is kept as a setting.
+  const target = dialog.getByLabel(E.shopify.target);
+  await target.pressSequentially('us');
+  await expect(target).toHaveValue('US');
+  await expect(dialog.getByText(E.shopify.otherCurrency('USD', 'PKR'))).toHaveCount(0);
+  await target.pressSequentially('d');
+  await expect(dialog.getByText(E.shopify.otherCurrency('USD', 'PKR'))).toBeVisible();
+  await dialog.getByLabel(E.shopify.status).selectOption({ label: E.shopify.statuses.active });
+  await expect(dialog.getByText(E.shopify.active)).toBeVisible();
+  // Looking something up in another tab and coming back leaves the dialog as it was.
+  const other = await context.newPage();
+  await expect(dialog).toHaveCount(0);
+  await other.close();
+  await expect(dialog.getByLabel(E.formats['shopify-csv'])).toBeChecked();
+  await expect(dialog.getByLabel(E.shopify.target)).toHaveValue('USD');
+  await dialog.getByLabel(E.shopify.headers).selectOption({ label: E.shopify.headerSets.current });
+
+  // The made-up store serves its pictures over http, which Shopify can't import.
+  await dialog.getByRole('button', { name: E.start, exact: true }).click();
+  const row = panel.locator('.jobs__row', { hasText: STRINGS.jobs.exportAs('shopify-csv') });
+  const anyway = row.getByRole('button', { name: E.check.saveAnyway });
+  await expect(anyway).toBeVisible();
+  await expect(row.locator('.jobs__problems')).toContainText('fixture-product-1');
+  expect(await savedFiles(panel)).toEqual([]);
+  await anyway.click();
+  await expect(row).toContainText(STRINGS.jobs.state.completed);
+
+  const [csv = '', report = ''] = await savedFiles(panel);
+  expect(csv.startsWith('Title,URL handle,')).toBe(true);
+  const rows = parse(csv, { columns: true }) as Record<string, string>[];
+  expect(new Set(rows.map((one) => one['URL handle'])).size).toBe(TOTAL);
+  const first = rows.filter((one) => one['Title'] !== '');
+  expect(first).toHaveLength(TOTAL);
+  for (const one of first) {
+    expect(one).toMatchObject({ Status: 'active', 'Published on online store': 'FALSE' });
+  }
+  expect(report).toContain('Format: Shopify import CSV, current column names, status active\n');
+  expect(report).toContain('You chose “Save anyway”.');
+  expect(report).toContain(E.shopify.otherCurrency('USD', 'PKR'));
+});

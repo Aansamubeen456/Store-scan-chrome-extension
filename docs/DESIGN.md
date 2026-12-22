@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.28 · **Date:** 2026-12-22 · **Implements:** SRS v1.27
+**Version:** 1.29 · **Date:** 2026-12-22 · **Implements:** SRS v1.28
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -15,7 +15,8 @@ V199–V201, M1 reached in V202 (`docs/qa/m1-side-panel.md`), M2's planning in V
 check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections in V259–V265, its live check in V266–V269
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
-enrichment in V286–V292, and M2 slice G1's analysis CSV and JSON exports in V293–V301.
+enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
+G2's Shopify import CSV in V302–V310.
 
 ---
 
@@ -509,6 +510,8 @@ cancelled`. Every final state comes with a report (P2).
   and how many products are asked for. A filtered or selected export's product ids, in the file's
   order, are its one `jobItems` row, written with the job. Its cursor lists the files saved, by the
   names Chrome gave them. The panel offers Cancel but no Pause, since it can only start again.
+  A Shopify CSV with problems pauses `import-errors` (§8.5, V305): the cursor's `ask` holds how many
+  and the first 10 in words, and Resume is the user's "Save anyway".
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -1024,7 +1027,7 @@ What we do:
 | Which Store Scan version last created or upgraded the database (`data:madeBy`) | `chrome.storage.local` | Readable when IndexedDB refuses to open, to name the version needed (§7.3, D62, V154) |
 | Everything else | IndexedDB database `storescan` | Large; usable from workers; `unlimitedStorage` |
 | Chosen save folder (F11) | IndexedDB (folder handles can be stored there) | Chrome asks for permission again when it's used |
-| The product selection, the list's view (search, filters, sort, open product, scroll) and the list rows already read (F7) | The panel page's memory, per store (`panel/selection.ts`, `panel/listView.ts`, `panel/browseItems.ts`); rows for the last 3 stores | Survives a tab switch and a rescan, not a closed panel (SRS R277, D76, V270) |
+| The product selection, the list's view (search, filters, sort, open product, scroll) and the list rows already read (F7) | The panel page's memory, per store (`panel/selection.ts`, `panel/listView.ts`, `panel/browseItems.ts`; an open export dialog's choices per load, `panel/exportView.ts`, V310); rows for the last 3 stores | Survives a tab switch and a rescan, not a closed panel (SRS R277, D76, V270) |
 
 ### 7.2 IndexedDB schema, version 1
 
@@ -1242,15 +1245,18 @@ What we do:
      complete Blob.
 7. The report (§8.6) is written last.
 
-- **Built so far** (slice G1, V296): one file per export, analysis CSV or JSON, through the
-  downloads API. Parts, step 5 and the chosen folder come with the Shopify CSV (G2) and F11. Each
-  chunk becomes a Blob in the worker at once and the file is a Blob of those, so the worker holds
-  one chunk, not the file. Until the whole file is built nothing is saved, so a cancelled or failed
-  export leaves nothing behind.
+- **Built so far** (slices G1 and G2, V296, V304): every format through the downloads API; the
+  chosen folder comes with F11. The analysis CSV and JSON are one file each: a chunk becomes a Blob
+  in the worker at once and the file is a Blob of those, so the worker holds one chunk, not the
+  file. The Shopify CSV is parts (`core/export/shopify-parts.ts`): the worker holds one part at
+  most, checks it when it is complete, then keeps it as a Blob. Every file is built before the
+  first is saved, so an export cancelled or failed while building leaves nothing behind.
+- **Files on the disk always get their report** (V306), also when the export is cancelled between
+  them — except when the panel closes, which leaves nothing to build it with.
 - **A cancelled or failed export in parts** keeps the parts already finished, but its report is still
   written and says at the top: "Export incomplete — parts 1–2 of 4 written. Don't import these
-  files." (If the total isn't known yet: "parts 1–2 written; the rest is missing.") An unfinished
-  part is never left behind.
+  files." The total is always known, since every part is built first. An unfinished part is never
+  left behind.
 
 ### 8.2 One CSV writer, two profiles (D47)
 
@@ -1268,10 +1274,20 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 
 ### 8.3 Shopify import CSV
 
-- **Columns and value formats** come from `core/export/shopify-columns.lock.json`, made in slice G2
-  (SRS R291) from the real aansa-dev export and cross-checked with the copied `columns.ts` (F8, R18). A test
-  compares our header row and value formats with the locked sample **byte for byte** (B11).
-- **Legacy headers** use the same mapping through `columns.ts`'s aliases.
+- **Columns and value formats** come from `core/export/shopify-columns.lock.json` and are
+  cross-checked with the copied `columns.ts` (F8, R18). A test compares our header row with the
+  locked sample **byte for byte** (B11).
+- **The lock is provisional** (V302, SRS R297): made from `docs/all_products.csv`, which another tool
+  wrote, until the aansa-dev export is here. Its `provisional` flag puts the warning in the dialog
+  and the report. **To replace it:** put the real export's header, its columns under the older or
+  the current names and its value spellings in the lock, set `provisional` to false, and set F14's
+  default headers to the ones it uses. No code changes, unless the real file orders rows differently.
+- **Two header sets, one mapping:** the lock lists the same columns under the older and the current
+  names; `columns.ts` says which value each name holds, so a name it doesn't know fails at once.
+  Either set has one barcode column (Shopify refuses a file with two).
+- **Rows** (`core/export/shopify.ts`, V303): the product with its first variant and picture; its
+  other variants; its other pictures. Prices exactly as the store gave them; a picture's alt text
+  from the picture, or from a variant that shows it; `//cdn…` gets `https:`, a bare path its store.
 - Writing rules: the Shopify profile (§8.2).
 
 ### 8.4 Analysis CSV, Excel and JSON
@@ -1313,15 +1329,26 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - The upload tool keeps its own tests for these files. Ours test the joint: an export passes
   `validateFile` with no errors.
 - **What the result does** (V50):
-  - **errors** are shown in the dialog with the product handles; saving a file with errors needs
-    an explicit confirmation ("Save anyway — Shopify will reject these rows"), and the report
-    lists them;
+  - **errors** are shown in the export's row in the jobs list with the product handles (V305): the
+    job pauses with nothing saved, and saving needs an explicit confirmation ("Save anyway — Shopify
+    may reject these rows"). The files are built again then, and the user is asked again only if
+    there are more problems than they agreed to. The report lists them;
+  - a handle on two products, a part over 15 MB and a part that couldn't be checked ask the same way;
   - **warnings** are shown and listed, nothing more;
   - **if the validator itself throws,** that part is marked "couldn't be checked" — in the dialog
     and the report — and never counts as passed;
   - **across parts:** the validator checks one part at a time, so our own check runs over the
     whole export for a handle used by two products, which would land in different parts;
   - the report records which upload-tool commit did the checking (`SOURCE.json`).
+- **Our own notes for the report** (V307), gathered while the rows are built: more than 3 options,
+  pictures over 5000 pixels a side, cells that start like a formula, and what a description links to
+  or shows from the source store (`core/export/links.ts`; relative links and cdn.shopify.com
+  pictures count, SRS R302).
+- **Only the worker loads the validator** (`core/export/validate-part.ts`): the panel shows results
+  through `import-check.ts`, which doesn't import it.
+- **Measured once in M2 slice G2** (2026-12-22), in Vitest's Chromium on the build machine: 12,000
+  made-up products with 3 variants and 4 pictures each (24 MB, two parts) take 0.5 s to build and
+  2.1 s to check; a full 15 MB part takes 1.3 s to check, in the worker, so the panel stays free.
 
 ### 8.6 File names and the report
 
@@ -2154,7 +2181,7 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - Every Shopify CSV fixture passes the copied `validateFile` with no errors (unit test) and the
   upload tool's CLI `validate` (a script that needs the upload tool's folder; required before M2
   sign-off).
-- Header row and value formats match the locked aansa-dev sample byte for byte (B11).
+- The header row matches the locked sample byte for byte (B11); the sample is provisional (V302).
 - **Automated read-back** (unit test, every run): each export made from a fixture is read back
   with the copied parser and compared with its source data — titles, handles, options, variants,
   prices, image links. Quoting, line-break and part-boundary bugs show up on every run, not only
@@ -3000,3 +3027,12 @@ R numbers.
 | V299 | M2 slice G1, measured: Playwright saves every download under a name of its own | §13.2: names are checked as asked for, contents from the saved files. |
 | V300 | M2 slice G1: the accessibility test of S3 grew past its 30 seconds with the export dialog | Two tests: the product list with its export dialog, and collections with History. |
 | V301 | M2 slice G1: the keyboard script had no steps for exports | `docs/qa/keyboard.md`: steps 19–21. |
+| V302 | M2 slice G2: §8.3's lock needs a real aansa-dev export, which isn't here; the user chose the CSVs in `docs/` for now | §8.3: a provisional lock from them, said in the dialog and the report, and how a real export replaces it. SRS R297. |
+| V303 | M2 slice G2: the sample and Shopify's template order and repeat things differently, and some blank cells are import errors | §8.3: the rows. SRS R298, R299. |
+| V304 | M2 slice G2: §8.1 described parts, G1 built one file | §8.1: parts in the worker, every file built before the first is saved, so the total is always known. |
+| V305 | M2 slice G2: "shown in the dialog" can't hold: the check runs in the job, long after the dialog's button | §5.1, §8.5: an `import-errors` pause in the export's row, its question in the cursor, "Save anyway" as the resume. SRS R301. |
+| V306 | M2 slice G2: cancelling between the last file and the report left files without one | §8.1: the report has its own signal. Only a closing panel stops it. |
+| V307 | M2 slice G2: which of F8's limits the copied validator checks, and which it doesn't, wasn't written down | §8.5: it checks handles, tags, picture count and addresses; four notes are our own. |
+| V308 | M2 slice G2: importing the validator where its results are shown added about 47 kB to the panel | §8.5: two files; only the worker loads it. |
+| V309 | M2 slice G2: the keyboard script and the accessibility test had nothing for the Shopify CSV | `docs/qa/keyboard.md`: steps 22–24; an accessibility test of its own covers the export dialog, its choices and the "Save anyway" row. |
+| V310 | M2 slice G2: switching to another tab and back closed an open export dialog, while the list kept its view; the target store's currency is looked up in another tab | §7.1: the dialog keeps whether it is open, its products and its file, per load, in the panel page's memory. "Export anyway" is asked again. |

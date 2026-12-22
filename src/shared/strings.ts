@@ -530,6 +530,7 @@ export const STRINGS = {
     },
     format: 'File',
     formats: {
+      'shopify-csv': 'Shopify import CSV: to move products to another store',
       'analysis-csv': 'CSV for a spreadsheet: one row per variant',
       json: 'JSON: everything Store Scan holds about each product',
     },
@@ -539,7 +540,60 @@ export const STRINGS = {
       semicolon: 'Semicolon, with decimal commas (64,80)',
     },
     excelHint: 'To keep SKUs and barcodes exact, open this file with Excel’s Data → From Text/CSV.',
-    shopifyLater: 'These files are for reading and analysis. Shopify can’t import them.',
+    notForShopify: 'This file is for reading and analysis. Shopify can’t import it.',
+    // The Shopify import CSV's own choices and warnings (F8, F6 "Migration warnings").
+    shopify: {
+      headers: 'Column names',
+      headerSets: {
+        legacy: 'Older names (Handle, Variant Price)',
+        current: 'Current names (URL handle, Price)',
+      },
+      status: 'Status of the products',
+      statuses: { draft: 'Draft', active: 'Active' },
+      target: 'Target store currency (optional)',
+      targetHint: 'Three letters, such as USD',
+      provisional:
+        'The format follows a sample from another tool, not yet a real Shopify export. Import one or two products first and check them.',
+      unchanged:
+        'Shopify imports the prices unchanged, as amounts in your target store’s own currency.',
+      sameCurrency: (code: string): string => `Your target store uses ${code} too.`,
+      otherCurrency: (target: string, code: string): string =>
+        `Your target store uses ${target}, but these prices are in ${code}: Shopify won’t convert them.`,
+      unknownCurrency: (target: string): string =>
+        `Your target store uses ${target}, but the currency of these prices isn’t confirmed.`,
+      drafts: 'Products arrive as drafts, not published on the online store.',
+      active:
+        'Status is Active: products are active in your target store as soon as they are imported. They still aren’t published on its online store.',
+      handles:
+        'If your target store already has products with these handles, the import replaces them when “Overwrite products with matching handles” is ticked, and empties what this file leaves blank: cost, SEO, category and stock. Do a dry run in shopify-upload-tool first.',
+      images:
+        'Pictures stay on the source store’s address. Shopify copies them during the import, so import before they are removed there.',
+      collections:
+        'Automated collections can’t be copied: their rules aren’t public. This file puts products in no collection.',
+      translated: (prefix: string): string =>
+        `Titles and descriptions are the ones shown under ${prefix}. To move a store, load it in its default language.`,
+    },
+    // The import check's findings, in the job's row and the report (§8.5).
+    check: {
+      where: (part: number | null, line: number | undefined, handle: string | undefined): string =>
+        [
+          ...(part === null ? [] : [`part ${part}`]),
+          ...(line === undefined ? [] : [`line ${line}`]),
+          ...(handle === undefined ? [] : [handle]),
+        ].join(', '),
+      unchecked: (part: number): string =>
+        `Part ${part} couldn’t be checked, so it doesn’t count as passed.`,
+      tooLarge: (part: number, handle: string): string =>
+        `Part ${part} holds one product, ${handle}, over Shopify’s 15 MB file limit: Shopify will refuse this part.`,
+      duplicate: (handle: string): string =>
+        `Two products have the handle ${handle}: an import makes one product of them.`,
+      found: (n: number): string =>
+        n === 1
+          ? 'The import check found 1 problem. Nothing is saved yet.'
+          : `The import check found ${n.toLocaleString()} problems. Nothing is saved yet.`,
+      more: (n: number): string => `… and ${n.toLocaleString()} more; the report lists them.`,
+      saveAnyway: 'Save anyway — Shopify may reject these rows',
+    },
     facts: 'About this data',
     prices: (currency: string): string => `Prices are in ${currency}.`,
     pricesUnconfirmed: 'The currency of the prices is not confirmed.',
@@ -562,12 +616,17 @@ export const STRINGS = {
     saved: (name: string): string => `Saved in your Downloads folder: ${name}`,
     report: {
       title: 'Store Scan export report',
+      incomplete: (saved: number, total: number): string =>
+        `Export incomplete — ${saved === 1 ? 'part 1' : `parts 1–${saved}`} of ${total} written. Don’t import these files.`,
       file: 'File',
       format: 'Format',
       formats: {
+        'shopify-csv': 'Shopify import CSV',
         'analysis-csv': 'CSV for a spreadsheet, one row per variant',
         json: 'JSON',
       },
+      shopifyFormat: (headers: 'legacy' | 'current', status: 'draft' | 'active'): string =>
+        `Shopify import CSV, ${headers === 'legacy' ? 'older' : 'current'} column names, status ${status}`,
       separators: { comma: 'comma', semicolon: 'semicolon, with decimal commas' },
       products: 'Products written',
       ofPlanned: (written: number, planned: number): string =>
@@ -623,6 +682,28 @@ export const STRINGS = {
         `Broken characters written as U+FFFD: ${characters}, in products: ${products}`,
       control: (n: number): string => `Products with control characters, kept as they are: ${n}`,
       more: (n: number): string => `… and ${n} more`,
+      parts: 'Files',
+      part: (n: number, products: number, bytes: number): string =>
+        `Part ${n}: ${products} ${products === 1 ? 'product' : 'products'}, ${bytes} bytes`,
+      importCheck: 'Import check',
+      checkedBy: (commit: string): string =>
+        `Checked with the rules of shopify-upload-tool, commit ${commit.slice(0, 7)}.`,
+      noErrors: 'No errors found.',
+      errors: (n: number): string => `Errors: ${n}`,
+      checkWarnings: (n: number): string => `Warnings: ${n}`,
+      savedAnyway: 'You chose “Save anyway”.',
+      moreOptions: (n: number): string =>
+        `Products with more than 3 options, the rest left out: ${n}`,
+      largeImages: (n: number): string =>
+        `Pictures larger than 5000 × 5000 pixels, which Shopify doesn’t import: ${n}`,
+      formulaLike: (n: number): string =>
+        `Cells starting with = + - or @, written as they are. A spreadsheet may run them as formulas: ${n}`,
+      staysWithSource: 'What stays with the source store',
+      sourceLinks: (n: number): string => `Links in descriptions to the source store: ${n}`,
+      sourceImages: (n: number): string =>
+        `Pictures in descriptions on the source store’s addresses: ${n}`,
+      imagesHosted:
+        'Every picture address in this file is the source store’s. Shopify copies the products’ pictures during the import; pictures inside descriptions keep their address. One the source store removes before then is lost, so save the pictures first.',
       warnings: 'Warnings shown before the export',
       noWarnings: 'None.',
       anyway: 'You chose “Export anyway”.',
@@ -631,8 +712,12 @@ export const STRINGS = {
 
   jobs: {
     heading: 'Jobs',
-    exportAs: (format: 'analysis-csv' | 'json'): string =>
-      format === 'json' ? 'Export: JSON' : 'Export: CSV for a spreadsheet',
+    exportAs: (format: 'shopify-csv' | 'analysis-csv' | 'json'): string =>
+      ({
+        'shopify-csv': 'Export: Shopify import CSV',
+        'analysis-csv': 'Export: CSV for a spreadsheet',
+        json: 'Export: JSON',
+      })[format],
     catalog: 'Product list',
     catalogGraphql: 'Product list (Storefront API)',
     catalogSitemap: 'Product list (sitemap)',
@@ -683,6 +768,8 @@ export const STRINGS = {
       finished: '',
       'finished-with-gaps': 'Something is missing — see the load’s report.',
       'nothing-saved': 'Nothing was saved.',
+      // The row says what was found instead (§8.5).
+      'import-errors': '',
       'download-failed':
         'Chrome didn’t save the file. Its Downloads page says why; then export again.',
     },

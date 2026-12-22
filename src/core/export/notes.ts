@@ -7,6 +7,8 @@ import type { EnrichmentReport } from '../catalog/enrich';
 import { catalogLines } from '../catalog/lines';
 import type { CatalogReport } from '../catalog/load';
 import type { ProductSource } from '../catalog/record';
+import type { Settings } from '../settings/schema';
+import { FORMAT_IS_PROVISIONAL } from './shopify-columns';
 
 /** What an export needs to know about the load it writes: a products snapshot's header (§7.2). */
 export interface ExportSource {
@@ -52,4 +54,33 @@ export function exportWarnings(source: ExportSource): string[] {
   lines.push(...catalogLines(source.report, source.currency));
   if (!confirmed(source)) lines.push(E.pricesUnconfirmed);
   return lines;
+}
+
+/** The settings a Shopify import CSV is written with (F14). */
+export type ImportSettings = Pick<Settings, 'csvHeaders' | 'csvStatus' | 'targetCurrency'>;
+
+/** What an import into another store means, for the Shopify CSV only (F8, F6). */
+export function importNotes(source: ExportSource, settings: ImportSettings): string[] {
+  const S = STRINGS.export.shopify;
+  const target = settings.targetCurrency;
+  const currency =
+    target === ''
+      ? []
+      : source.currency === null || !confirmed(source)
+        ? [S.unknownCurrency(target)]
+        : [
+            target === source.currency
+              ? S.sameCurrency(target)
+              : S.otherCurrency(target, source.currency),
+          ];
+  return [
+    ...(FORMAT_IS_PROVISIONAL ? [S.provisional] : []),
+    S.unchanged,
+    ...currency,
+    settings.csvStatus === 'active' ? S.active : S.drafts,
+    S.handles,
+    S.images,
+    S.collections,
+    ...(source.market === '/' ? [] : [S.translated(source.market)]),
+  ];
 }

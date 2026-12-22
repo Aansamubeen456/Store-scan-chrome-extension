@@ -247,6 +247,10 @@ body {
   margin: 0 0 var(--space);
 }
 
+.jobs__problems {
+  overflow-wrap: anywhere;
+}
+
 /* F8: the export dialog, opened by its button in the product list or under a loaded collection. */
 .export__block {
   margin: 0 0 var(--space);
@@ -256,7 +260,7 @@ body {
   margin-top: calc(var(--space) / 2);
 }
 
-.export label {
+.export label:not(.browse__field) {
   display: block;
 }
 

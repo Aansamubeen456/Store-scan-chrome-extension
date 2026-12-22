@@ -121,6 +121,12 @@ export const DELETE_CHUNK_ROWS = 500;
 /** §8.1: an export reads the saved products in chunks of this many, or about this many bytes. */
 export const EXPORT_CHUNK_PRODUCTS = 500;
 export const EXPORT_CHUNK_BYTES = 5_000_000;
+/** §8.1: a Shopify CSV part stays below this: the smaller reading of Shopify's "15 MB". */
+export const SHOPIFY_PART_BYTES = 15_000_000;
+/** SRS F8: Shopify imports pictures of at most this many pixels a side. */
+export const SHOPIFY_IMAGE_SIDE_MAX = 5_000;
+/** Import problems a paused export's row shows; its report has them all. */
+export const IMPORT_PROBLEMS_SHOWN = 10;
 /** §8.7: products an export's report names for one reason; past these it counts the rest. */
 export const EXPORT_NAMED_MAX = 1_000;
 

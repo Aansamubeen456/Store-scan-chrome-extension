@@ -92,7 +92,7 @@ async function loadedStore(
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
 }
 
-test('[D60] S3 with its profile and theme, then a loaded product list, its filters, export dialog and one product: no WCAG 2.1 A or AA violations', async ({
+test('[D60] S3 with its profile and theme, then a loaded product list, its filters and one product: no WCAG 2.1 A or AA violations', async ({
   context,
   extensionId,
   panel,
@@ -116,17 +116,32 @@ test('[D60] S3 with its profile and theme, then a loaded product list, its filte
   await list.getByLabel(STRINGS.browse.onSale).check();
   expect(await violations(panel)).toEqual([]);
   await list.getByRole('button', { name: STRINGS.browse.clearFilters }).click();
-  // The export dialog (F8).
-  await list.getByRole('button', { name: STRINGS.export.open }).click();
-  await expect(list.getByRole('region', { name: STRINGS.export.heading })).toBeVisible();
-  expect(await violations(panel)).toEqual([]);
-  await list.getByRole('button', { name: STRINGS.export.open }).click();
   await list.getByRole('button', { name: 'Fixture product 1', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Fixture product 1' })).toBeVisible();
   await expect(panel.locator('.browse__gallery img')).toHaveCount(1);
   expect(await violations(panel)).toEqual([]);
   await panel.getByRole('button', { name: STRINGS.browse.detail.formatted }).click();
   await expect(panel.locator('iframe.browse__frame')).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('[D60] [F8] the export dialog, its Shopify choices and an export waiting for "Save anyway": no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  const list = panel.locator('.browse');
+  await list.getByRole('button', { name: STRINGS.export.open }).click();
+  const dialog = list.getByRole('region', { name: STRINGS.export.heading });
+  await expect(dialog).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+  // The Shopify CSV's own choices, then the problems its import check found (§8.5).
+  await dialog.getByLabel(STRINGS.export.formats['shopify-csv']).check();
+  await expect(dialog.getByLabel(STRINGS.export.shopify.target)).toBeVisible();
+  await dialog.getByRole('button', { name: STRINGS.export.start, exact: true }).click();
+  await expect(panel.getByRole('button', { name: STRINGS.export.check.saveAnyway })).toBeVisible();
   expect(await violations(panel)).toEqual([]);
 });
 

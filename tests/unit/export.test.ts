@@ -184,10 +184,10 @@ describe('the analysis CSV (SRS F8 format 2)', () => {
     expect(text.counts).toMatchObject({
       // Once per product, however many variant rows repeat the title.
       brokenCharacters: 1,
-      brokenIn: { count: 1, handles: ['a'] },
-      invisibleTitles: { count: 1, handles: ['a'] },
-      controlIn: { count: 1, handles: ['b'] },
-      cutIn: { count: 1, handles: ['c'] },
+      brokenIn: { count: 1, names: ['a'] },
+      invisibleTitles: { count: 1, names: ['a'] },
+      controlIn: { count: 1, names: ['b'] },
+      cutIn: { count: 1, names: ['c'] },
     });
   });
 
@@ -197,7 +197,7 @@ describe('the analysis CSV (SRS F8 format 2)', () => {
       text.product({ ...shirt, handle: `p-${i}`, title: '\u2063' }, facts);
     }
     expect(text.counts.invisibleTitles.count).toBe(EXPORT_NAMED_MAX + 1);
-    expect(text.counts.invisibleTitles.handles).toHaveLength(EXPORT_NAMED_MAX);
+    expect(text.counts.invisibleTitles.names).toHaveLength(EXPORT_NAMED_MAX);
   });
 });
 
@@ -352,9 +352,10 @@ const noCounts: ExportCounts = new ExportText({
   currency: null,
 }).counts;
 const input: ExportReportInput = {
-  file: 'shop.example_all_PKR_2026-12-22-1430.csv',
+  files: ['shop.example_all_PKR_2026-12-22-1430.csv'],
   format: 'analysis-csv',
   separator: 'comma',
+  importSettings: { csvHeaders: 'legacy', csvStatus: 'draft', targetCurrency: '' },
   scope: 'all',
   planned: 2,
   counts: { ...noCounts, products: 2, variants: 5, images: 3 },
@@ -410,11 +411,11 @@ None.
         counts: {
           ...input.counts,
           missing: 2,
-          cutIn: { count: 1, handles: ['big'] },
-          invisibleTitles: { count: 3, handles: ['a', 'b'] },
+          cutIn: { count: 1, names: ['big'] },
+          invisibleTitles: { count: 3, names: ['a', 'b'] },
           brokenCharacters: 7,
-          brokenIn: { count: 1, handles: ['c'] },
-          controlIn: { count: 1, handles: ['d'] },
+          brokenIn: { count: 1, names: ['c'] },
+          controlIn: { count: 1, names: ['d'] },
         },
       },
       PK,

@@ -5,7 +5,13 @@ import { parse } from 'csv-parse/sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClickAccess } from '../../src/app/access';
 import { CatalogJobs } from '../../src/app/catalog';
-import { ExportJobs, savedFilesOf, type ExportDeps, type ExportStart } from '../../src/app/export';
+import {
+  ExportJobs,
+  importAskOf,
+  savedFilesOf,
+  type ExportDeps,
+  type ExportStart,
+} from '../../src/app/export';
 import { JobEngine } from '../../src/app/jobs';
 import { tryHold } from '../../src/app/locks';
 import type { JobRecord, JobState } from '../../src/core/jobs/job';
@@ -17,6 +23,8 @@ import { openForStartup, type StoreScanDb } from '../../src/db/open';
 import { snapshotLockName } from '../../src/core/jobs/job';
 import { DB_NAME, type ProductsSnapshotRow } from '../../src/db/schema';
 import type { SaveOutcome } from '../../src/platform/downloads';
+import { SHOPIFY_PART_BYTES } from '../../src/shared/limits';
+import { STRINGS } from '../../src/shared/strings';
 import { validateFile } from '../../vendor/upload-tool-core/pipeline/validate';
 
 const ORIGIN = 'https://shop.example';
@@ -48,7 +56,10 @@ afterEach(async () => {
 
 const json = (value: unknown): Outcome => ({ kind: 'json', value, poweredBy: null });
 
-const listedProduct = (id: number) => ({
+/** Changes to a made-up product, by its number. */
+type Changes = (id: number) => object;
+
+const listedProduct = (id: number, changes: Changes) => ({
   id,
   title: id === 2 ? 'Two, "quoted"\nlines' : `Product ${id}`,
   handle: `product-${id}`,
@@ -61,10 +72,11 @@ const listedProduct = (id: number) => ({
     price: '64.80',
     available: true,
   })),
+  ...changes(id),
 });
 
 /** `/cart.js` (unless the currency is to stay unknown), then `products.json` in full pages. */
-function fakeRequest(count: number, currency: string | null) {
+function fakeRequest(count: number, currency: string | null, changes: Changes) {
   return (url: string): Promise<Outcome> => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === '/cart.js' && currency !== null) return Promise.resolve(json({ currency }));
@@ -74,7 +86,7 @@ function fakeRequest(count: number, currency: string | null) {
     const before = (Number(searchParams.get('page') ?? '1') - 1) * PAGE;
     const length = Math.max(0, Math.min(PAGE, count - before));
     return Promise.resolve(
-      json({ products: Array.from({ length }, (_, i) => listedProduct(before + i + 1)) }),
+      json({ products: Array.from({ length }, (_, i) => listedProduct(before + i + 1, changes)) }),
     );
   };
 }
@@ -105,13 +117,17 @@ async function newestJob(type: JobRecord['type']): Promise<JobRecord> {
   return job;
 }
 
-async function loadStore(count: number, currency: string | null = 'PKR') {
+async function loadStore(
+  count: number,
+  currency: string | null = 'PKR',
+  changes: Changes = () => ({}),
+) {
   const engine = new JobEngine({ db, extensionVersion: '0.0.1' });
   const catalog = new CatalogJobs(engine, {
     db,
     access: { hasEnded: () => false } as Pick<ClickAccess, 'hasEnded'>,
     extensionVersion: '0.0.1',
-    request: fakeRequest(count, currency),
+    request: fakeRequest(count, currency, changes),
     pinCeiling: () => () => undefined,
   });
   closers.push(() => {
@@ -331,6 +347,109 @@ describe('exports as jobs (SRS F8)', () => {
     };
     expect(await ending('FILE_NO_SPACE')).toEqual(['paused', 'disk-full']);
     expect(await ending('FILE_ACCESS_DENIED')).toEqual(['failed', 'download-failed']);
+  });
+});
+
+describe('the Shopify import CSV as a job (SRS F8 format 1; DESIGN §8.1, §8.5)', () => {
+  const shopify = (source: ProductsSnapshotRow) => wanted(source, { format: 'shopify-csv' });
+  /** 36 products of half a megabyte: more than one file Shopify takes. */
+  const large: Changes = () => ({ body_html: `<p>${'lawn '.repeat(100_000)}</p>` });
+
+  it('[F8] [D11] is cut below 15 MB, each part read back by the upload tool, with one report', async () => {
+    const { engine, snapshot } = await loadStore(36, 'PKR', large);
+    const { files, save, text } = disk();
+    const job = await finished(exporter(engine, { save }), shopify(snapshot));
+    expect(job.state).toBe('completed');
+    const names = [...files.keys()].map((name) => name.split('/').at(-1) ?? '');
+    expect(names).toHaveLength(3);
+    expect(names[0]).toMatch(/^shop\.example_all_PKR_[\d-]+_part1\.csv$/);
+    expect(names.slice(1)).toEqual([
+      names[0]?.replace('_part1', '_part2'),
+      names[0]?.replace('_part1.csv', '_report.txt'),
+    ]);
+    expect(savedFilesOf(job)).toEqual(names);
+
+    const handles: (string | undefined)[] = [];
+    for (const part of [...files.values()].slice(0, 2)) {
+      expect(part.size).toBeLessThan(SHOPIFY_PART_BYTES);
+      const read = validateFile(new Uint8Array(await part.arrayBuffer()));
+      expect(read.findings.filter((finding) => finding.severity === 'error')).toEqual([]);
+      handles.push(...read.products.map((product) => product.handle));
+    }
+    expect(handles).toEqual(Array.from({ length: 36 }, (_, i) => `product-${i + 1}`));
+    const report = await text(2);
+    expect(report).toContain('Products written: 36\n');
+    expect(report).toContain('No errors found.');
+  });
+
+  it('[F8] [D11] problems wait for "Save anyway", with nothing saved; then the report says so', async () => {
+    // Shopify fetches pictures over https only.
+    const { engine, snapshot } = await loadStore(3, 'PKR', (id) =>
+      id === 2 ? { images: [{ id: 9, src: 'http://shop.example/a.jpg', position: 1 }] } : {},
+    );
+    const { files, save, text } = disk();
+    const jobs = exporter(engine, { save });
+    const paused = await finished(jobs, shopify(snapshot), settings({ csvStatus: 'active' }));
+    expect(paused).toMatchObject({ state: 'paused', stateReason: 'import-errors' });
+    expect(files.size).toBe(0);
+    const ask = importAskOf(paused);
+    expect(ask?.problems).toBe(1);
+    expect(ask?.lines[0]).toContain('product-2');
+
+    await jobs.resume(paused.id);
+    await vi.waitFor(async () => {
+      expect((await getJob(db, paused.id))?.state).toBe('completed');
+    });
+    expect(files.size).toBe(2);
+    const rows = parse(await text(0), { columns: true }) as Record<string, string>[];
+    // Written as the store gives it: the problem is told, not hidden (P2).
+    expect(rows.find((row) => row['Image Src'] !== '')?.['Image Src']).toBe(
+      'http://shop.example/a.jpg',
+    );
+    expect(rows[0]).toMatchObject({ Status: 'active', Published: 'FALSE' });
+    expect(await text(1)).toContain('You chose “Save anyway”.');
+  });
+
+  it('[F8] cancelled after its first part, the report says the export is incomplete', async () => {
+    const { engine, snapshot } = await loadStore(36, 'PKR', large);
+    const { files, save, text } = disk();
+    // The second part waits for the cancel, as a download would.
+    const jobs = exporter(engine, {
+      save: (file, name, signal) =>
+        name.endsWith('_part2.csv')
+          ? new Promise((resolve) => {
+              signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }));
+            })
+          : save(file, name),
+    });
+    await jobs.start(shopify(snapshot), settings());
+    const { id } = await newestJob('export');
+    await vi.waitFor(() => expect(files.size).toBe(1), { timeout: 10_000 });
+    await jobs.cancel(id);
+    await vi.waitFor(() => expect(files.size).toBe(2));
+    expect((await stopped(id)).state).toBe('cancelled');
+    expect([...files.keys()][1]).toMatch(/_report\.txt$/);
+    expect(await text(1)).toContain(STRINGS.export.report.incomplete(1, 2));
+  });
+
+  it('[F8] cancelled while the last file is saved, the files still get their report', async () => {
+    const { engine, snapshot } = await loadStore(2);
+    const { files, save, text } = disk();
+    let jobId = '';
+    const jobs: ExportJobs = exporter(engine, {
+      save: async (file, name) => {
+        const outcome = await save(file, name);
+        if (name.endsWith('.csv')) {
+          jobId = (await newestJob('export')).id;
+          await jobs.cancel(jobId);
+        }
+        return outcome;
+      },
+    });
+    await jobs.start(shopify(snapshot), settings());
+    await vi.waitFor(() => expect(files.size).toBe(2), { timeout: 10_000 });
+    expect((await stopped(jobId)).state).toBe('cancelled');
+    expect(await text(1)).not.toContain('Export incomplete');
   });
 });
 
