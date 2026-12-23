@@ -11,8 +11,10 @@ import { extensionVersion } from '../platform/storage';
 import { STRINGS } from '../shared/strings';
 import { CatalogContext, type CatalogTools } from './catalog';
 import { inlineScripts } from './dom/scripts';
+import { htmlToText } from './dom/text';
 import { readSitemapXml } from './dom/xml';
 import { FingerprintsContext } from './fingerprints';
+import { AppListView } from './views/AppListView';
 import { HistoryView } from './views/HistoryView';
 import { Message } from './views/Message';
 import { PageView } from './views/PageView';
@@ -85,14 +87,19 @@ function jobToolsFor(db: StoreScanDb): JobTools {
     const version = extensionVersion();
     const access = new ClickAccess();
     const engine = new JobEngine({ db, extensionVersion: version });
-    // Sitemaps are XML, parsed here: only the panel has a DOM (§6.5).
+    // Sitemaps are XML, and collections' descriptions HTML, parsed here: only the panel has a DOM
+    // (§6.5).
     const catalog = new CatalogJobs(engine, {
       db,
       access,
       extensionVersion: version,
       parseSitemap: readSitemapXml,
     });
-    const exports = new ExportJobs(engine, { db, extensionVersion: version });
+    const exports = new ExportJobs(engine, {
+      db,
+      extensionVersion: version,
+      plainText: htmlToText,
+    });
     made = { access, tools: { db, engine, catalog, exports, access } };
     jobTools.set(db, made);
   }
@@ -124,7 +131,12 @@ export function App() {
           <StartupMessage state={startup} />
         )}
       </section>
-      {startup.kind === 'ready' ? <HistoryView db={startup.db} /> : null}
+      {startup.kind === 'ready' ? (
+        <>
+          <HistoryView db={startup.db} />
+          <AppListView db={startup.db} inUse={startup.fingerprints.version} />
+        </>
+      ) : null}
     </main>
   );
 }

@@ -1,8 +1,810 @@
 {
-  "version": 1,
-  "publishedAt": "2026-12-14",
-  "compatibleExtensionVersions": { "min": "0.0.1" },
-  "apps": [],
+  "version": 3,
+  "publishedAt": "2026-12-23",
+  "compatibleExtensionVersions": {
+    "min": "0.0.1"
+  },
+  "apps": [
+    {
+      "id": "accessibe",
+      "name": "accessiBe Web Accessibility",
+      "maker": "accessiBe",
+      "category": "other",
+      "url": "https://apps.shopify.com/accesswidget",
+      "patterns": {
+        "addresses": ["acsbapp.com/"],
+        "globals": ["acsbJS"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "afterpay-js",
+      "name": "Afterpay.js",
+      "maker": "Afterpay",
+      "category": "other",
+      "patterns": {
+        "addresses": ["js.afterpay.com/"],
+        "globals": ["Afterpay"],
+        "markers": ["afterpay-placement"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "aimtell",
+      "name": "Aimtell Web Push Notifications",
+      "maker": "Aimtell",
+      "category": "other",
+      "url": "https://apps.shopify.com/aimtell",
+      "patterns": {
+        "addresses": ["cdn.aimtell.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "amp-back-in-stock",
+      "name": "Amp Back in Stock & Preorder +",
+      "maker": "HEL SG PTE LTD",
+      "category": "other",
+      "url": "https://apps.shopify.com/back-in-stock",
+      "patterns": {
+        "addresses": ["backinstock.useamp.com/"],
+        "extensions": ["back-in-stock"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "black-crow",
+      "name": "Black Crow: AI That Delivers",
+      "maker": "Black Crow AI",
+      "category": "other",
+      "url": "https://apps.shopify.com/blackcrow",
+      "patterns": {
+        "addresses": ["init.blackcrow.ai/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "delivery-timer",
+      "name": "Delivery Timer: Estimated Date",
+      "maker": "LAUNCHTIP",
+      "category": "other",
+      "url": "https://apps.shopify.com/delivery-timer",
+      "patterns": {
+        "addresses": ["deliverytimer.herokuapp.com/"],
+        "extensions": ["delivery-timer"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "digitalgenius",
+      "name": "DigitalGenius",
+      "maker": "DigitalGenius",
+      "category": "chat",
+      "url": "https://apps.shopify.com/digitalgenius",
+      "patterns": {
+        "addresses": ["chat.digitalgenius.com/"],
+        "globals": ["dgchat"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "essent-preorder",
+      "name": "Essent Preorder Back in Stock",
+      "maker": "Essential Apps",
+      "category": "other",
+      "url": "https://apps.shopify.com/essential-pre-order",
+      "patterns": {
+        "extensions": ["essential-pre-order-presale"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "forter",
+      "name": "Forter Fraud Solution",
+      "maker": "Forter",
+      "category": "other",
+      "url": "https://apps.shopify.com/forter",
+      "patterns": {
+        "addresses": ["*.cdn4.forter.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "foursixty",
+      "name": "Foursixty Shoppable Social UGC",
+      "maker": "Foursixty",
+      "category": "other",
+      "url": "https://apps.shopify.com/foursixty",
+      "patterns": {
+        "addresses": ["foursixty.com/media/scripts/"],
+        "globals": ["FoursixtyEmbed"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "global-e",
+      "name": "Global‑e CrossBorder",
+      "maker": "Global-e Online Ltd.",
+      "category": "currency",
+      "url": "https://apps.shopify.com/global-e-crossborder",
+      "patterns": {
+        "addresses": ["crossborder-integration.global-e.com/", "webservices.global-e.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "gorgias",
+      "name": "Gorgias: AI Agent & Helpdesk",
+      "maker": "Gorgias",
+      "category": "chat",
+      "url": "https://apps.shopify.com/helpdesk",
+      "patterns": {
+        "addresses": ["config.gorgias.chat/", "assets.gorgias.chat/", "config.gorgias.help/"],
+        "globals": ["GorgiasChat"],
+        "markers": ["#gorgias-chat-container"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "groupmate",
+      "name": "groupmate Combined Listings",
+      "maker": "mono.works GmbH",
+      "category": "other",
+      "url": "https://apps.shopify.com/groupmate",
+      "patterns": {
+        "extensions": ["groupmate"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "happy-returns",
+      "name": "Happy Returns, a UPS Company",
+      "maker": "Happy Returns",
+      "category": "other",
+      "url": "https://apps.shopify.com/happyreturns",
+      "patterns": {
+        "addresses": ["unpkg.com/@happyreturns/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "intelligems",
+      "name": "Intelligems: A/B Testing",
+      "maker": "Intelligems",
+      "category": "other",
+      "url": "https://apps.shopify.com/intelligems",
+      "patterns": {
+        "addresses": ["cdn.intelligems.io/"],
+        "globals": ["igData"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "intercom",
+      "name": "Fin AI Agent & Intercom",
+      "maker": "Intercom",
+      "category": "chat",
+      "url": "https://apps.shopify.com/fin",
+      "patterns": {
+        "addresses": ["widget.intercom.io/widget/"],
+        "extensions": ["intercom"],
+        "globals": ["Intercom"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "judge-me",
+      "name": "Judge.me Product Reviews App",
+      "maker": "Judge.me",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/judgeme",
+      "patterns": {
+        "globals": ["jdgm"],
+        "markers": [".jdgm-widget", ".jdgm-preview-badge"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "junip",
+      "name": "Junip Product Reviews App & AI",
+      "maker": "Junip Inc.",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/junip",
+      "patterns": {
+        "addresses": ["scripts.juniphq.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "kaktus-preorder",
+      "name": "PreOrder App+Partial Payment K",
+      "maker": "Kaktus",
+      "category": "other",
+      "url": "https://apps.shopify.com/kaktus-preorder",
+      "patterns": {
+        "addresses": ["po.kaktusapp.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "klarna-messaging",
+      "name": "Klarna Promotional Messaging",
+      "maker": "Klarna",
+      "category": "other",
+      "url": "https://apps.shopify.com/klarna-on-site-messaging",
+      "patterns": {
+        "addresses": ["s3.eu-west-1.amazonaws.com/production-klarna-il-shopify-osm/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "klarna-web-sdk",
+      "name": "Klarna Web SDK",
+      "maker": "Klarna",
+      "category": "other",
+      "patterns": {
+        "addresses": ["js.klarna.com/web-sdk/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "klaviyo",
+      "name": "Klaviyo: Email Marketing & SMS",
+      "maker": "Klaviyo",
+      "category": "email-sms",
+      "url": "https://apps.shopify.com/klaviyo-email-marketing",
+      "patterns": {
+        "addresses": ["static.klaviyo.com/onsite/js/", "static-tracking.klaviyo.com/onsite/js/"],
+        "globals": ["_klOnsite", "klaviyo"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "loox",
+      "name": "Loox ‑ Product Reviews App",
+      "maker": "Loox",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/loox",
+      "patterns": {
+        "addresses": ["loox.io/widget/"],
+        "markers": ["#looxReviews", "#loox-default-carousel", ".loox-reviews-default"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "minmaxify",
+      "name": "Minmaxify Order Limits",
+      "maker": "Intillium",
+      "category": "other",
+      "url": "https://apps.shopify.com/order-limits-minmaxify",
+      "patterns": {
+        "addresses": ["limits.minmaxify.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "navidium",
+      "name": "Navidium Shipping Protection",
+      "maker": "Navidium Apps",
+      "category": "other",
+      "url": "https://apps.shopify.com/navidium-shipping-protection",
+      "patterns": {
+        "extensions": ["navidium-shipping-protection"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "nosto",
+      "name": "Nosto | AI Search & Discovery",
+      "maker": "Nosto Solutions Ltd",
+      "category": "search",
+      "url": "https://apps.shopify.com/nosto-personalization-for-shopify",
+      "patterns": {
+        "addresses": ["connect.nosto.com/"],
+        "globals": ["nostojs"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "okendo",
+      "name": "Okendo: Reviews & Loyalty",
+      "maker": "Okendo",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/okendo-reviews",
+      "patterns": {
+        "addresses": ["cdn-static.okendo.io/"],
+        "markers": ["[data-oke-widget]"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "omnisend",
+      "name": "Omnisend Email Marketing & SMS",
+      "maker": "Omnisend",
+      "category": "email-sms",
+      "url": "https://apps.shopify.com/omnisend",
+      "patterns": {
+        "addresses": ["omnisnippet1.com/inshop/"],
+        "globals": ["omnisend"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "onetrust",
+      "name": "OneTrust Consent Management",
+      "maker": "OneTrust",
+      "category": "consent",
+      "url": "https://apps.shopify.com/onetrust-consent-management",
+      "patterns": {
+        "addresses": ["cdn.cookielaw.org/", "cookie-cdn.cookiepro.com/"],
+        "extensions": ["onetrust-consent-management"],
+        "globals": ["OneTrust"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "osano",
+      "name": "Osano Cookie Consent",
+      "maker": "Osano",
+      "category": "consent",
+      "url": "https://apps.shopify.com/osano-cmp",
+      "patterns": {
+        "addresses": ["cmp.osano.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "planet-discounts",
+      "name": "Planet Discounts & Upsells",
+      "maker": "Planet Dataset",
+      "category": "upsell",
+      "url": "https://apps.shopify.com/planet-dataset",
+      "patterns": {
+        "extensions": ["planetdataset-app"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "recharge",
+      "name": "Recharge Subscriptions App",
+      "maker": "Recharge",
+      "category": "subscriptions",
+      "url": "https://apps.shopify.com/subscription-payments",
+      "patterns": {
+        "addresses": ["static.rechargecdn.com/"],
+        "globals": ["ReChargeWidget"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "reviews-io",
+      "name": "REVIEWS.io Product Reviews App",
+      "maker": "Reviews.io",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/reviews-co-uk-product-and-merchant-review-collection",
+      "patterns": {
+        "addresses": ["widget.reviews.io/"],
+        "extensions": ["reviews-co-uk-product-and-merchant-review-collection"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "rise-ai",
+      "name": "Rise Gift Cards & Store Credit",
+      "maker": "Rise.ai",
+      "category": "loyalty",
+      "patterns": {
+        "addresses": ["str.rise-ai.com/", "strn.rise-ai.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "rivo",
+      "name": "Rivo: Loyalty Program, Rewards",
+      "maker": "Rivo",
+      "category": "loyalty",
+      "url": "https://apps.shopify.com/rivo-loyalty",
+      "patterns": {
+        "extensions": ["rivo-loyalty-rewards-referrals"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "route",
+      "name": "Route ‑ Protection & Tracking",
+      "maker": "RouteApp LLC",
+      "category": "other",
+      "url": "https://apps.shopify.com/route",
+      "patterns": {
+        "addresses": ["shopify-widget.route.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "salesfire",
+      "name": "Salesfire: AI Remarketing",
+      "maker": "Salesfire",
+      "category": "upsell",
+      "url": "https://apps.shopify.com/salesfire-1",
+      "patterns": {
+        "addresses": ["cdn.salesfire.co.uk/code/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "signifyd",
+      "name": "Signifyd",
+      "maker": "Signifyd",
+      "category": "other",
+      "url": "https://apps.shopify.com/signifyd",
+      "patterns": {
+        "addresses": ["cdn-scripts.signifyd.com/", "imgs.signifyd.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "smile",
+      "name": "Smile: Loyalty Program Rewards",
+      "maker": "Smile.io",
+      "category": "loyalty",
+      "url": "https://apps.shopify.com/smile-io",
+      "patterns": {
+        "addresses": ["js.smile.io/", "sdk.smile.io/smile-js/"],
+        "globals": ["SmileUI"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "stamped",
+      "name": "Stamped Product Reviews & UGC",
+      "maker": "Stamped.io",
+      "category": "reviews",
+      "patterns": {
+        "addresses": ["cdn1.stamped.io/files/"],
+        "globals": ["StampedFn"],
+        "markers": ["#stamped-main-widget", ".stamped-product-reviews-badge"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "swish-wishlist",
+      "name": "Swish ‑ Wishlist & Accounts",
+      "maker": "Swish",
+      "category": "other",
+      "url": "https://apps.shopify.com/wishlist-king",
+      "patterns": {
+        "addresses": ["cdn.appmate.io/", "cdn.jsdelivr.net/npm/@appmate/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "taggstar",
+      "name": "Taggstar",
+      "maker": "Syndigo",
+      "category": "other",
+      "patterns": {
+        "addresses": ["cdn.taggstar.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "tapcart",
+      "name": "Tapcart ‑ Mobile App Builder",
+      "maker": "Tapcart",
+      "category": "other",
+      "url": "https://apps.shopify.com/shopify-mobile-apps",
+      "patterns": {
+        "extensions": ["tapcart-mobile-app"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "tidio",
+      "name": "Tidio: AI Chatbot & Live Chat",
+      "maker": "Tidio",
+      "category": "chat",
+      "url": "https://apps.shopify.com/tidio-chat",
+      "patterns": {
+        "addresses": ["code.tidio.co/"],
+        "globals": ["tidioChatApi"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "tolstoy",
+      "name": "Tolstoy: Shoppable Video & AI",
+      "maker": "Tolstoy",
+      "category": "other",
+      "patterns": {
+        "addresses": [
+          "widget.gotolstoy.com/",
+          "play.gotolstoy.com/",
+          "widgets-sdk.gotolstoy.com/",
+          "ai-widgets.gotolstoy.com/"
+        ],
+        "globals": ["tolstoyWidget"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "trustpilot",
+      "name": "Trustpilot",
+      "maker": "Trustpilot",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/trustpilot",
+      "patterns": {
+        "addresses": [
+          "widget.trustpilot.com/bootstrap/",
+          "invitejs.trustpilot.com/",
+          "ecommplugins-scripts.trustpilot.com/",
+          "ecommplugins-trustboxsettings.trustpilot.com/"
+        ],
+        "globals": ["Trustpilot"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "venn-apps",
+      "name": "Venn Apps ‑ Mobile App Builder",
+      "maker": "Venn Apps",
+      "category": "other",
+      "url": "https://apps.shopify.com/venn-apps",
+      "patterns": {
+        "addresses": ["api.vennapps.com/static/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "wishlist-engine",
+      "name": "SE Wishlist Engine",
+      "maker": "Script Engine",
+      "category": "other",
+      "url": "https://apps.shopify.com/wishlist-engine",
+      "patterns": {
+        "extensions": ["wishlist-engine"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "yotpo-reviews",
+      "name": "Yotpo: Product Reviews App",
+      "maker": "Yotpo",
+      "category": "reviews",
+      "url": "https://apps.shopify.com/yotpo-social-reviews",
+      "patterns": {
+        "addresses": [
+          "cdn-widgetsrepository.yotpo.com/v1/loader/",
+          "cdn-widgetsrepository.yotpo.com/widget-assets/",
+          "staticw2.yotpo.com/"
+        ],
+        "globals": ["yotpoWidgetsContainer"],
+        "markers": [".yotpo-widget-instance"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "ahrefs-analytics",
+      "name": "Ahrefs Web Analytics",
+      "maker": "Ahrefs",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["analytics.ahrefs.com/analytics.js"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "applovin",
+      "name": "AppLovin",
+      "maker": "AppLovin Corporation",
+      "category": "tracking",
+      "url": "https://apps.shopify.com/applovin",
+      "patterns": {
+        "addresses": ["s.axon.ai/pixel.js", "res4.applovin.com/p/l/"],
+        "globals": ["axon"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "chatgpt-ads-pixel",
+      "name": "ChatGPT Ads Measurement Pixel",
+      "maker": "OpenAI",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["bzrcdn.openai.com/sdk/"],
+        "globals": ["oaiq"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "contentsquare",
+      "name": "Contentsquare Analytics",
+      "maker": "Contentsquare",
+      "category": "tracking",
+      "url": "https://apps.shopify.com/contentsquare",
+      "patterns": {
+        "addresses": ["t.contentsquare.net/uxa/"],
+        "globals": ["_uxa"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "google-ads",
+      "name": "Google Ads",
+      "maker": "Google",
+      "category": "tracking",
+      "patterns": {
+        "addresses": [
+          "googleads.g.doubleclick.net/pagead/viewthroughconversion/",
+          "www.googleadservices.com/pagead/"
+        ]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "google-tag",
+      "name": "Google tag",
+      "maker": "Google",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["www.googletagmanager.com/gtag/js"],
+        "globals": ["gtag"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "google-tag-manager",
+      "name": "Google Tag Manager",
+      "maker": "Google",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["www.googletagmanager.com/gtm.js"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "hotjar",
+      "name": "Hotjar",
+      "maker": "Hotjar",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["static.hotjar.com/c/", "script.hotjar.com/"],
+        "globals": ["_hjSettings"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "meta-pixel",
+      "name": "Meta Pixel",
+      "maker": "Meta",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["connect.facebook.net/*/fbevents.js", "connect.facebook.net/signals/"],
+        "globals": ["fbq"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "microsoft-advertising",
+      "name": "Microsoft Advertising UET tag",
+      "maker": "Microsoft",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["bat.bing.com/"],
+        "globals": ["uetq"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "microsoft-clarity",
+      "name": "Microsoft Clarity",
+      "maker": "Microsoft",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["www.clarity.ms/tag/", "scripts.clarity.ms/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "noibu",
+      "name": "Noibu",
+      "maker": "Noibu",
+      "category": "tracking",
+      "url": "https://apps.shopify.com/noibu",
+      "patterns": {
+        "addresses": ["cdn.noibu.com/"],
+        "globals": ["NOIBUJS"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "pepperjam",
+      "name": "Pepperjam",
+      "maker": "Partnerize",
+      "category": "tracking",
+      "url": "https://apps.shopify.com/ascend",
+      "patterns": {
+        "addresses": ["container.pepperjam.com/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "pinterest-tag",
+      "name": "Pinterest tag",
+      "maker": "Pinterest",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["s.pinimg.com/ct/core.js", "ct.pinterest.com/"],
+        "globals": ["pintrk"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "reddit-pixel",
+      "name": "Reddit Pixel",
+      "maker": "Reddit",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["www.redditstatic.com/ads/"],
+        "globals": ["rdt"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "snap-pixel",
+      "name": "Snap Pixel",
+      "maker": "Snap",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["sc-static.net/scevent.min.js", "tr.snapchat.com/"],
+        "globals": ["snaptr"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "spotify-pixel",
+      "name": "Spotify Pixel",
+      "maker": "Spotify",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["pixel.byspotify.com/"],
+        "globals": ["spdt"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "stackadapt",
+      "name": "StackAdapt",
+      "maker": "StackAdapt",
+      "category": "tracking",
+      "url": "https://apps.shopify.com/stackadapt",
+      "patterns": {
+        "addresses": ["tags.srv.stackadapt.com/"],
+        "globals": ["saq"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "tiktok-pixel",
+      "name": "TikTok Pixel",
+      "maker": "TikTok",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["analytics.tiktok.com/i18n/pixel/"]
+      },
+      "checkedAt": "2026-12-23"
+    },
+    {
+      "id": "x-pixel",
+      "name": "X Pixel",
+      "maker": "X",
+      "category": "tracking",
+      "patterns": {
+        "addresses": ["static.ads-twitter.com/"],
+        "globals": ["twq"]
+      },
+      "checkedAt": "2026-12-23"
+    }
+  ],
   "themes": [
     {
       "themeStoreId": 887,

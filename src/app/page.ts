@@ -27,6 +27,7 @@ import {
   STORE_CHECKS_KEPT,
 } from '../shared/limits';
 import type { ClickAccess } from './access';
+import { unsavedVisit, type VisitRecord } from './app-history';
 import { readHomeShopify } from './home';
 import { storeRequest } from './net';
 import { readSettings } from './settings';
@@ -39,9 +40,16 @@ export type StoreStatus =
   | { kind: 'checking'; wait: { reason: 'limited' | 'retry'; until: number } | null }
   /**
    * `profile`: S3 and S4 only, null when no source gave a value. `saveFailed`: history is on but
-   * this visit couldn't be saved.
+   * this visit couldn't be saved. `visit`: where its apps are kept too, the same for every page the
+   * user moves to while this check is kept.
    */
-  | { kind: 'checked'; check: StoreCheck; profile: StoreProfile | null; saveFailed: boolean };
+  | {
+      kind: 'checked';
+      check: StoreCheck;
+      profile: StoreProfile | null;
+      saveFailed: boolean;
+      visit: VisitRecord;
+    };
 
 /** The store's newest saved profile, shown at once on a revisit while history is on (F2 step 4). */
 export interface SavedProfile {
@@ -110,6 +118,7 @@ const keepCheck = (check: StoreCheck): boolean => check.state !== 'unchecked';
 interface KeptCheck {
   check: StoreCheck;
   home: ProbeShopify | null;
+  visit: VisitRecord;
 }
 
 function profileOf(kept: KeptCheck, probe: ProbeResult): StoreProfile | null {
@@ -208,7 +217,7 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
     const startedAt = Date.now();
     let result: KeptCheck;
     if (fromPage !== null) {
-      result = { check: fromPage, home: null };
+      result = { check: fromPage, home: null, visit: unsavedVisit() };
     } else if (kept !== undefined) {
       result = kept;
     } else {
@@ -241,7 +250,7 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
         if (current !== generation) return;
       }
       checking = null;
-      result = { check: checked, home };
+      result = { check: checked, home, visit: unsavedVisit() };
       if (keepCheck(checked)) remember(origin, result);
       if (checked.state === 'unchecked' && checked.reason === 'offline') {
         // Checked again by itself once Chrome is back online, if this page is still shown (§5.4).
@@ -252,12 +261,13 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
     }
 
     const profile = profileOf(result, probe);
-    status = { kind: 'checked', check: result.check, profile, saveFailed: false };
+    const { visit } = result;
+    status = { kind: 'checked', check: result.check, profile, saveFailed: false, visit };
     render();
     // A visit is a fresh check; moving around a store with a kept check saves nothing (F13).
     if (kept !== undefined || profile === null || !keepHistory) return;
     try {
-      await saveProfile(deps.db, {
+      const saving = saveProfile(deps.db, {
         storeKey,
         origin,
         profile,
@@ -266,6 +276,9 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
         extensionVersion: extensionVersion(),
         fingerprintVersion: deps.fingerprintVersion,
       });
+      // Set before the first look for apps can end, so what it finds waits for this snapshot.
+      visit.saved = saving.catch(() => null);
+      await saving;
     } catch (error) {
       logDiagnostic({
         area: 'store',

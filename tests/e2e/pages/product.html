@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tee — Fixture store with apps</title>
+    <!-- A reviews app that loads only on product pages, as two of six live stores' did (SRS R327).
+         Never fetched: the panel reads this page's HTML and nothing in it (docs/DESIGN.md §6.5). -->
+    <script src="https://staticw2.yotpo.com/AbC123/widget.js"></script>
+    <script src="https://product-only.test/w.js"></script>
+    <script>
+      document.title = 'This never runs';
+    </script>
+  </head>
+  <body>
+    <h1>Tee</h1>
+    <div class="yotpo-widget-instance"></div>
+  </body>
+</html>

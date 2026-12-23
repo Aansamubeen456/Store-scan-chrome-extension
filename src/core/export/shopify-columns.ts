@@ -21,7 +21,19 @@ function columnsOf(headers: readonly string[]): readonly ShopifyColumn[] {
   });
 }
 
+/**
+ * Shopify's import takes it anywhere in the file, but never exports it, so it isn't in the lock: it
+ * goes last, and only when the user chose a rule for it (SRS F6, F14).
+ */
+const COLLECTION = columnsOf(['Collection']);
+
 export const SHOPIFY_COLUMNS: Readonly<Record<HeaderSet, readonly ShopifyColumn[]>> = {
   legacy: columnsOf(lock.headers.legacy),
   current: columnsOf(lock.headers.current),
 };
+
+export const shopifyColumns = (
+  headers: HeaderSet,
+  withCollection: boolean,
+): readonly ShopifyColumn[] =>
+  withCollection ? [...SHOPIFY_COLUMNS[headers], ...COLLECTION] : SHOPIFY_COLUMNS[headers];

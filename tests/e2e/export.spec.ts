@@ -1,41 +1,13 @@
 // Exports in the real extension (SRS F8, F11; docs/DESIGN.md §8.1, §9.6): the dialog, the built
 // worker, and files Chrome really saved, read back from the disk.
-import { readFile } from 'node:fs/promises';
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { parse } from 'csv-parse/sync';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique } from './page-fixture';
-import { FIXTURE_PRODUCTS, STORES } from './server';
+import { clickIcon, heading, noteNames, openTab, savedFiles, test, unique } from './page-fixture';
+import { FIXTURE_COLLECTIONS, FIXTURE_PRODUCTS, STORES } from './server';
 
 const E = STRINGS.export;
 const TOTAL = FIXTURE_PRODUCTS.length;
-
-/**
- * Notes the names our code asks Chrome for: Playwright saves every download under a name of its
- * own, in a folder of its own, so the names on disk aren't Chrome's.
- */
-async function noteNames(panel: Page): Promise<() => Promise<string[]>> {
-  await panel.evaluate(() => {
-    const names: string[] = [];
-    Object.assign(window, { exportNames: names });
-    const download = chrome.downloads.download.bind(chrome.downloads);
-    chrome.downloads.download = ((options: chrome.downloads.DownloadOptions) => {
-      names.push(options.filename ?? '');
-      return download(options);
-    }) as typeof chrome.downloads.download;
-  });
-  return () => panel.evaluate(() => (window as unknown as { exportNames: string[] }).exportNames);
-}
-
-/** The saved files' contents, oldest first. */
-async function savedFiles(panel: Page): Promise<string[]> {
-  const paths = await panel.evaluate(async () =>
-    (await chrome.downloads.search({ orderBy: ['startTime'], state: 'complete' })).map(
-      (item) => item.filename,
-    ),
-  );
-  return Promise.all(paths.map((path) => readFile(path, 'utf8')));
-}
 
 test('[F8] exports the products shown, in their order, as a CSV with its report, then JSON', async ({
   context,
@@ -125,6 +97,60 @@ test('[F8] [F6] a loaded collection exports on its own, in its own order', async
   expect(report).toContain('Collection: Shirts (shirts)\n');
 });
 
+test('[F6] [F8] the collection list exports as a CSV and as JSON, with the products really loaded', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const C = E.collections;
+  const names = await noteNames(panel);
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  const section = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await section.getByRole('button', { name: STRINGS.collections.load }).click();
+  await section.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
+  await expect(section.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
+
+  const total = FIXTURE_COLLECTIONS.length;
+  await section.getByRole('button', { name: C.open }).click();
+  const dialog = section.getByRole('region', { name: C.heading });
+  await expect(dialog.getByText(C.count(total))).toBeVisible();
+  await expect(dialog.getByText(C.automated)).toBeVisible();
+  await expect(dialog.getByLabel(E.anyway)).toHaveCount(0);
+  const start = dialog.getByRole('button', { name: E.start, exact: true });
+  const done = (as: 'analysis-csv' | 'json') =>
+    section.getByText(`${STRINGS.jobs.exportList(as)} — ${STRINGS.jobs.state.completed}`);
+  await start.click();
+  await expect(done('analysis-csv')).toBeVisible();
+  await dialog.getByLabel(C.formats.json).check();
+  await expect(dialog.getByLabel(E.separator)).toHaveCount(0);
+  await start.click();
+  await expect(done('json')).toBeVisible();
+  // Its jobs are listed with the collections, not with the products.
+  await expect(panel.locator('.catalog .jobs__row')).toHaveCount(0);
+
+  const [csvName = '', csvReport] = await names();
+  expect(csvName).toMatch(/_collections-list\/[a-z0-9.-]+_collections-list_[\d-]+\.csv$/);
+  expect(csvReport).toBe(csvName.replace('.csv', '_report.txt'));
+  const [csv = '', report = '', json = ''] = await savedFiles(panel);
+  const rows = parse(csv, { bom: true, columns: true }) as Record<string, string>[];
+  expect(rows.map((row) => row['Handle'])).toEqual(FIXTURE_COLLECTIONS.map((one) => one.handle));
+  expect(rows[0]).toMatchObject({
+    Title: 'Shirts',
+    Description: 'Soft lawn.\n=Cool in summer',
+    'Products (store count)': '42',
+    'Products loaded': '5',
+    'All products loaded': 'Yes',
+  });
+  expect(rows[2]).toMatchObject({ Title: 'Gifts', 'Products loaded': '' });
+  expect(report).toContain(`Collections written: ${total}\n`);
+  expect(report).toContain('  - shirts: the store says 42, 5 loaded\n');
+  expect((JSON.parse(json) as { collections: unknown[] }).collections).toHaveLength(total);
+});
+
 test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save anyway" and its report', async ({
   context,
   extensionId,
@@ -186,4 +212,56 @@ test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save a
   expect(report).toContain('Format: Shopify import CSV, current column names, status active\n');
   expect(report).toContain('You chose “Save anyway”.');
   expect(report).toContain(E.shopify.otherCurrency('USD', 'PKR'));
+});
+
+test('[F6] [F8] the Shopify CSV’s "Collection" column: it needs to know what each collection holds', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const C = STRINGS.collections;
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+
+  const list = panel.locator('.browse');
+  await list.getByRole('button', { name: E.open }).click();
+  const dialog = list.getByRole('region', { name: E.heading });
+  await dialog.getByLabel(E.formats['shopify-csv']).check();
+  const rule = dialog.getByLabel(E.shopify.collectionColumn);
+  const start = dialog.getByRole('button', { name: E.start, exact: true });
+  await expect(rule).toHaveValue('none');
+  await expect(dialog.getByText(E.shopify.collections)).toBeVisible();
+  await expect(start).toBeEnabled();
+  await rule.selectOption({ label: E.shopify.collectionRules.mostSpecific });
+  await expect(dialog.getByText(E.shopify.needsRun)).toBeVisible();
+  await expect(start).toBeDisabled();
+
+  // Read in the collections' own section; the open dialog follows.
+  const section = panel.getByRole('region', { name: C.heading });
+  await section.getByRole('button', { name: C.membership }).click();
+  await expect(dialog.getByText(E.shopify.needsRun)).toHaveCount(0);
+  await expect(dialog.getByText(E.shopify.placedReplaces)).toBeVisible();
+  await expect(dialog.getByText(E.shopify.collections)).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  await start.click();
+  const row = panel.locator('.jobs__row', { hasText: STRINGS.jobs.exportAs('shopify-csv') });
+  await row.getByRole('button', { name: E.check.saveAnyway }).click();
+  await expect(row).toContainText(STRINGS.jobs.state.completed);
+
+  const [csv = '', report = ''] = await savedFiles(panel);
+  const rows = parse(csv, { columns: true }) as Record<string, string>[];
+  const placed = rows.filter((one) => one['Collection'] !== '');
+  const shirts = FIXTURE_COLLECTIONS[0]?.listed ?? [];
+  expect(placed.map((one) => one['Handle']).sort()).toEqual(
+    shirts.map((n) => FIXTURE_PRODUCTS[n - 1]?.handle).sort(),
+  );
+  expect(new Set(placed.map((one) => one['Collection']))).toEqual(new Set(['Shirts']));
+  expect(report).toContain('Collections named in the file: 1\n  - Shirts (shirts): 5 products\n');
+  expect(report).toContain(`Products in no collection, so left blank: ${TOTAL - 5}\n`);
+  expect(report).toContain(E.shopify.placedReplaces);
 });

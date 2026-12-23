@@ -124,13 +124,19 @@ export const FIXTURE_PRODUCTS = Array.from(
  * reports. The counts are the store's own and needn't match what a collection lists (F6 step 1).
  */
 export const FIXTURE_COLLECTIONS = [
-  { handle: 'shirts', title: 'Shirts', products_count: 42, products: [5, 4, 3, 2, 1] },
+  {
+    handle: 'shirts',
+    title: 'Shirts',
+    description: '<p>Soft lawn.</p><p>=Cool in summer</p>',
+    products_count: 42,
+    products: [5, 4, 3, 2, 1],
+  },
   { handle: 'all', title: 'All products', products_count: 0, products: [] },
   { handle: 'gifts', title: 'Gifts', products_count: 7, products: [] },
 ].map(({ products, ...collection }, n) => ({
   id: 500_000_000_001 + n,
-  ...collection,
   description: '',
+  ...collection,
   image: null,
   published_at: '2026-01-02T03:04:05-05:00',
   // Fixture product numbers, in the collection's own order.
@@ -365,7 +371,13 @@ export const STORES = {
   blocked: 'blocked.test',
   limited: 'limited.test',
   moved: 'moved.test',
+  /** Has a home page, a product page and a collection page that sends visitors elsewhere (F4). */
+  apps: 'apps.test',
 } as const;
+
+/** The addresses the panel asks for to look for apps on a store's other pages (F4). */
+export const isAppPage = (path: string): boolean =>
+  path === '/' || /^\/(?:products|collections)\/[^/.]+$/.test(path);
 
 export interface SeenRequest {
   host: string;
@@ -378,7 +390,8 @@ export interface PageServer {
   url(host: string, path: string): string;
   /**
    * Requests for `/meta.json`, the home page, the address `moved.test` points to, the online
-   * store's `/products.json`, `/cart.js` and collections, and pictures, oldest first.
+   * store's `/products.json`, `/cart.js` and collections, and pictures, oldest first; and the
+   * apps store's other pages (F4): `isAppPage` tells them.
    */
   seen: SeenRequest[];
   /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
@@ -402,6 +415,7 @@ function send(
 function answerMeta(host: string, port: number, response: ServerResponse): void {
   switch (host) {
     case STORES.online:
+    case STORES.apps:
     case STORES.closed:
       return send(response, 'application/json; charset=utf-8', JSON.stringify(FIXTURE_META), 200, {
         'powered-by': 'Shopify',
@@ -481,7 +495,15 @@ export async function startPageServer(): Promise<PageServer> {
       return send(response, 'image/png', PNG, 200, cors);
     }
     const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
-    if (path === '/meta.json' || path === '/meta-target' || path === '/' || catalog || hidden) {
+    const appPage = host === STORES.apps && isAppPage(path);
+    if (
+      path === '/meta.json' ||
+      path === '/meta-target' ||
+      path === '/' ||
+      catalog ||
+      hidden ||
+      appPage
+    ) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
     }
     if (hidden && path !== '/') {
@@ -497,6 +519,9 @@ export async function startPageServer(): Promise<PageServer> {
       );
       return;
     }
+    if (appPage && path === '/collections/shirts') {
+      return send(response, 'text/plain', '', 302, { location: '/collections/elsewhere' });
+    }
     if (path === '/meta-target') return send(response, 'application/json', '{}');
     if (path === '/meta.json') {
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
@@ -511,6 +536,7 @@ export async function startPageServer(): Promise<PageServer> {
       '/': 'home.html',
       '/admin/products': 'admin.html',
       '/password': 'password.html',
+      ...(host === STORES.apps ? { '/products/tee': 'product.html' } : {}),
     };
     // Password pages other than a theme's: Shopify's generic one, and one without Shopify's marks.
     const ownPassword: Record<string, string> = {

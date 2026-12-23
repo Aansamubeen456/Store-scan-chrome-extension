@@ -1,0 +1,10 @@
+{
+  "url": "https://aansamubeen456.github.io/Store-scan-chrome-extension/",
+  "keys": {
+    "k1": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "5gqzodJuuOkEu9R6oPAZ0b98n1rDFNQYo1wUNNfPkDI"
+    }
+  }
+}

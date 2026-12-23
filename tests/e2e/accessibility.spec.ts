@@ -4,27 +4,15 @@
 // filters open and one product's details with its picture and formatted description (F7), a
 // loaded collection list, one collection and the membership run with the collection filter (F6,
 // F7), the "Scan anyway" wait (F1), the
-// history section with its confirm step open (F13) — and the welcome page (F0). Any violation fails the test. What axe can't check (keyboard-only
-// use, visible focus, what a screen reader announces) is for `docs/qa/keyboard.md`.
-import AxeBuilder from '@axe-core/playwright';
+// history section with its confirm step open (F13) — and the welcome page (F0). Any violation fails
+// the test. axe can't see the focus ring, so one test here goes through the panel with Tab. The rest
+// of keyboard-only use, and what a screen reader announces, is for `docs/qa/keyboard.md`.
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { pageUrl } from './extension';
 import { clickIcon, heading, openTab, OTHER, test, unique } from './page-fixture';
-import { STORES } from './server';
-
-const WCAG_21_A_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
-
-/** axe's findings on the page as it is now, short enough to read in a failed test's output. */
-async function violations(page: Page) {
-  const { violations: found } = await new AxeBuilder({ page }).withTags(WCAG_21_A_AA).analyze();
-  return found.map(({ id, impact, help, nodes }) => ({
-    id,
-    impact,
-    help,
-    targets: nodes.map((node) => node.target.join(' ')),
-  }));
-}
+import { IMAGES, STORES } from './server';
+import { violations } from './axe';
 
 /** Pages that a click shows as one page state: the state's heading, and text only it shows. */
 const STATES = [
@@ -125,6 +113,139 @@ test('[D60] S3 with its profile and theme, then a loaded product list, its filte
   expect(await violations(panel)).toEqual([]);
 });
 
+/** Presses Tab through the whole panel; says how each control that has focus shows it. */
+async function focusRings(panel: Page) {
+  // Start above everything: Tab otherwise goes on from the last click.
+  await panel.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+  const rings: { control: string; ring: string; cutBy: string[] }[] = [];
+  for (let presses = 0; presses < 400; presses += 1) {
+    await panel.keyboard.press('Tab');
+    // A frame's ring is drawn by the panel, a moment after focus goes into it.
+    if (await panel.evaluate(() => document.activeElement?.tagName === 'IFRAME')) {
+      await expect(panel.locator('iframe.browse__frame')).toHaveCSS('outline-style', 'solid');
+    }
+    const stop = await panel.evaluate(() => {
+      const control = document.activeElement;
+      if (control === null || control === document.body) return 'end';
+      if (control.hasAttribute('data-tabbed')) return 'end';
+      const style = getComputedStyle(control);
+      if (control.matches('input[type="date"]')) {
+        // Its day, month and year are stops of one control; for its calendar button, the last of
+        // them, Chrome draws a ring of its own.
+        if (!control.matches(':focus-visible')) return 'skip';
+      } else {
+        control.setAttribute('data-tabbed', '');
+      }
+      const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = control.getBoundingClientRect();
+      const cutBy: string[] = [];
+      for (let at = control.parentElement; at !== null; at = at.parentElement) {
+        if (getComputedStyle(at).overflow === 'visible') continue;
+        const edge = at.getBoundingClientRect();
+        if (box.left - reach < edge.left || box.right + reach > edge.right) cutBy.push('side');
+        if (box.top - reach < edge.top || box.bottom + reach > edge.bottom) cutBy.push('end');
+      }
+      const name = (control.textContent || control.getAttribute('type')) ?? '';
+      return {
+        control: `${control.tagName} ${control.className} ${name.slice(0, 30)}`,
+        ring: `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`,
+        cutBy,
+      };
+    });
+    if (stop === 'end') break;
+    if (stop !== 'skip') rings.push(stop);
+  }
+  await panel.evaluate(() => {
+    for (const control of document.querySelectorAll('[data-tabbed]')) {
+      control.removeAttribute('data-tabbed');
+    }
+  });
+  return rings;
+}
+
+test('[D60] every control reached with Tab shows a thick ring, black on light and white on dark, that nothing cuts off', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  test.setTimeout(60_000);
+  // As narrow as Chrome's side panel gets.
+  await panel.setViewportSize({ width: 360, height: 700 });
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  const list = panel.locator('.browse');
+  const check = async (atLeast: number) => {
+    for (const [colorScheme, ring] of [
+      ['light', '3px solid rgb(0, 0, 0)'],
+      ['dark', '3px solid rgb(255, 255, 255)'],
+    ] as const) {
+      await panel.emulateMedia({ colorScheme });
+      const rings = await focusRings(panel);
+      expect(rings.length).toBeGreaterThanOrEqual(atLeast);
+      expect(rings.filter((one) => one.ring !== ring || one.cutBy.length > 0)).toEqual([]);
+    }
+  };
+
+  // The list with its filters and the export dialog open, collections and history below it.
+  await list.locator('summary', { hasText: STRINGS.browse.filters(0) }).click();
+  await list.getByRole('button', { name: STRINGS.export.open }).click();
+  await panel.locator('summary', { hasText: STRINGS.history.heading }).click();
+  await panel.locator('summary', { hasText: STRINGS.appList.heading }).click();
+  await check(50);
+
+  // One product's details. Tab scrolled the list, and only the rows on screen are drawn.
+  await list.locator('.browse__scroll').evaluate((rows) => rows.scrollTo(0, 0));
+  await list.getByRole('button', { name: 'Fixture product 1', exact: true }).click();
+  await panel.getByRole('button', { name: STRINGS.browse.detail.formatted }).click();
+  // Until its document is there, a frame drops the focus Tab gives it for a moment.
+  await expect(panel.frameLocator('iframe.browse__frame').locator('body')).not.toBeEmpty();
+  await check(8);
+  // The formatted description's ring goes when focus moves on.
+  await expect(panel.locator('iframe.browse__frame')).toHaveCSS('outline-style', 'none');
+});
+
+test('[D60] [F7] a formatted description keeps the keyboard’s focus when its pictures arrive', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await panel.route(`**${IMAGES.description}*`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  await panel.locator('.browse__open').nth(5).click();
+  await panel.getByRole('button', { name: STRINGS.browse.detail.formatted }).press('Enter');
+  const frame = panel.locator('iframe.browse__frame');
+  // `toBeFocused` wants the panel's own document to have focus; here the frame's has it.
+  const focusedTag = () => panel.evaluate(() => document.activeElement?.tagName);
+  await expect(
+    panel.frameLocator('iframe.browse__frame').getByText(STRINGS.browse.detail.storeImageReading),
+  ).toBeVisible();
+  // Chrome doesn't stop at every frame with Tab, so the focus is put there.
+  await frame.focus();
+  await expect.poll(focusedTag).toBe('IFRAME');
+  await expect(frame).toHaveCSS('outline-style', 'solid');
+
+  // The pictures are shown by giving the frame a new document.
+  release();
+  await expect(
+    panel.frameLocator('iframe.browse__frame').locator('img[src^="data:"]').first(),
+  ).toBeVisible();
+  await expect.poll(focusedTag).toBe('IFRAME');
+  await expect(frame).toHaveCSS('outline-style', 'solid');
+  await panel.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: STRINGS.collections.load })).toBeFocused();
+  await expect(frame).toHaveCSS('outline-style', 'none');
+});
+
 test('[D60] [F8] the export dialog, its Shopify choices and an export waiting for "Save anyway": no WCAG 2.1 A or AA violations', async ({
   context,
   extensionId,
@@ -140,8 +261,29 @@ test('[D60] [F8] the export dialog, its Shopify choices and an export waiting fo
   // The Shopify CSV's own choices, then the problems its import check found (§8.5).
   await dialog.getByLabel(STRINGS.export.formats['shopify-csv']).check();
   await expect(dialog.getByLabel(STRINGS.export.shopify.target)).toBeVisible();
+  const rule = dialog.getByLabel(STRINGS.export.shopify.collectionColumn);
+  await rule.selectOption('mostSpecific');
+  await expect(dialog.getByText(STRINGS.export.shopify.needsRun)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+  await rule.selectOption('none');
   await dialog.getByRole('button', { name: STRINGS.export.start, exact: true }).click();
   await expect(panel.getByRole('button', { name: STRINGS.export.check.saveAnyway })).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('[D60] [F6] the collection list’s export dialog: no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await collections.getByRole('button', { name: STRINGS.collections.load }).click();
+  await collections.getByRole('button', { name: STRINGS.export.collections.open }).click();
+  await expect(
+    collections.getByRole('region', { name: STRINGS.export.collections.heading }),
+  ).toBeVisible();
   expect(await violations(panel)).toEqual([]);
 });
 

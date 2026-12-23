@@ -2,7 +2,8 @@
 // functions, so the database layer and tests can use them. The log takes only our own codes and
 // fixed details — never response bodies, page content, product data, cookies or headers.
 
-export type DiagnosticArea = 'startup' | 'db' | 'settings' | 'page' | 'store' | 'catalog' | 'jobs';
+export type DiagnosticArea =
+  'startup' | 'db' | 'settings' | 'page' | 'store' | 'catalog' | 'jobs' | 'updates';
 
 /** Every code the log accepts. A new code is added here, so the log never takes free text. */
 export const DIAGNOSTIC_CODES = [
@@ -15,14 +16,22 @@ export const DIAGNOSTIC_CODES = [
   'cleanup.failed',
   'probe.timeout',
   'probe.malformed',
+  // The reading of a store page's apps (F4), the same two ways.
+  'apps.timeout',
+  'apps.malformed',
   // A store's `/meta.json` answered in a format we don't know (docs/DESIGN.md §6.7).
   'meta.changed',
   // History couldn't read or save a store's profile (F13); `detail` is the error's name.
   'profile.read-failed',
   'profile.save-failed',
+  // The same for the apps a visit found (F4, F13).
+  'apps.save-failed',
   // The app and theme list (F15): the bundled copy failed its own checks, or seeding it failed.
   'fingerprints.bundled-invalid',
   'fingerprints.seed-failed',
+  // An app-list update (F15): refused, with our own word for why, or not checked at all.
+  'fingerprints.update-refused',
+  'fingerprints.check-failed',
   // Start-up step 3 couldn't pause the jobs of a closed panel (docs/DESIGN.md §4.6); `detail` is
   // the error's name.
   'jobs.startup-failed',

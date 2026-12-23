@@ -36,10 +36,10 @@ export function namePart(text: string, max = 80): string {
 export interface ExportNaming {
   /** The storefront's host. */
   host: string;
-  /** `all`, `filtered`, `selected`, or `collection-<handle>`. */
+  /** `all`, `filtered`, `selected`, `collection-<handle>` or `collections-list`. */
   scope: string;
-  /** Null: the file says `currency-unconfirmed`. */
-  currency: string | null;
+  /** Null: the file says `currency-unconfirmed`. Left out for a file without prices. */
+  currency?: string | null;
   /** When the export started. */
   at: number;
   extension: 'csv' | 'json';
@@ -69,11 +69,10 @@ export function exportNames(input: ExportNaming, offset: number = offsetAt(input
   const clock = time.slice(11, 16).replace(':', '');
   const host = namePart(input.host);
   const scope = namePart(input.scope);
-  const currency =
-    input.currency !== null && /^[A-Z]{3}$/.test(input.currency)
-      ? input.currency
-      : 'currency-unconfirmed';
-  const name = `${host}_${scope}_${currency}_${day}-${clock}`;
+  const { currency } = input;
+  const known = typeof currency === 'string' && /^[A-Z]{3}$/.test(currency);
+  const prices = currency === undefined ? '' : `_${known ? currency : 'currency-unconfirmed'}`;
+  const name = `${host}_${scope}${prices}_${day}-${clock}`;
   return {
     folder: `StoreScan/${host}/${day}_${clock}_${scope}`,
     data: `${name}.${input.extension}`,

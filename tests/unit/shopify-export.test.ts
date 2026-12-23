@@ -15,7 +15,8 @@ import { sourceAddresses, sourceHosts } from '../../src/core/export/links';
 import { partNames } from '../../src/core/export/names';
 import { importNotes, type ExportSource, type ImportSettings } from '../../src/core/export/notes';
 import { exportReport } from '../../src/core/export/report';
-import { imageAddress, shopifyRows, type ShopifyFormat } from '../../src/core/export/shopify';
+import { imageAddress } from '../../src/core/export/image-address';
+import { shopifyRows, type ShopifyFormat } from '../../src/core/export/shopify';
 import { SHOPIFY_COLUMNS } from '../../src/core/export/shopify-columns';
 import lock from '../../src/core/export/shopify-columns.lock.json';
 import { ShopifyParts, type FinishedPart } from '../../src/core/export/shopify-parts';
@@ -462,7 +463,12 @@ const source: ExportSource = {
     emptyButReported: false,
   },
 };
-const settings: ImportSettings = { csvHeaders: 'legacy', csvStatus: 'draft', targetCurrency: '' };
+const settings: ImportSettings = {
+  csvHeaders: 'legacy',
+  csvStatus: 'draft',
+  collectionColumn: 'none',
+  targetCurrency: '',
+};
 
 describe('what the dialog warns of, and the report repeats (SRS F8, F6)', () => {
   const S = STRINGS.export.shopify;

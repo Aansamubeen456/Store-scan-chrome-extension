@@ -95,16 +95,27 @@ export interface SnapshotKey {
   storeKey: string;
 }
 
-export async function allSnapshotKeys(db: StoreScanDb): Promise<SnapshotKey[]> {
-  return (await db.getAll('snapshots')).map((row) => ({ id: row.id, storeKey: row.storeKey }));
+/** One row at a time: a profile snapshot holds its pages' app signals, tens of kilobytes (V364). */
+async function snapshotKeys(
+  db: StoreScanDb,
+  wanted: (row: SnapshotRow) => boolean,
+): Promise<SnapshotKey[]> {
+  const keys: SnapshotKey[] = [];
+  let cursor = await db.transaction('snapshots').store.openCursor();
+  while (cursor !== null) {
+    const row = cursor.value;
+    if (wanted(row)) keys.push({ id: row.id, storeKey: row.storeKey });
+    cursor = await cursor.continue();
+  }
+  return keys;
 }
 
+export const allSnapshotKeys = (db: StoreScanDb): Promise<SnapshotKey[]> =>
+  snapshotKeys(db, () => true);
+
 /** Snapshots a delete started and didn't finish (§7.2): the clean-up finishes them. */
-export async function snapshotsBeingDeleted(db: StoreScanDb): Promise<SnapshotKey[]> {
-  return (await db.getAll('snapshots'))
-    .filter((row) => row.status === 'deleting')
-    .map((row) => ({ id: row.id, storeKey: row.storeKey }));
-}
+export const snapshotsBeingDeleted = (db: StoreScanDb): Promise<SnapshotKey[]> =>
+  snapshotKeys(db, (row) => row.status === 'deleting');
 
 /** Snapshots kept while history was off and now past their `deleteAfter` (D44, §7.4). */
 export async function expiredSnapshots(db: StoreScanDb, now: number): Promise<SnapshotKey[]> {

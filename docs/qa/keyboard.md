@@ -16,6 +16,8 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
   says how many first); step 17 asks for one `.js` per selected product (two). A few dozen
   requests in all.
 - **Build, Chrome, profile and load:** as in `docs/qa/m1-side-panel.md` (Before you start).
+- **The right icon:** Store Scan's is orange, with a small white shop inside four corners. It opens a
+  panel at the side of the window. A small window hanging from the toolbar is another extension.
 - **Mouse:** use it only for step 1's click on the icon. After that, keyboard only.
 - **Record only** pass or fail and what Store Scan showed in its own words. Copy nothing from a
   store's pages.
@@ -24,7 +26,7 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 
 | #   | Do                                                                                                                                  | Expect                                                                                                                                                    | Result  |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 1   | Open `https://theme-dawn-demo.myshopify.com`, click the Store Scan icon, then press **Tab** until "Load all products" has focus and press **Enter**. | Focus can be seen on every control on the way. The load finishes and "Browse products" appears.                                                          | Not run |
+| 1   | Open `https://theme-dawn-demo.myshopify.com`, click the Store Scan icon, then press **Tab** until "Load all products" has focus and press **Enter**. | Focus can be seen on every control on the way: a thick ring with a gap, black (white in dark mode). The load finishes and "Browse products" appears.                                                          | Not run |
 | 2   | **Tab** to "Search products" and type one word of a title in the list.                                                              | The "N of M products shown." line changes as you type; focus stays in the box.                                                                           | Not run |
 | 3   | **Tab** to "Sort" and change it with the arrow keys.                                                                                | The list's order changes.                                                                                                                                 | Not run |
 | 4   | **Tab** to "Filters" and press **Enter**. **Tab** through every filter; tick "On sale" with **Space**.                              | The filters unfold. Each control shows focus; "Filters (1 on)" and a smaller count.                                                                       | Not run |
@@ -45,9 +47,14 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 19  | Go back to the list. **Tab** to "Export…" and press **Enter**. | The dialog opens below the button; "Selected products (2)" is chosen. | Not run |
 | 20  | **Tab** through it; change the products and the file with the arrow keys, and "Between columns" with a CSV chosen. | Every control shows focus. The separator is gone for JSON. | Not run |
 | 21  | **Tab** to "Export" and press **Enter**. | Progress is announced; the job ends with two "Saved in your Downloads folder" lines, and both files are there. | Not run |
-| 22  | In the dialog, choose "Shopify import CSV" with the arrow keys and **Tab** through what appears. | "Column names", "Status of the products" and "Target store currency" show focus; the notes below change with the status and the currency. | Not run |
+| 22  | In the dialog, choose "Shopify import CSV" with the arrow keys and **Tab** through what appears. | "Column names", "Status of the products", "Collection for each product" and "Target store currency" show focus; the notes below change with the status and the currency. | Not run |
 | 23  | Type `usd` as the target currency, then **Tab** to "Export" and press **Enter**. | The box shows USD and a note compares it with the store's currency. The job ends with its files, or stops with "The import check found…". | Not run |
 | 24  | If it stopped: **Tab** to "Save anyway" and press **Enter**. | The problems can be read before the button; then the files are saved. | Not run |
+| 25  | In Collections, **Tab** to "Export the collection list…" and press **Enter**. **Tab** through it and change the file with the arrow keys. | The dialog opens below the button. Every control shows focus; "Between columns" is gone for JSON. | Not run |
+| 26  | **Tab** to "Export" and press **Enter**. | Progress is announced; the job is listed under Collections and ends with two "Saved in your Downloads folder" lines. | Not run |
+| 27  | Back in the product export, with "Shopify import CSV" chosen, change "Collection for each product" with the arrow keys. | After step 15 a line says when the collections were read, and the notes below change. Before it, a line says what to do first and "Export" is off. | Not run |
+| 28  | Below the products and collections, **Tab** through "Apps and services" to "Scan again" and press **Enter**. | Needs a build made after 2026-12-23. Links, "Unrecognised" (opens with **Enter**) and the button show focus; focus stays on the button; the count is read out, not every address. | Not run |
+| 29  | **Tab** to "App list" at the bottom and press **Enter**. | The same newer build. It opens and shows the list's version and date. Until an update address is set it says updates aren't set up; then the tick box and "Check now" show focus, and the result is read out. | Not run |
 
 ## Record
 

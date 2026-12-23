@@ -4,7 +4,7 @@
 // than 50 requests. Store-supplied text is shown as plain text only (F2).
 import { use, useCallback, useEffect, useState } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
-import { readExportScope } from '../../app/export';
+import { isCollectionsExport } from '../../app/export';
 import { readSettings } from '../../app/settings';
 import { visitMarket } from '../../core/catalog/fallback';
 import type { EnrichmentReport } from '../../core/catalog/enrich';
@@ -38,7 +38,7 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
               (job) =>
                 job.type === 'catalog' ||
                 job.type === 'enrich' ||
-                (job.type === 'export' && readExportScope(job.scope)?.kind !== 'collection'),
+                (job.type === 'export' && !isCollectionsExport(job)),
             )
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, JOBS_SHOWN),

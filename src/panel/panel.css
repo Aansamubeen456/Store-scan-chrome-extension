@@ -4,7 +4,7 @@
   --bg: #ffffff;
   --text: #1a1d23;
   --text-muted: #565d6b;
-  --focus: #1a5fd0;
+  --focus: #000000;
   --space: 12px;
   font-family: system-ui, sans-serif;
   font-size: 14px;
@@ -16,7 +16,7 @@
     --bg: #17191e;
     --text: #e8eaee;
     --text-muted: #a3aab8;
-    --focus: #7aa8ff;
+    --focus: #ffffff;
   }
 }
 
@@ -26,10 +26,17 @@ body {
   color: var(--text);
 }
 
-/* Focus is always visible (SRS B8). */
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+/* Focus is always visible (SRS B8): a thick ring in the text's own black or white, with a gap, so it
+   stands out whatever the control's own colour. */
+:focus-visible,
+.browse__frame--focused {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* Room for that ring between buttons that stand next to each other or wrap. */
+button {
+  margin: 4px 4px 4px 0;
 }
 
 .panel {
@@ -117,19 +124,48 @@ body {
   font-size: 0.85rem;
 }
 
-.history {
+/* Apps and services (F4): each app with its evidence below it, long addresses wrapped. */
+.apps__list {
+  margin: var(--space) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.apps__app {
+  margin: 0 0 var(--space);
+  overflow-wrap: anywhere;
+}
+
+.apps__evidence {
+  margin: calc(var(--space) / 4) 0 0;
+  padding-left: 1.1rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.apps__unrecognised {
+  margin: var(--space) 0 0;
+}
+
+.history,
+.app-list {
   margin-top: calc(var(--space) * 2);
   border-top: 1px solid var(--text-muted);
   padding-top: var(--space);
 }
 
-.history summary {
+.history summary,
+.app-list summary {
   cursor: pointer;
   font-weight: 600;
 }
 
 .history p,
-.history__keep {
+.history__keep,
+.app-list p,
+.updates p,
+.updates label {
   display: block;
   margin: calc(var(--space) / 2) 0;
 }
@@ -297,8 +333,11 @@ body {
   min-width: 0;
 }
 
+/* A product's title: its ring's gap is inside the button, or it would cover the line below. */
 .browse__open {
-  padding: 0;
+  margin: 0 -3px;
+  padding: 0 3px;
+  outline-offset: 0;
   border: 0;
   background: none;
   color: inherit;
@@ -309,7 +348,7 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
+  max-width: calc(100% + 6px);
 }
 
 .browse__facts {

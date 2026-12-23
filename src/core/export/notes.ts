@@ -8,6 +8,7 @@ import { catalogLines } from '../catalog/lines';
 import type { CatalogReport } from '../catalog/load';
 import type { ProductSource } from '../catalog/record';
 import type { Settings } from '../settings/schema';
+import { isPlacingComplete, type PlacingRun } from './placing';
 
 /** What an export needs to know about the load it writes: a products snapshot's header (§7.2). */
 export interface ExportSource {
@@ -30,9 +31,12 @@ export interface ExportSource {
 const confirmed = (source: ExportSource): boolean =>
   source.currency !== null && source.currencyConfirmed;
 
-/** Incomplete data, or a currency nobody confirmed: only with "Export anyway" (F8 "Gate"). */
-export const needsExportAnyway = (source: ExportSource): boolean =>
-  source.status !== 'complete' || !confirmed(source);
+/**
+ * Incomplete data, or a currency nobody confirmed: only with "Export anyway" (F8 "Gate"). `run`: the
+ * one that fills a Shopify CSV's "Collection" column, if it has one.
+ */
+export const needsExportAnyway = (source: ExportSource, run: PlacingRun | null = null): boolean =>
+  source.status !== 'complete' || !confirmed(source) || (run !== null && !isPlacingComplete(run));
 
 /** Shown for every export, with nothing wrong: currency, language and scan time. */
 export function exportFacts(source: ExportSource, times: [string, string]): string[] {
@@ -56,10 +60,30 @@ export function exportWarnings(source: ExportSource): string[] {
 }
 
 /** The settings a Shopify import CSV is written with (F14). */
-export type ImportSettings = Pick<Settings, 'csvHeaders' | 'csvStatus' | 'targetCurrency'>;
+export type ImportSettings = Pick<
+  Settings,
+  'csvHeaders' | 'csvStatus' | 'collectionColumn' | 'targetCurrency'
+>;
+
+/** What the "Collection" column means for an import, or that there is none (F6, SRS R313). */
+function collectionNotes(rule: ImportSettings['collectionColumn'], run: PlacingRun | null) {
+  const S = STRINGS.export.shopify;
+  if (rule === 'none') return [S.collections];
+  return [
+    S.placed(rule),
+    S.placedCreates,
+    S.placedReplaces,
+    S.placedRefused,
+    ...(run === null || isPlacingComplete(run) ? [] : [S.placedIncomplete]),
+  ];
+}
 
 /** What an import into another store means, for the Shopify CSV only (F8, F6). */
-export function importNotes(source: ExportSource, settings: ImportSettings): string[] {
+export function importNotes(
+  source: ExportSource,
+  settings: ImportSettings,
+  run: PlacingRun | null = null,
+): string[] {
   const S = STRINGS.export.shopify;
   const target = settings.targetCurrency;
   const currency =
@@ -78,7 +102,7 @@ export function importNotes(source: ExportSource, settings: ImportSettings): str
     settings.csvStatus === 'active' ? S.active : S.drafts,
     S.handles,
     S.images,
-    S.collections,
+    ...collectionNotes(settings.collectionColumn, run),
     ...(source.market === '/' ? [] : [S.translated(source.market)]),
   ];
 }

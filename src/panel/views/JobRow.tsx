@@ -2,6 +2,7 @@
 // shared by the Products and Collections sections.
 import { useState } from 'react';
 import { readCatalogScope } from '../../app/catalog';
+import { readListExportScope } from '../../app/collections-export';
 import { importAskOf, readExportScope, savedFilesOf } from '../../app/export';
 import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
 import type { FallbackReader } from '../../core/catalog/load';
@@ -27,6 +28,8 @@ function jobLabel(job: JobRecord): string {
   if (job.type === 'membership') return STRINGS.jobs.membership;
   if (job.type === 'enrich') return STRINGS.jobs.enrich;
   if (job.type === 'export') {
+    const list = readListExportScope(job.scope);
+    if (list !== null) return STRINGS.jobs.exportList(list.format);
     return STRINGS.jobs.exportAs(readExportScope(job.scope)?.format ?? 'analysis-csv');
   }
   const scope = readCatalogScope(job.scope);

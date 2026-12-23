@@ -6,8 +6,9 @@ import { analysisProfile, BYTE_ORDER_MARK, csvRow, type CsvProfile } from './csv
 import type { ImportCheck } from './import-check';
 import { JSON_TAIL, jsonHead, jsonProduct, type JsonMeta } from './json';
 import { nameIn, noNames, type Named } from './named';
+import type { PlacingRule } from './placing';
 import type { ShopifyFormat } from './shopify';
-import { brokenCharacters, hasControlCharacter, hasInvisibleCharacter } from './text';
+import { countTexts, newTextCounts, type TextCounts } from './text';
 
 export type ExportFormat = 'shopify-csv' | 'analysis-csv' | 'json';
 
@@ -15,12 +16,18 @@ export type ExportFormat = 'shopify-csv' | 'analysis-csv' | 'json';
 export type ExportContent =
   | { format: 'analysis-csv'; separator: 'comma' | 'semicolon'; currency: string | null }
   | { format: 'json'; meta: JsonMeta; exportedAt: number; version: string }
-  | { format: 'shopify-csv'; shopify: ShopifyFormat; myshopifyDomain: string | null };
+  | {
+      format: 'shopify-csv';
+      shopify: ShopifyFormat;
+      myshopifyDomain: string | null;
+      /** What fills the "Collection" column; null leaves it out (F6, F14). */
+      placing: { runId: string; rule: PlacingRule } | null;
+    };
 
 /** The formats that are one file, written by `ExportText`; the Shopify CSV has parts. */
 export type TextContent = Exclude<ExportContent, { format: 'shopify-csv' }>;
 
-export interface ExportCounts {
+export interface ExportCounts extends TextCounts {
   products: number;
   variants: number;
   images: number;
@@ -28,33 +35,20 @@ export interface ExportCounts {
   missing: number;
   /** Listed with exactly 250 variants: Shopify may have cut the rest (F5 step 2b). */
   cutIn: Named;
-  /** Titles with characters that can't be seen (R214): written as they are. */
-  invisibleTitles: Named;
-  /** Broken characters UTF-8 can't hold, written as U+FFFD (§8.7). */
-  brokenCharacters: number;
-  brokenIn: Named;
-  /** Control characters, kept (§8.7). */
-  controlIn: Named;
   /** Only for the Shopify CSV: its parts and what an import would meet. */
   importCheck?: ImportCheck;
 }
 
 export const newCounts = (): ExportCounts => ({
+  ...newTextCounts(),
   products: 0,
   variants: 0,
   images: 0,
   missing: 0,
   cutIn: noNames(),
-  invisibleTitles: noNames(),
-  brokenCharacters: 0,
-  brokenIn: noNames(),
-  controlIn: noNames(),
 });
 
-/**
- * Counts a product going into the file. `texts`: its store text there, each once; none for JSON,
- * which writes broken and control characters as escapes, so nothing is swapped or can break.
- */
+/** Counts a product going into the file. `texts`: its store text there (`countTexts`). */
 export function countProduct(
   counts: ExportCounts,
   product: ProductRecord,
@@ -65,16 +59,7 @@ export function countProduct(
   counts.variants += product.variants.length;
   counts.images += product.images.length;
   if (facts.variantsMayBeCut === true) nameIn(counts.cutIn, product.handle);
-  if (hasInvisibleCharacter(product.title ?? '')) nameIn(counts.invisibleTitles, product.handle);
-  let broken = 0;
-  let control = false;
-  for (const text of texts) {
-    broken += brokenCharacters(text);
-    control ||= hasControlCharacter(text);
-  }
-  counts.brokenCharacters += broken;
-  if (broken > 0) nameIn(counts.brokenIn, product.handle);
-  if (control) nameIn(counts.controlIn, product.handle);
+  countTexts(counts, product.handle, product.title ?? '', texts);
 }
 
 /** The store's text that an analysis row holds, each once. */

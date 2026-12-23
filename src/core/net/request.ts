@@ -6,6 +6,8 @@ import {
   RESPONSE_HTML_MAX_BYTES,
   RESPONSE_IMAGE_MAX_BYTES,
   RESPONSE_JSON_MAX_BYTES,
+  RESPONSE_LIST_MAX_BYTES,
+  RESPONSE_LIST_VERSION_MAX_BYTES,
   RESPONSE_SITEMAP_MAX_BYTES,
 } from '../../shared/limits';
 
@@ -13,9 +15,10 @@ import {
  * What the caller expects back; it sets the size limit (§5.4). `ajax`: Shopify's Ajax `.js`
  * endpoints (`/cart.js`, `/products/{handle}.js`), JSON served as `text/javascript`. `xml`: a
  * sitemap (§6.6). `image`: a picture the panel shows when the browser can't load it without
- * cookies itself (§9.8, §11.3), kept as bytes.
+ * cookies itself (§9.8, §11.3), kept as bytes. `list-version` and `list`: the two files of an
+ * app-list update (§11.5).
  */
-export type Expect = 'json' | 'ajax' | 'html' | 'xml' | 'image';
+export type Expect = 'json' | 'ajax' | 'html' | 'xml' | 'image' | 'list-version' | 'list';
 
 const MAX_BYTES: Record<Expect, number> = {
   json: RESPONSE_JSON_MAX_BYTES,
@@ -23,6 +26,8 @@ const MAX_BYTES: Record<Expect, number> = {
   html: RESPONSE_HTML_MAX_BYTES,
   xml: RESPONSE_SITEMAP_MAX_BYTES,
   image: RESPONSE_IMAGE_MAX_BYTES,
+  'list-version': RESPONSE_LIST_VERSION_MAX_BYTES,
+  list: RESPONSE_LIST_MAX_BYTES,
 };
 
 /**

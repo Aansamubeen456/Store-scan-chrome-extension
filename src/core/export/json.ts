@@ -1,5 +1,6 @@
 // The JSON export (SRS F8 format 3; docs/DESIGN.md §8.4): a header saying where the data comes
-// from, then one product per line, so the file is written and can be read as a stream.
+// from, then one product per line, so the file is written and can be read as a stream. The
+// collections list (`collections.ts`) has the same shape.
 import type { ProductRecord } from '../catalog/record';
 import type { ProductFacts } from './analysis';
 
@@ -28,16 +29,26 @@ export interface JsonMeta {
   exportedAnyway: boolean;
 }
 
-export function jsonHead(meta: JsonMeta, exportedAt: number, version: string): string {
+/** A file's header and the start of its list, `"<name>":[`. */
+export function jsonFileHead(
+  format: string,
+  name: string,
+  meta: object,
+  exportedAt: number,
+  version: string,
+): string {
   const head = {
-    format: 'store-scan-products',
+    format,
     formatVersion: JSON_FORMAT_VERSION,
     exportedAt: new Date(exportedAt).toISOString(),
     exportedBy: `Store Scan ${version}`,
     ...meta,
   };
-  return `{"meta":${JSON.stringify(head)},\n"products":[`;
+  return `{"meta":${JSON.stringify(head)},\n"${name}":[`;
 }
+
+export const jsonHead = (meta: JsonMeta, exportedAt: number, version: string): string =>
+  jsonFileHead('store-scan-products', 'products', meta, exportedAt, version);
 
 /** A product as Store Scan holds it, with where and when it was read (P8). */
 export function jsonProduct(product: ProductRecord, facts: ProductFacts, first: boolean): string {

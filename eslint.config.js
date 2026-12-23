@@ -121,7 +121,8 @@ export default defineConfig([
   },
   layerRule('core', ['shared', 'vendor']),
   layerRule('db', ['core', 'shared']),
-  layerRule('app', ['core', 'db', 'platform', 'shared', 'vendor']),
+  // `inject`: the app reader is handed to Chrome as a function, not built as a file (§4.4, D81).
+  layerRule('app', ['core', 'db', 'inject', 'platform', 'shared', 'vendor']),
   layerRule('workers', ['core', 'db', 'shared', 'vendor']),
   layerRule('shared', []),
   layerRule('platform', ['shared']),

@@ -1,8 +1,10 @@
 // Page scripts (docs/DESIGN.md §4.4, §14.1): each one its own self-contained IIFE, one library build
 // per file, no shared chunks. vite.config.ts runs these builds after its own, so `vite build`
 // writes everything.
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type InlineConfig, type Plugin } from 'vite';
+import { OUT_DIR } from './scripts/out-dir.ts';
 
 const fromRoot = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -34,7 +36,7 @@ export function pageScriptConfig(name: (typeof PAGE_SCRIPTS)[number]): InlineCon
     logLevel: 'warn',
     plugins: [completionValue()],
     build: {
-      outDir: fromRoot('dist/inject'),
+      outDir: join(OUT_DIR, 'inject'),
       emptyOutDir: false,
       target: 'chrome142',
       // The completion-value rewrite would make a map wrong; these files are small.

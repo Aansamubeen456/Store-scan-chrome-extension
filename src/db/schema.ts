@@ -6,7 +6,9 @@ import type { EnrichedField, EnrichmentReport } from '../core/catalog/enrich';
 import type { CatalogReport } from '../core/catalog/load';
 import type { MembershipReport } from '../core/catalog/membership';
 import type { ProductRecord, ProductSource } from '../core/catalog/record';
+import type { AppFindings } from '../core/fingerprints/findings';
 import type { FingerprintList } from '../core/fingerprints/list';
+import type { ListCheck } from '../core/fingerprints/update';
 import type { JobRecord } from '../core/jobs/job';
 import type { CollectionRecord } from '../core/shopify/collections';
 import type { ProfileSource, StoreProfile } from '../core/shopify/profile';
@@ -56,16 +58,19 @@ export interface ProfileSnapshotRow {
   profile: StoreProfile;
   /** The theme list in use when this snapshot was made (F15); labels are worked out when shown. */
   fingerprintVersion: number;
+  /** The apps this visit and later ones with the same profile found (F4); absent until a look did. */
+  apps?: AppFindings;
 }
 
 /**
  * The app and theme list in use (SRS F15): the bundled copy, seeded at start-up (§4.6 step 2), or
- * in M3 a newer signed update. `lastCheck` comes with updates (M3).
+ * a newer signed update. `lastCheck`: the last time we asked for one, absent until then.
  */
 export interface FingerprintRow {
   list: FingerprintList;
   source: 'bundled' | 'updated';
   storedAt: number;
+  lastCheck?: ListCheck;
 }
 
 /** What every snapshot of products has: a catalog's, or a single collection's (§7.2). */

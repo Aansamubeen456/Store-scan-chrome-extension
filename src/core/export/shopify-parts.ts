@@ -8,9 +8,10 @@ import { countProduct, newCounts, textsOf, type ExportCounts } from './build';
 import { csvRow, SHOPIFY_CSV } from './csv-writer';
 import { newImportCheck, type ImportCheck } from './import-check';
 import { sourceAddresses, sourceHosts } from './links';
-import { nameIn } from './named';
-import { SHOPIFY_COLUMNS } from './shopify-columns';
-import { SHOPIFY_OPTIONS_MAX, shopifyHeader, shopifyRows, type ShopifyFormat } from './shopify';
+import { nameIn, noNames } from './named';
+import { countPlaced, type Placing } from './placing';
+import { shopifyColumns, type ShopifyColumn } from './shopify-columns';
+import { SHOPIFY_OPTIONS_MAX, shopifyRows, type ShopifyFormat } from './shopify';
 
 /** Shopify's importer changes nothing, so these are reported instead (B7, §8.2). */
 const STARTS_LIKE_FORMULA = /^[=+\-@]/;
@@ -32,6 +33,7 @@ export class ShopifyParts {
   readonly check: ImportCheck = newImportCheck();
   readonly counts: ExportCounts = { ...newCounts(), importCheck: this.check };
   private readonly encoder = new TextEncoder();
+  private readonly columns: readonly ShopifyColumn[];
   private readonly header: Uint8Array;
   private readonly hosts: ReadonlySet<string>;
   private readonly handles = new Set<string>();
@@ -42,16 +44,26 @@ export class ShopifyParts {
     private readonly format: ShopifyFormat,
     myshopifyDomain: string | null,
     private readonly partBytes: number = SHOPIFY_PART_BYTES,
+    /** Each product's collection (F6); null leaves the "Collection" column out. */
+    private readonly placing: Placing | null = null,
   ) {
-    this.header = this.encoder.encode(csvRow(shopifyHeader(format.headers), SHOPIFY_CSV));
+    this.columns = shopifyColumns(format.headers, placing !== null);
+    if (placing !== null) this.check.placed = { used: new Map(), none: noNames() };
+    const names = this.columns.map((column) => column.header);
+    this.header = this.encoder.encode(csvRow(names, SHOPIFY_CSV));
     this.bytes = this.header.length;
     this.hosts = sourceHosts(format.origin, myshopifyDomain);
   }
 
   /** Adds a product; returns the parts it finished, each complete, for `checkPart` and saving. */
   add(product: ProductRecord, facts: ProductFacts): FinishedPart[] {
-    countProduct(this.counts, product, facts, textsIn(product));
-    const rows = shopifyRows(product, this.format);
+    const collection = this.placing?.get(product.id);
+    const name = this.placing === null ? undefined : (collection?.title ?? '');
+    countProduct(this.counts, product, facts, [...textsIn(product), name ?? '']);
+    if (this.check.placed !== undefined) {
+      countPlaced(this.check.placed, product.handle, collection);
+    }
+    const rows = shopifyRows(product, this.format, name);
     this.note(product, rows);
     const text = this.encoder.encode(rows.map((row) => csvRow(row, SHOPIFY_CSV)).join(''));
     const finished: FinishedPart[] = [];
@@ -109,7 +121,7 @@ export class ShopifyParts {
     const columns = new Set<string>();
     for (const row of rows) {
       row.forEach((cell, at) => {
-        const column = SHOPIFY_COLUMNS[this.format.headers][at];
+        const column = this.columns[at];
         if (typeof cell === 'string' && STARTS_LIKE_FORMULA.test(cell) && column !== undefined) {
           columns.add(column.header);
         }

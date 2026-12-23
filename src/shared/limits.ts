@@ -106,6 +106,27 @@ export const EMBEDDED_JSON_MAX_CHARS = 2_000_000;
 // The app and theme list (SRS F15 "content limits", F3): caps checked on every copy we read.
 export const FINGERPRINT_THEMES_MAX = 2_000;
 export const FINGERPRINT_TEXT_MAX = 200;
+export const FINGERPRINT_APPS_MAX = 1_000;
+/** Patterns of one kind an app may have, and names or markers the whole list may ask a page for. */
+export const FINGERPRINT_PATTERNS_MAX = 30;
+export const FINGERPRINT_QUESTIONS_MAX = 500;
+/** F15: an update check at most once a week, and the most its two files may hold. */
+export const FINGERPRINT_CHECK_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+export const RESPONSE_LIST_VERSION_MAX_BYTES = 2_000;
+export const RESPONSE_LIST_MAX_BYTES = 4_000_000;
+
+/** §4.4, F4: what is read of a store page's apps — addresses in each list, inline scripts, time. */
+export const APP_ADDRESSES_MAX = 2_000;
+export const APP_INLINE_SCRIPTS_MAX = 200;
+/** F4 signal 7: links kept from a page to the store's own product pages, and to collections. */
+export const APP_LINKS_MAX = 50;
+/** F13: pages of a store whose app readings one profile snapshot holds. */
+export const APP_PAGES_SAVED_MAX = 10;
+export const APP_WORK_BUDGET_MS = 500;
+/** F4: a second look, for apps that load late. */
+export const APP_SECOND_LOOK_MS = 10_000;
+/** F4: evidence of one kind shown for an app. */
+export const APP_EVIDENCE_MAX = 3;
 /** "Update available" only while our entry is this fresh (SRS F3). */
 export const THEME_ENTRY_FRESH_MS = 60 * 24 * 60 * 60 * 1000;
 
@@ -121,6 +142,8 @@ export const DELETE_CHUNK_ROWS = 500;
 /** §8.1: an export reads the saved products in chunks of this many, or about this many bytes. */
 export const EXPORT_CHUNK_PRODUCTS = 500;
 export const EXPORT_CHUNK_BYTES = 5_000_000;
+/** §8.1: a collections list export writes this many collections between two progress saves. */
+export const EXPORT_CHUNK_COLLECTIONS = 250;
 /** §8.1: a Shopify CSV part stays below this: the smaller reading of Shopify's "15 MB". */
 export const SHOPIFY_PART_BYTES = 15_000_000;
 /** SRS F8: Shopify imports pictures of at most this many pixels a side. */

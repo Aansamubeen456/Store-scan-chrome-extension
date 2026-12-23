@@ -2,13 +2,20 @@
 // chunk by chunk, runs the upload tool's validator over a Shopify CSV's parts (§8.5), and hands the
 // panel complete files. One job each: the panel ends the worker when it has its answer, or to
 // cancel.
-import { ExportText, type ExportCounts, type TextContent } from '../core/export/build';
+import {
+  ExportText,
+  type ExportContent,
+  type ExportCounts,
+  type TextContent,
+} from '../core/export/build';
 import type { ExportMessage, ExportRequest } from '../core/export/protocol';
 import { ShopifyParts, type FinishedPart } from '../core/export/shopify-parts';
 import { checkPart } from '../core/export/validate-part';
 import { exportChunks, type ExportChunk } from '../db/export';
-import { openExact } from '../db/open';
+import { openExact, type StoreScanDb } from '../db/open';
+import { placeProducts } from '../db/placing';
 import { errorName } from '../shared/diagnostics';
+import { SHOPIFY_PART_BYTES } from '../shared/limits';
 
 const say = (message: ExportMessage): void => self.postMessage(message);
 
@@ -52,13 +59,21 @@ async function writeParts(parts: ShopifyParts, chunks: Chunks): Promise<Built> {
   return { files, counts: parts.counts };
 }
 
+async function partsOf(
+  db: StoreScanDb,
+  { shopify, myshopifyDomain, placing }: Extract<ExportContent, { format: 'shopify-csv' }>,
+): Promise<ShopifyParts> {
+  const placed = placing === null ? null : await placeProducts(db, placing.runId, placing.rule);
+  return new ShopifyParts(shopify, myshopifyDomain, SHOPIFY_PART_BYTES, placed);
+}
+
 async function write({ snapshotId, productIds, content }: ExportRequest): Promise<void> {
   const db = await openExact();
   try {
     const chunks = exportChunks(db, snapshotId, productIds);
     const built =
       content.format === 'shopify-csv'
-        ? await writeParts(new ShopifyParts(content.shopify, content.myshopifyDomain), chunks)
+        ? await writeParts(await partsOf(db, content), chunks)
         : await writeText(content, chunks);
     say({ kind: 'done', ...built });
   } finally {

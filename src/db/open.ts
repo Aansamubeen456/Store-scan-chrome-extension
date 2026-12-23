@@ -29,6 +29,11 @@ const nameOf = (error: unknown): string =>
     ? (error as Error).name
     : 'Error';
 
+/** A failed upgrade is reported by the open itself, not also by its transaction's promise. */
+const ignoreDone = (tx: { done: Promise<void> }): void => {
+  tx.done.catch(() => undefined);
+};
+
 /**
  * The panel's start-up open: creates or upgrades the database to DB_VERSION (§4.6 step 1). Only
  * the panel calls this; workers use `openExact`.
@@ -36,12 +41,21 @@ const nameOf = (error: unknown): string =>
 export async function openForStartup(hooks: OpenHooks): Promise<OpenOutcome> {
   let created = false;
   let upgradedFrom: number | null = null;
+  let cause: unknown = null;
   try {
     const db = await openDB<StoreScanDB>(DB_NAME, DB_VERSION, {
       upgrade(database, oldVersion, newVersion, tx) {
         created = oldVersion === 0;
         upgradedFrom = oldVersion === 0 ? null : oldVersion;
-        runUpgrades(database, oldVersion, newVersion ?? DB_VERSION, tx);
+        ignoreDone(tx);
+        try {
+          runUpgrades(database, oldVersion, newVersion ?? DB_VERSION, tx);
+        } catch (error) {
+          // Rolled back here: thrown on, it would be an uncaught error, and all the open could
+          // report is "AbortError".
+          cause = error;
+          tx.abort();
+        }
       },
       blocked: () => hooks.onBlocked(),
       // Every connection closes itself when an upgrade is requested (§7.3).
@@ -55,7 +69,11 @@ export async function openForStartup(hooks: OpenHooks): Promise<OpenOutcome> {
     return { kind: 'ready', db, created, upgradedFrom };
   } catch (error) {
     if (nameOf(error) === 'VersionError') return { kind: 'newer-data' };
-    return { kind: 'upgrade-failed', db: await openOldReadOnly(), errorName: nameOf(error) };
+    return {
+      kind: 'upgrade-failed',
+      db: await openOldReadOnly(),
+      errorName: nameOf(cause ?? error),
+    };
   }
 }
 
@@ -80,6 +98,7 @@ async function openOldReadOnly(): Promise<StoreScanDb | null> {
 export async function openExact(): Promise<StoreScanDb> {
   return openDB<StoreScanDB>(DB_NAME, DB_VERSION, {
     upgrade(_database, _oldVersion, _newVersion, tx) {
+      ignoreDone(tx);
       tx.abort();
     },
   });

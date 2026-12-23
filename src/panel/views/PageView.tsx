@@ -1,11 +1,13 @@
 // One view per page state (SRS B5, F1, F2 special cases). Page-supplied and store-supplied text is
 // shown as plain text only — React escapes it — never as HTML (F2).
+import type { VisitRecord } from '../../app/app-history';
 import type { PageState, SavedProfile, StoreStatus } from '../../app/page';
 import { SHOPIFY_SIGNALS, type PageReading } from '../../core/page/classify';
 import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
 import { viewingRoot } from '../../core/shopify/prefix';
 import { STRINGS } from '../../shared/strings';
+import { AppsSection } from './AppsSection';
 import { CatalogSection } from './CatalogSection';
 import { Message } from './Message';
 import { ProfileCard, ThemeSection } from './ProfileCard';
@@ -94,11 +96,13 @@ function Profile({
 function CheckView({
   check,
   profile,
+  visit,
   state,
   onRecheck,
 }: {
   check: StoreCheck;
   profile: StoreProfile | null;
+  visit: VisitRecord;
   state: StoreState;
   onRecheck(): void;
 }) {
@@ -124,6 +128,7 @@ function CheckView({
             visitCountry={profile?.marketCountry?.value ?? null}
             visitLocale={profile?.locale?.value ?? null}
           />
+          <AppsSection tabId={state.tabId} page={state.probe} visit={visit} />
           <Evidence reading={state.reading} />
         </>
       );
@@ -136,6 +141,7 @@ function CheckView({
           <p className="panel__muted">{STRINGS.storeHeadlessDetail}</p>
           <Profile profile={profile} saved={state.saved} headless />
           <ThemeSection theme={undefined} headless />
+          <AppsSection tabId={state.tabId} page={state.probe} visit={visit} headless />
           <Evidence reading={state.reading} />
         </>
       );
@@ -179,11 +185,17 @@ function StoreView({ state, onRecheck }: { state: StoreState; onRecheck(): void 
       </>
     );
   }
-  const { check, profile } = status;
+  const { check, profile, visit } = status;
   const answered = check.state === 'online' || check.state === 'headless';
   return (
     <>
-      <CheckView check={check} profile={profile} state={state} onRecheck={onRecheck} />
+      <CheckView
+        check={check}
+        profile={profile}
+        visit={visit}
+        state={state}
+        onRecheck={onRecheck}
+      />
       {/* S5, S6 and checks that couldn't finish: the saved profile still says what we knew. */}
       {answered ? null : <Profile profile={null} saved={state.saved} />}
       {status.saveFailed ? <p className="panel__muted">{STRINGS.profile.saveFailed}</p> : null}

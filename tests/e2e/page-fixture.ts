@@ -1,6 +1,7 @@
 // The fixture for tests that read pages (docs/DESIGN.md §4, §13.2). The panel page is opened as a
 // tab in the same window as the test pages, so it follows them as the side panel would; the toolbar
 // icon is clicked for real through the DevTools protocol. Every `.test` name is the local server.
+import { readFile } from 'node:fs/promises';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { launchExtension, pageUrl, test as base } from './extension';
@@ -84,3 +85,51 @@ export async function clickIcon(
 
 export const heading = (panel: Page, name: string) =>
   panel.getByRole('heading', { name, exact: true });
+
+/**
+ * Notes the names our code asks Chrome for: Playwright saves every download under a name of its
+ * own, in a folder of its own, so the names on disk aren't Chrome's.
+ */
+export async function noteNames(panel: Page): Promise<() => Promise<string[]>> {
+  await panel.evaluate(() => {
+    const names: string[] = [];
+    Object.assign(window, { exportNames: names });
+    const download = chrome.downloads.download.bind(chrome.downloads);
+    chrome.downloads.download = ((options: chrome.downloads.DownloadOptions) => {
+      names.push(options.filename ?? '');
+      return download(options);
+    }) as typeof chrome.downloads.download;
+  });
+  return () => panel.evaluate(() => (window as unknown as { exportNames: string[] }).exportNames);
+}
+
+/** The saved files' contents, oldest first. */
+export async function savedFiles(panel: Page): Promise<string[]> {
+  const paths = await panel.evaluate(async () =>
+    (await chrome.downloads.search({ orderBy: ['startTime'], state: 'complete' })).map(
+      (item) => item.filename,
+    ),
+  );
+  return Promise.all(paths.map((path) => readFile(path, 'utf8')));
+}
+
+/** One row of the extension's database (all rows when `key` is null), read from the panel page. */
+export const stored = (panel: Page, table: string, key: string | null) =>
+  panel.evaluate(
+    ([name, id]) =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open('storescan');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const store = db.transaction(name).objectStore(name);
+          const read = id === null ? store.getAll() : store.get(id);
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result);
+          };
+        };
+      }),
+    [table, key] as const,
+  );

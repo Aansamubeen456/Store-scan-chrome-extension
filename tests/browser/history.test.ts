@@ -15,6 +15,7 @@ import { addJob, getJob } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
 import { latestProfile } from '../../src/db/profiles';
 import { DB_NAME, type SnapshotRow } from '../../src/db/schema';
+import { RESUME_WINDOW_MS } from '../../src/shared/limits';
 
 let db: StoreScanDb;
 const held: HeldLock[] = [];
@@ -203,5 +204,64 @@ describe('Delete all history (SRS F13, DESIGN §7.2)', () => {
       stateReason: 'data-deleted',
     });
     expect(progress.at(-1)).toEqual({ waiting: false, done: 1, total: 1 });
+  });
+
+  it('[D46] leaves other jobs as they are: finished ones, and those of other data', async () => {
+    await seedSnapshot('s1', 0, 1);
+    const job = (id: string, fields: object) => ({
+      ...newJob({
+        id,
+        type: 'catalog',
+        storeKey: 'one.example',
+        scope: {},
+        settings: clampSettings({}),
+        extensionVersion: '0.0.1',
+        unit: 'pages',
+        now: 0,
+      }),
+      ...fields,
+    });
+    await addJob(db, job('waiting', { state: 'queued', snapshotId: 's1' }));
+    await addJob(db, job('done', { state: 'completed', snapshotId: 's1' }));
+    await addJob(db, job('other', { state: 'paused', snapshotId: 's2' }));
+    await addJob(db, job('no-data', { state: 'paused' }));
+    await deleteAllHistory(db, () => 5);
+    const states = await Promise.all(
+      ['waiting', 'done', 'other', 'no-data'].map(async (id) => (await getJob(db, id))?.state),
+    );
+    expect(states).toEqual(['cancelled', 'completed', 'paused', 'paused']);
+  });
+});
+
+describe('the hourly clean-up (DESIGN §7.4)', () => {
+  it('[D44] leaves a snapshot being read for the next one; drops jobs long finished', async () => {
+    await seedSnapshot('read', 0, 1);
+    await markDeleting(db, 'read');
+    const reader = await tryHold('snapshot:read', 'shared');
+    if (reader === null) throw new Error('lock taken');
+    const finished = (id: string, finishedAt: number) => ({
+      ...newJob({
+        id,
+        type: 'export',
+        storeKey: 'one.example',
+        scope: {},
+        settings: clampSettings({}),
+        extensionVersion: '0.0.1',
+        unit: 'products',
+        now: 0,
+      }),
+      state: 'completed' as const,
+      finishedAt,
+    });
+    await addJob(db, finished('old', 0));
+    await addJob(db, finished('recent', 10));
+    await cleanUpSavedData(db, RESUME_WINDOW_MS + 5);
+    expect(await db.get('snapshots', 'read')).toBeDefined();
+    expect(await getJob(db, 'old')).toBeNull();
+    expect(await getJob(db, 'recent')).not.toBeNull();
+    reader.release();
+    await reader.freed();
+    await cleanUpSavedData(db, RESUME_WINDOW_MS + 5);
+    expect(await db.get('snapshots', 'read')).toBeUndefined();
   });
 });

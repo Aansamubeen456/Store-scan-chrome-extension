@@ -1,8 +1,11 @@
 // The first-run page (SRS F0): the usage notice (B1) and a 3-step how-to. Local only — it loads
 // nothing from outside the extension, so a fresh install makes zero network requests.
 //
-// F0's opt-in question for app-list updates names the host the file comes from, which is decided
-// in M3 (SRS F15). Until then there are no updates to opt in to, and the setting stays off.
+// F0's opt-in question for app-list updates (F15) names the host the file comes from, so it is asked
+// only once this package has one. No answer = off, and ticking it sends nothing yet: the first check
+// is when a panel opens.
+import { UPDATE_SOURCE } from '../app/updates';
+import { UpdatesChoice } from '../panel/views/UpdatesChoice';
 import { STRINGS } from '../shared/strings';
 
 export function Welcome() {
@@ -22,6 +25,13 @@ export function Welcome() {
           ))}
         </ol>
       </section>
+      {UPDATE_SOURCE === null ? null : (
+        <section aria-labelledby="updates">
+          <h2 id="updates">{STRINGS.appList.question}</h2>
+          <UpdatesChoice host={UPDATE_SOURCE.host} />
+          <p className="panel__muted">{STRINGS.appList.later}</p>
+        </section>
+      )}
       <p className="panel__muted">{STRINGS.welcomeClose}</p>
     </main>
   );

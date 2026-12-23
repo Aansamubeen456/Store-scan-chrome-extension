@@ -1,14 +1,22 @@
 // The extension under test, loaded unpacked into Playwright's bundled Chromium (docs/DESIGN.md
 // §13.2). Playwright can't open the real side panel, so tests open the panel page as a tab.
-import { resolve } from 'node:path';
 import { chromium, test as base, type BrowserContext, type Worker } from '@playwright/test';
+import { OUT_DIR } from '../../scripts/out-dir';
 
-export const dist = resolve('dist');
+export const dist = OUT_DIR;
 
-export async function launchExtension(extraArgs: readonly string[] = []): Promise<BrowserContext> {
-  return chromium.launchPersistentContext('', {
+/**
+ * `folder`: another build than the one under test everywhere else (updates.spec.ts). `profile`: a
+ * prepared profile folder (netlog.ts) instead of a new one that Playwright removes.
+ */
+export async function launchExtension(
+  extraArgs: readonly string[] = [],
+  folder: string = dist,
+  profile = '',
+): Promise<BrowserContext> {
+  return chromium.launchPersistentContext(profile, {
     channel: 'chromium',
-    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, ...extraArgs],
+    args: [`--disable-extensions-except=${folder}`, `--load-extension=${folder}`, ...extraArgs],
   });
 }
 

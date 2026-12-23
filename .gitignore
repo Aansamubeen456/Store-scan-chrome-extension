@@ -16,6 +16,9 @@ playwright-report/
 # Raw store recordings: other businesses' content; only trimmed fixtures are kept (§13.3)
 fixtures/raw/
 
+# The published app list: a checkout of the branch `app-list` (docs/app-list.md)
+/app-list/
+
 # Signing keys and secrets: the app-list key stays offline (§11.5)
 keys/
 *.pem

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture store with apps</title>
+    <script>
+      window.Shopify = {
+        shop: 'fixture-store.myshopify.com',
+        locale: 'en',
+        country: 'US',
+        currency: { active: 'USD', rate: '1.0' },
+        routes: { root: '/' },
+      };
+      window._klOnsite = [];
+      window.pintrk = () => {
+        throw new Error('Store Scan never calls a page function.');
+      };
+    </script>
+    <!-- type="text/plain": the addresses are in the page, but Chrome never fetches them (tests stay offline). -->
+    <script
+      type="text/plain"
+      src="https://static.klaviyo.com/onsite/js/AbC123/klaviyo.js?company_id=AbC123"
+    ></script>
+    <script type="text/plain" src="https://widgets.unknown-tool.test/w.js"></script>
+    <script
+      type="text/plain"
+      src="https://cdn.shopify.com/extensions/019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b/new-app-12/assets/new-app.js"
+    ></script>
+    <script type="text/plain">
+      (function() { function asyncLoad() { var urls = ["https:\/\/loox.io\/widget\/xyz\/loox.js?shop=fixture-store.myshopify.com"]; } })();
+    </script>
+  </head>
+  <body>
+    <h1>Fixture store with apps</h1>
+    <a href="/collections/shirts">Shirts</a>
+    <a href="/products/tee?variant=1">Tee</a>
+    <!-- Shopify's sandbox for an app's tracking pixel, and its own (SRS F4 signal 6). -->
+    <iframe
+      hidden
+      sandbox="allow-scripts"
+      src="/web-pixels@0a1b2c/app/web-pixel-111222@d4e5/sandbox/modern/apps.html"
+    ></iframe>
+    <iframe
+      hidden
+      sandbox="allow-scripts"
+      src="/web-pixels@0a1b2c/custom/web-pixel-shopify-custom-pixel@0220/sandbox/modern/apps.html"
+    ></iframe>
+    <script>
+      // An app that loads late: after the panel's first look, before its second.
+      const addTidio = () => {
+        const script = document.createElement('script');
+        script.type = 'text/plain';
+        script.src = 'https://code.tidio.co/late.js';
+        document.body.append(script);
+      };
+      document.addEventListener('late-app', addTidio);
+    </script>
+  </body>
+</html>

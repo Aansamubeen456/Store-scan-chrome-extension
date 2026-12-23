@@ -114,6 +114,113 @@ export const STRINGS = {
     listSource: 'theme list',
     listSourceTitle: (checkedAt: string) => `Source: our theme list, checked ${checkedAt}`,
   },
+  // Apps and services on a store page (SRS F4).
+  apps: {
+    heading: 'Apps and services',
+    onlyStorefront: 'Only apps that add code to the storefront can be detected.',
+    headless: 'Limited: headless store',
+    headlessDetail: 'Shopify’s app blocks aren’t used on this kind of store.',
+    looking: 'Looking for apps on this page…',
+    lookingAgain: 'Looking again…',
+    secondLook: 'Looking again in a few seconds, for apps that load late.',
+    failed: 'Store Scan couldn’t look for apps on this page.',
+    lastFailed: (time: string): string =>
+      `The page couldn’t be read again. This is what it showed at ${time}.`,
+    /** `others`: how many other pages of the store were read too. */
+    readAt: (time: string, others: number): string =>
+      others === 0
+        ? `Read at ${time}, from this page only.`
+        : others === 1
+          ? `Read at ${time}, from this page and 1 other.`
+          : `Read at ${time}, from this page and ${others} others.`,
+    count: (n: number, others: number): string => {
+      const where = others === 0 ? 'on this page' : 'on the pages read';
+      if (n === 0) return `Nothing from our app list was found ${where}.`;
+      return n === 1
+        ? `1 app or service found ${where}.`
+        : `${n} apps and services found ${where}.`;
+    },
+    otherPage: { home: 'home page', product: 'product page', collection: 'collection page' },
+    onOther: (page: string): string => `on the ${page}`,
+    othersHint:
+      'Some apps load only on other pages. This asks the store for up to three: home, a product and a collection.',
+    readOthers: 'Look at other pages too',
+    readMissing: 'Try the other pages again',
+    othersDone: 'Other pages looked at',
+    readingOthers: 'Reading other pages of this store…',
+    otherRead: (page: string, path: string, time: string): string =>
+      `Also read: ${page} ${path}, at ${time}`,
+    otherMissed: (page: string, why: string): string => `Not read: ${page}. ${why}`,
+    missed: {
+      'no-link': 'No link to one was found.',
+      redirected: 'The store sends that address elsewhere.',
+      'not-there': 'The store says it isn’t there.',
+      failed: 'It couldn’t be loaded.',
+      password: 'The store asked for a password.',
+      blocked: 'The store stopped Store Scan.',
+      busy: 'The store asked Store Scan to wait.',
+      offline: 'This computer is offline.',
+      'access-ended': 'Click the icon on the store again, then try the other pages again.',
+    },
+    listSize: (n: number): string =>
+      n === 1 ? 'Our app list holds 1 entry so far.' : `Our app list holds ${n} entries so far.`,
+    by: (maker: string): string => `by ${maker}`,
+    byShopify: 'by Shopify',
+    storeLink: 'App Store page',
+    storeLinkFor: (name: string): string => `${name}: Shopify App Store page`,
+    category: {
+      'email-sms': 'Email and SMS',
+      reviews: 'Reviews',
+      chat: 'Chat',
+      'page-builder': 'Page builder',
+      subscriptions: 'Subscriptions',
+      loyalty: 'Loyalty and rewards',
+      upsell: 'Upsell',
+      search: 'Search',
+      currency: 'Currency',
+      forms: 'Forms',
+      consent: 'Cookie consent',
+      tracking: 'Tracking',
+      other: 'Other',
+    },
+    confidence: { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' },
+    confidenceTitle: {
+      high: 'Two or more kinds of evidence.',
+      medium: 'One strong kind of evidence.',
+      low: 'One weak kind of evidence: it may be code left by an app that was removed.',
+    },
+    leftover: 'may be leftover',
+    evidence: {
+      address: 'Script or file',
+      extension: 'App extension file',
+      'script-tag': 'Listed in Shopify’s app scripts',
+      global: 'Name in the page',
+      marker: 'Element in the page',
+      pixel: 'In Shopify’s sandbox for tracking code',
+    },
+    unrecognised: (n: number): string => `Unrecognised (${n})`,
+    unrecognisedDetail: 'Code from outside the theme that our app list doesn’t know.',
+    unrecognisedKind: {
+      extension: 'App extension',
+      'script-host': 'Scripts from',
+      'app-pixel': 'App pixel',
+      'custom-pixel': 'Custom pixel',
+    },
+    pixelDetail:
+      'A pixel is code that tracks visitors. Its number doesn’t say which app it belongs to; a custom pixel was added by the store itself.',
+    exportHint:
+      'You can save this list to a file and send it to us, so our app list can grow. The file leaves out the store’s name and only counts pixels. Look through it before you send it: an address may still tell something about the store. Store Scan sends nothing.',
+    export: 'Save this list to a file',
+    exporting: 'Saving…',
+    exported: (name: string): string =>
+      `Saved. Unless you chose another place, it is in Downloads, under StoreScan: ${name}`,
+    exportCancelled: 'Nothing was saved.',
+    exportFailed: 'Chrome couldn’t save the file. Try again.',
+    saveFailed: 'The apps found couldn’t be saved to your history.',
+    truncated: 'A page was too large to read in full; some apps may be missing.',
+    cookies: 'Some apps may load only after you accept cookies. After that, scan again.',
+    scanAgain: 'Scan again',
+  },
   // History (SRS F13, F14 "Keep a history of stores I open").
   history: {
     heading: 'History',
@@ -129,6 +236,41 @@ export const STRINGS = {
     deleted: 'History deleted.',
     failed: 'History couldn’t be changed. Try again.',
     uninstall: 'Uninstalling Store Scan deletes all history.',
+  },
+  // The app and theme list and its updates (SRS F15), in the panel and on the welcome page (F0).
+  appList: {
+    heading: 'App list',
+    inUse: (version: number, day: string, apps: number, themes: number): string =>
+      `Version ${version} of ${day}: ${apps} apps and ${themes} themes.`,
+    bundled: 'It came with Store Scan.',
+    updated: (when: string): string => `Downloaded ${when}.`,
+    nextTime: (inUse: number): string =>
+      `It’s used from the next time you open Store Scan; until then, version ${inUse} is.`,
+    notSetUp: 'Updates aren’t set up in this version: the list changes when Store Scan does.',
+    question: 'Keep the app list up to date?',
+    allow: 'Allow app-list updates',
+    what: (host: string): string =>
+      `When you open Store Scan, at most once a week, it asks ${host} for a newer list of apps and themes. Nothing about you or the stores you open is sent. ${host} sees your IP address, the time, and that Store Scan asked.`,
+    later: 'Off unless you tick it. You can change it any time under “App list” in the panel.',
+    checkNow: 'Check now',
+    checking: 'Checking…',
+    offline: 'You’re offline. Nothing was checked.',
+    failed: 'That didn’t work. Try again.',
+    never: 'Not checked yet.',
+    last: (when: string, result: string): string => `Last check, ${when}: ${result}`,
+    result: {
+      unfinished: 'it didn’t finish.',
+      current: 'this is the newest list.',
+      updated: 'a newer list was downloaded.',
+      unreachable: 'the list couldn’t be downloaded. The one in use stays.',
+      unsaved: 'the new list couldn’t be saved. The one in use stays.',
+      malformed: 'rejected, the file couldn’t be read. The list in use stays.',
+      key: 'rejected, signed with a key this version doesn’t know. The list in use stays.',
+      signature: 'rejected, its signature is invalid. The list in use stays.',
+      older: 'rejected, it isn’t newer than the list in use.',
+      incompatible: 'the new list needs another version of Store Scan. The one in use stays.',
+      content: 'rejected, its content isn’t valid. The list in use stays.',
+    },
   },
   signal: {
     'store-object': 'Shopify’s storefront object (Shopify.shop)',
@@ -204,6 +346,10 @@ export const STRINGS = {
       `${n.toLocaleString()} values were left out because they weren’t in the expected format.`,
     weightsNotGrams: (n: number): string =>
       `${n.toLocaleString()} ${n === 1 ? 'weight was' : 'weights were'} left blank: given in pounds, ounces or part grams, which Shopify rounds to whole grams in a way we can’t repeat exactly.`,
+    failedFiles: (n: number): string =>
+      n === 1
+        ? '1 of the sitemap’s product files couldn’t be read, so its products are missing.'
+        : `${n.toLocaleString()} of the sitemap’s product files couldn’t be read, so their products are missing.`,
     failedProducts: (n: number): string =>
       n === 1 ? '1 product couldn’t be read.' : `${n.toLocaleString()} products couldn’t be read.`,
     enrichment: {
@@ -339,7 +485,7 @@ export const STRINGS = {
     membership: 'Read which products each collection holds',
     membershipBusy: 'Reading which products each collection holds…',
     membershipHint:
-      'Reads the collection list again, then every collection’s products: one request for every 250 products in each. It asks first when that needs more than 50 requests. The product list’s collection filter uses it.',
+      'Reads the collection list again, then every collection’s products: one request for every 250 products in each. It asks first when that needs more than 50 requests. The product list’s collection filter uses it, and so can the Shopify import CSV.',
     membershipHeading: 'Which products each collection holds',
     membershipRead: (read: number, collections: number): string =>
       read === collections
@@ -568,6 +714,26 @@ export const STRINGS = {
         'Pictures stay on the source store’s address. Shopify copies them during the import, so import before they are removed there.',
       collections:
         'Automated collections can’t be copied: their rules aren’t public. This file puts products in no collection.',
+      // The optional "Collection" column (F6): Shopify's own help says what an import does with it.
+      collectionColumn: 'Collection for each product',
+      collectionRules: {
+        none: 'None',
+        firstFound: 'First found: the first in the store’s list',
+        mostSpecific: 'Most specific: the smallest one',
+      },
+      needsRun:
+        'For this, Store Scan has to know which products each collection holds. Under Collections, use “Read which products each collection holds” first, or choose None here.',
+      runRead: (when: string): string => `Which products each collection holds: read ${when}.`,
+      placed: (rule: 'firstFound' | 'mostSpecific'): string =>
+        `Shopify’s file takes one collection for each product. This one names ${rule === 'firstFound' ? 'the first collection in the store’s list that holds it' : 'the smallest collection that holds it'}.`,
+      placedCreates:
+        'The import creates the collections your target store doesn’t have, without conditions. Automated collections stop updating themselves that way: their rules aren’t public, so they can’t be copied.',
+      placedReplaces:
+        'If the import overwrites products your target store already has, each one named with a collection here is taken out of every other collection it was added to by hand.',
+      placedRefused:
+        'Shopify refuses a product whose collection has the name of certain collections in your target store, such as one with several product sources.',
+      placedIncomplete:
+        'Not every collection was read in full, so some products may be left without a collection or put in a different one.',
       translated: (prefix: string): string =>
         `Titles and descriptions are the ones shown under ${prefix}. To move a store, load it in its default language.`,
     },
@@ -591,6 +757,43 @@ export const STRINGS = {
           : `The import check found ${n.toLocaleString()} problems. Nothing is saved yet.`,
       more: (n: number): string => `… and ${n.toLocaleString()} more; the report lists them.`,
       saveAnyway: 'Save anyway — Shopify may reject these rows',
+    },
+    // The collection list's own export (F6 "Collections export", F8 format 4).
+    collections: {
+      open: 'Export the collection list…',
+      heading: 'Export the collection list',
+      count: (n: number): string =>
+        n === 1 ? 'The 1 collection listed.' : `All ${n.toLocaleString()} collections listed.`,
+      formats: {
+        'analysis-csv': 'CSV for a spreadsheet: one row per collection',
+        json: 'JSON: everything Store Scan holds about each collection',
+      },
+      loadedHint:
+        '“Products loaded” is filled in for the collections whose products you have loaded, or read with “Read which products each collection holds”.',
+      automated:
+        'This file can’t say which collections are automated: stores don’t publish that, or the rules.',
+      busy: 'Wait for the collections to finish loading.',
+      report: {
+        csv: 'CSV for a spreadsheet, one row per collection',
+        scope: 'every collection listed',
+        written: 'Collections written',
+        storeCount: 'Collections the store reports (a hint only)',
+        read: 'the store’s collection list (collections.json)',
+        products: 'Products of each collection',
+        loaded: (known: number, collections: number): string =>
+          `Products loaded: known for ${known} of ${collections} collections.`,
+        notLoaded: (n: number): string => `Never loaded, so blank in the file: ${n}`,
+        partly: (n: number): string => `Not every product loaded: ${n}`,
+        partlyOne: (handle: string, loaded: number): string => `${handle}: ${loaded} loaded`,
+        differs: (n: number): string =>
+          `Loaded in full, but the store’s own count is different (a hint only): ${n}`,
+        differsOne: (handle: string, reported: number, loaded: number): string =>
+          `${handle}: the store says ${reported}, ${loaded} loaded`,
+        broken: (characters: number, collections: number): string =>
+          `Broken characters written as U+FFFD: ${characters}, in collections: ${collections}`,
+        control: (n: number): string =>
+          `Collections with control characters, kept as they are: ${n}`,
+      },
     },
     facts: 'About this data',
     prices: (currency: string): string => `Prices are in ${currency}.`,
@@ -680,6 +883,14 @@ export const STRINGS = {
         `Broken characters written as U+FFFD: ${characters}, in products: ${products}`,
       control: (n: number): string => `Products with control characters, kept as they are: ${n}`,
       more: (n: number): string => `… and ${n} more`,
+      placing: 'Collection of each product',
+      placingRead: (at: string): string => `Read from the store, finished: ${at}`,
+      placingUsed: (n: number): string => `Collections named in the file: ${n}`,
+      placingOne: (title: string, handle: string, products: number): string =>
+        `${title} (${handle}): ${products} ${products === 1 ? 'product' : 'products'}`,
+      placingNone: (n: number): string => `Products in no collection, so left blank: ${n}`,
+      placingShared: (n: number): string =>
+        `Names shared by several collections, which an import makes into one: ${n}`,
       parts: 'Files',
       part: (n: number, products: number, bytes: number): string =>
         `Part ${n}: ${products} ${products === 1 ? 'product' : 'products'}, ${bytes} bytes`,
@@ -719,6 +930,8 @@ export const STRINGS = {
     catalog: 'Product list',
     catalogGraphql: 'Product list (Storefront API)',
     catalogSitemap: 'Product list (sitemap)',
+    exportList: (format: 'analysis-csv' | 'json'): string =>
+      format === 'json' ? 'Export: collection list, JSON' : 'Export: collection list, CSV',
     collectionsList: 'Collection list',
     membership: 'Which products each collection holds',
     enrich: 'Barcodes and weights',

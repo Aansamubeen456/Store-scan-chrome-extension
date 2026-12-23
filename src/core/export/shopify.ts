@@ -5,7 +5,8 @@
 import type { ColumnKey } from '../../../vendor/upload-tool-core/headers/columns';
 import type { ImageRecord, ProductRecord, VariantRecord } from '../catalog/record';
 import type { Cell } from './csv-writer';
-import { SHOPIFY_COLUMNS, SHOPIFY_VALUES, type HeaderSet } from './shopify-columns';
+import { imageAddress } from './image-address';
+import { shopifyColumns, SHOPIFY_VALUES, type HeaderSet } from './shopify-columns';
 
 export interface ShopifyFormat {
   headers: HeaderSet;
@@ -20,12 +21,6 @@ const V = SHOPIFY_VALUES;
 /** Shopify takes three options; a fourth can only come from a broken answer, and is reported. */
 export const SHOPIFY_OPTIONS_MAX = 3;
 const OPTIONS = [1, 2, 3] as const;
-
-/** `//cdn…` needs a scheme to be fetched, and a bare path its store; anything else is as given. */
-export function imageAddress(src: string, origin: string): string {
-  if (src.startsWith('//')) return `https:${src}`;
-  return src.startsWith('/') ? `${origin}${src}` : src;
-}
 
 const yesNo = (value: boolean | undefined): string =>
   value === undefined ? '' : value ? V.yes : V.no;
@@ -129,10 +124,17 @@ function rowsOf(product: ProductRecord, format: ShopifyFormat): Row[] {
   return rows;
 }
 
-export const shopifyHeader = (headers: HeaderSet): Cell[] =>
-  SHOPIFY_COLUMNS[headers].map(({ header }) => header);
-
-export function shopifyRows(product: ProductRecord, format: ShopifyFormat): Cell[][] {
-  const columns = SHOPIFY_COLUMNS[format.headers];
-  return rowsOf(product, format).map((row) => columns.map(({ key }) => row[key] ?? ''));
+/**
+ * `collection`: the name in the product's "Collection" cell, '' for none; undefined when the file
+ * has no such column. Shopify reads it on the product's first row only.
+ */
+export function shopifyRows(
+  product: ProductRecord,
+  format: ShopifyFormat,
+  collection?: string,
+): Cell[][] {
+  const columns = shopifyColumns(format.headers, collection !== undefined);
+  return rowsOf(product, format).map((row, at) =>
+    columns.map(({ key }) => (key === 'collection' && at === 0 ? collection : row[key]) ?? ''),
+  );
 }

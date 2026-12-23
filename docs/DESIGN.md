@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.30 · **Date:** 2026-12-22 · **Implements:** SRS v1.29
+**Version:** 1.47 · **Date:** 2026-12-23 · **Implements:** SRS v1.41
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D79 are agreed (D19 replaced by
-D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+D36; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22), and D83 and D84 (2026-12-23); D80 and D81 are proposed, from M3 slice A, and D82 from slice B. The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372.
 
 ---
 
@@ -57,6 +57,7 @@ Versions were checked on npm on 2026-12-10. Exact versions (no `^` ranges) are p
 | Lint and format | ESLint with `@eslint/js` (its recommended rules, a separate package since ESLint 9), Prettier | 10.15.0 + 10.0.1 / 3.10.1 (same as the upload tool) | MIT | — |
 | Lint rules | `typescript-eslint`; `eslint-plugin-react-hooks` | 8.73.0 (same as the upload tool); 7.1.1 | MIT | — |
 | React in Vite | `@vitejs/plugin-react` (JSX; fast refresh only in `dev:ui`, §14.2) | 6.3.1 | MIT | D2 |
+| Test coverage | `@vitest/coverage-v8`, for the limit of §13.1 (development only, nothing ships) | 5.1.0 (same as Vitest) | MIT | V329 |
 | Browser tests | `@vitest/browser-playwright`, Vitest's Playwright provider (tests only, nothing ships) | 5.1.0 (same as Vitest) | MIT | D23 |
 | Chrome API types | `@types/chrome` (types only, nothing ships) | 0.3.10 | MIT | — |
 | React and Node types | `@types/react`, `@types/react-dom`, `@types/node` (types only, nothing ships) | 19.3.3, 19.3.0, 22.20.5 (Node types same as the upload tool) | MIT | — |
@@ -104,7 +105,8 @@ Shopify Store Scan/
 │   │                        module has a fake used by tests and by `dev:ui` (§14.2)
 │   ├── db/                  IndexedDB schema, upgrades and data access (§7)
 │   └── shared/              message types, hard limits, UI strings (English, one catalogue — B8)
-├── public/icons/            extension icons, copied into the build as they are
+├── public/icons/            extension icons, copied into the build as they are; made from the
+│                            drawings in scripts/icon/ (§14.1)
 ├── vendor/upload-tool-core/ copied validator files + SOURCE.json (§8.5)
 ├── data/                    bundled app and theme list (F15)
 ├── fixtures/                recorded store responses, trimmed (§13.3)
@@ -120,7 +122,7 @@ Shopify Store Scan/
 |---|---|---|
 | `core` | `core`, `shared`, `vendor` | `app`, `db`, `platform`, `panel`, `chrome.*`, DOM-only APIs (the compiler refuses them, §3.1) |
 | `db` | `core` (model types), `shared` | `app`, `platform`, `panel` |
-| `app` | `core`, `db`, `platform`, `shared`, `vendor` | `panel` — the UI calls `app`, never the reverse |
+| `app` | `core`, `db`, `platform`, `shared`, `vendor`; from `inject` only the app reader, which it hands to Chrome (§4.4, D81) | `panel` — the UI calls `app`, never the reverse |
 | `workers` | `core`, `db`, `shared`, `vendor` | `app`, `platform`, `panel` |
 | `inject` | `shared/limits` and its own files in `src/inject` (inlined at build, V160) | everything else — each page script must be one small file |
 | `sw` | `shared`, `platform` | `core`, `app`, `db`, `panel` |
@@ -312,9 +314,6 @@ can't load modules, and a small file injects fast.
   - **Built as a file whose result is its last value:** `vite.inject.config.ts` turns the IIFE's
     `var name = (…)()` into the bare expression, so Chrome hands back the reading and the page
     gets no global (V160).
-  - **Global keys to look for (F4)** can't arrive as arguments: `executeScript({files})` takes
-    none. `[decide in M3: inject runProbe with func + args — it uses nothing outside itself, and
-    a unit test checks that — or build F4's key list into the file]` (V160).
   - **What the panel makes of a reading** (`core/page/classify.ts`; SRS B5, F2; V159), from the
     store matrix and pages checked in a browser on 2026-12-11, in this order:
     - `document.contentType` `application/pdf` → S0;
@@ -360,14 +359,67 @@ can't load modules, and a small file injects fast.
       its place `[confirm in M4]`;
     - a cut-off helper also notices on its own: its port closes, so it restores the page then.
 
+- **The app reader** (`inject/apps.ts`, F4 signals 1–6; D81, V335) — MAIN world, a function of its
+  own rather than part of the probe: the names and markers to look for come from the app list in
+  use, which can be newer than the package, and `executeScript({files})` takes no arguments. So
+  Chrome gets the function with its input (`func` + `args`; `platform/probe.ts` `runInPage`). It may
+  use nothing outside itself; a browser test runs it from its own text, and an end-to-end test runs
+  the built, minified one.
+  - It runs only on a page already known to be a store (S3, S4), so no other site is searched for
+    app names.
+  - **What it returns**, each address as origin + path without its query: scripts (the page's, and
+    those Resource Timing says were loaded and removed since); other files, style sheets and frames;
+    the scripts in Shopify's `asyncLoad` list; which of the asked names exist; which of the asked
+    markers are there; and up to 50 links each to the store's own product and collection pages. The
+    store's own pictures and those on `cdn.shopify.com` are left out: they say nothing about apps and
+    could fill the list.
+  - The probe's rules hold: a name's descriptor is asked for, so a getter never runs and no value is
+    copied; an element that merely has the name as its `id` doesn't count. At most 2,000 addresses
+    in each list, 200 inline scripts, 0.5 s of its own, 2 s in the panel.
+  - The panel checks the answer again (`core/fingerprints/signals.ts`): web addresses without a
+    query, and only names it asked for. An answer from another origin is dropped: the tab has moved
+    on.
+- **When it runs** (`app/apps.ts`): when the store shows, once more 10 s after that, and on "Scan
+  again"; one look at a time. What any look found stays found while the page is shown; a new page
+  starts afresh. A look that fails keeps the earlier result and says from when it is.
+- **The store's other pages** (`app/other-pages.ts`, F4 signal 7; D83, V359): when the user
+  presses the button, the home page, one product page and one collection page, except the kind that
+  is open. No look at the page asks for them by itself.
+  - **Which address:** `core/fingerprints/other-pages.ts` takes only the handle from a link and
+    builds the address itself, under the viewing prefix (D66); a link under another market's prefix
+    is passed over. A page a link leads to is read first, since it may link to the others; then
+    `/collections/all`; the sitemap's first product last (§6.6), one index and one file at most.
+  - **How:** `pageHtml` requests through the store's limiter, one at a time, with the click's access
+    (§12.3); stopped when the user moves on. Redirects are never followed (§5.5).
+  - **What is read:** `panel/dom/page.ts` parses the HTML into an inert document (§6.5) and writes
+    the page's own address into its `<base>`, or relative links would lead into the panel. The app
+    reader then runs on that document, in the panel. It has no names and no loaded files to show:
+    nothing in it ran.
+  - **Kept** in the panel's memory per list, store and prefix, for up to 20 stores, pages that
+    couldn't be read included. Pressing again asks only for the kinds still unread; once all are
+    read the button stays, inactive, so a keyboard user's focus isn't lost.
+- **Kept in history** (`app/app-history.ts`; §7.2, V364): after each look that worked, and once a
+  press has read the other pages. A page state carries its **visit** (`VisitRecord`): made with a
+  fresh store check, shared by every page the user moves to while that check is kept. It holds the
+  promise of the snapshot the visit is in, set before the first look can end; saves wait for it and
+  for each other. History turned off, or a visit that wasn't saved: nothing is written. A failed
+  save is said in the section and logged (§11.7).
+- **The "Unrecognised" file** (`core/fingerprints/unrecognised-file.ts`,
+  `app/unrecognised-export.ts`; D84): JSON with the usual header (§8.4), indented, since a person is
+  to read it first. The store's hosts, and the words they are made of, become `(store)` where they
+  stand on their own; in an app's own host only the store's whole host does. Common words (`shop`,
+  `store`) and words of one or two letters are left. Saved with `saveFile` (§9.6) as
+  `StoreScan/unrecognised-apps_<time>.json`: it is no job, and its name doesn't say which store
+  either. No button when only pixels are unrecognised.
+
 ### 4.5 Workers
 
 | Worker | Does | Notes |
 |---|---|---|
-| `csv.worker` | Shopify CSV, analysis CSV, JSON, collections export, comparison export; runs the copied upload-tool validator | Reads IndexedDB itself; streams in chunks (F8) |
+| `csv.worker` | Shopify CSV, analysis CSV, JSON, comparison export; runs the copied upload-tool validator | Reads IndexedDB itself; streams in chunks (F8) |
 | `zip.worker` | zip.js writer, parts, writing to a chosen folder or building part files | One per job (§9.3) |
 | `image.worker` | Type check, SHA-256, decode, animation check, resize, encode, screenshot stitching | SVG is handled in the panel (§9.5) |
-| `regex.worker` | User URL rules and app-list patterns, under a watchdog | Killed and restarted when a pattern hangs (§11.4) |
+| `regex.worker` | User URL rules, under a watchdog | Killed and restarted when a pattern hangs (§11.4) |
 | `diff.worker` | F13 comparisons | Reads IndexedDB itself |
 
 Workers are module workers loaded from our own files
@@ -419,6 +471,8 @@ once. There is no heartbeat yet: a worker that hangs shows a count that stands s
      an older cursor format (§5.3). A failure is logged (`jobs.startup-failed`, §11.7) and
      start-up goes on; the next start-up tries again.
   4. Clean-up, at most once an hour (§7.4), including deletes left unfinished (§7.2).
+  5. The weekly check for a newer app list (`app/updates.ts`, §11.5), only if the user allowed it.
+     The panel doesn't wait for it, and a list it stores is used from the next opening (D82).
 
   Each step is safe to run twice, so two windows opening at once do no harm. Settings need no
   install step: missing values take their defaults when read (§12.1).
@@ -511,7 +565,9 @@ cancelled`. Every final state comes with a report (P2).
   order, are its one `jobItems` row, written with the job. Its cursor lists the files saved, by the
   names Chrome gave them. The panel offers Cancel but no Pause, since it can only start again.
   A Shopify CSV with problems pauses `import-errors` (§8.5, V305): the cursor's `ask` holds how many
-  and the first 10 in words, and Resume is the user's "Save anyway".
+  and the first 10 in words, and Resume is the user's "Save anyway". With a "Collection" column the
+  scope also names the membership run (`runId`) the dialog showed, so a newer one never changes a
+  waiting export; if that run is deleted, the job ends `data-deleted` (V321).
 
 **One heavy job per store at a time,** and **at most 2 heavy jobs across all stores** (D34);
 further ones queue (B7, §5.7). Both limits are locks, so they hold across windows (§5.2).
@@ -537,7 +593,9 @@ timer throttling can break `[confirm in M2]`.
 
 - **Starting a job:** take `job:<id>`, then (if heavy) `heavy:<storeKey>`, then a free heavy
   slot, then (if it reads or writes a snapshot) `snapshot:<snapshotId>`, each with `ifAvailable`. If any is taken, release what was taken and queue the job (§5.7)
-  — taking them in a fixed order means two panels can never block each other forever.
+  — taking them in a fixed order means two panels can never block each other forever. If the job
+  then can't be saved as running (a full disk), its locks are given back at once: they would
+  otherwise keep the store blocked until the panel closed (V332).
 - **Detecting a closed panel** (P7): at start-up (§4.6), for each job whose state is `running`,
   the panel tries to take its `job:<id>` lock with `ifAvailable`. If it gets the lock, nobody is
   running the job: a closed or crashed panel left it → **paused** ("Paused — the panel was
@@ -940,10 +998,10 @@ What we do:
   is counted as a product that couldn't be read and the next is tried, without counting toward
   a stop; two other failures in a row stop the load. The rules are `settleGraphqlPage` and
   `settleItem` in `core/catalog/fallback.ts`.
-- **The fallbacks' report** (V246, SRS R264) adds four counts to every load's report:
-  `failedProducts`, `otherCurrency`, `variantsUnread` (products whose variants past 100 couldn't
-  all be read) and `listed` (the sitemap's own count). `isComplete` requires the first three to
-  be zero. A product still too complex for one query at one product per query stops the load
+- **The fallbacks' report** (V246, V330, SRS R264, R318) adds five counts to every load's report:
+  `failedProducts`, `failedFiles` (the sitemap's product files that couldn't be read),
+  `otherCurrency`, `variantsUnread` (products whose variants past 100 couldn't all be read) and
+  `listed` (the sitemap's own count). `isComplete` requires the first four to be zero. A product still too complex for one query at one product per query stops the load
   (`product-too-large`, §6.3).
 
 ### 6.5 Parsing HTML and XML
@@ -970,8 +1028,11 @@ What we do:
   products — each page read as exact-id JSON (§6.2), converted and hashed on the panel's main
   thread, then saved — gave 8 tasks over 100 ms, the longest 122 ms; tasks of 50 ms or more added
   up to about 4.1 s of a 28 s load. 1,433 products gave at most 111 ms. The panel was a background
-  tab, where Chrome draws nothing, so the real side panel may do worse. B8's goal is missed by a
-  little: if M2's sign-off measurement (§13) agrees, reading and hashing pages moves to a worker.
+  tab, where Chrome draws nothing, so the real side panel may do worse. B8's goal was missed by a
+  little, and M2's sign-off measurement was to decide whether reading and hashing pages moves to a
+  worker. **It stays** (V328, `docs/perf.md`): in the real side panel, loading a heavy made-up store of
+  25,000 products had no task over 100 ms in three runs (longest 79–94 ms). Twice that weight gave
+  one of 101 ms, so the margin is thin: look again if a live load is slow.
 
 ### 6.6 Sitemaps
 
@@ -1042,7 +1103,7 @@ What we do:
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
 | `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8); `downloadId` while Chrome is downloading it (§9.6). For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248); for an enrichment, one chosen product each: `productId`, `handle`, `status` and `reason` (V286) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
-| `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; `lastCheck` comes with updates in M3 (F15, V187) |
+| `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; and `lastCheck {time, result}` once a check has started (F15, V187, V347) |
 | `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
 | `handles` | `name` | — | The chosen folder handle (F11) |
 
@@ -1117,10 +1178,27 @@ What we do:
   which the panel's "as of" shows (V177). The store row is updated in the same transaction. In M1
   a profile snapshot holds `market` = `routes.root`, `currency` = the viewing currency with
   `currencyConfirmed: false` (only a catalog load confirms a currency, SRS F5 step 0), `locale`,
-  the sources used, `status: "complete"`, `pinned: 0` and the profile itself; `rawSignals` come
-  with F4 (M3) (V178). Since slice E each new snapshot also records `fingerprintVersion`, the list
+  the sources used, `status: "complete"`, `pinned: 0` and the profile itself (V178). Since slice E each new snapshot also records `fingerprintVersion`, the list
   in use; an unchanged revisit leaves it as it was. Theme labels are never stored: they are worked
   out when shown, from the snapshot's raw `Shopify.theme` and the list in use (D68, V188).
+- **The apps of a profile snapshot** (`apps`, SRS R342–R344; V364–V366): the matches as they were
+  shown, the list's version, and `pages` — per page its kind, path, `from` (`open` or `html`), first
+  and latest look, whether the second look (§4.4) was over, what it was asked for, and its raw
+  signals. An optional field, so the layout
+  version stays (§7.3). `core/fingerprints/findings.ts` decides, `db/profiles.ts` `saveApps` writes,
+  in one transaction:
+  1. a reading from before the visit began is passed over: the panel may still hold it (§4.4);
+  2. a page the snapshot holds is replaced by its new reading. If it was read on an earlier visit
+     and its High or Medium apps differ, **a new snapshot starts** with the same profile and only
+     this visit's pages, and the earlier one's `lastSeenAt` goes back to its last visit;
+  3. a page it doesn't hold is added when it is the first of its kind or shows an app the others
+     don't, up to 10.
+
+  A reading from before the second look never replaces another look's, and an app it lacked doesn't
+  count as added later: the user may have left the page before the app loaded. Two readings are
+  compared with the list in use and only by the names both were asked for, so a new list never looks
+  like a change in the store (F15). Clean-up and "Delete all history" read
+  snapshots one row at a time, since a row can now hold tens of kilobytes.
 - **Deleting a snapshot or a store** (F13):
   1. the delete takes `snapshot:<snapshotId>` exclusively (§5.2) — it waits for an export
      reading that snapshot ("Deleting after the export finishes") — then marks the snapshot
@@ -1165,7 +1243,8 @@ What we do:
   was. The panel opens it at the old version, **read-only**, and shows "Data upgrade failed —
   export your history" (F0). The export here is a **plain dump of every table** (§7.5 format), so
   it works on any older layout — the new code never has to understand the old one. Nothing is
-  deleted.
+  deleted. The log names the error that stopped the upgrade, not the "AbortError" IndexedDB reports
+  for the rollback (V331).
 - **An older version meets newer data** (D62) — a teammate goes back to an earlier release after
   a database upgrade: opening fails with IndexedDB's `VersionError`. The panel shows "This data was
   made by a newer Store Scan (version X). Install that version or newer." It starts no jobs and
@@ -1195,8 +1274,12 @@ What we do:
   nothing half-written. The job pauses with "Not enough disk space for Store Scan's data" and the
   panel offers clean-up (§5.6).
 - `navigator.storage.estimate()` feeds the "storage used" meter; the panel warns at 80 % (B7).
-  With `unlimitedStorage`, its `quota` may describe the whole disk rather than a fixed allowance
-  `[confirm in M2 what it reports]`; the 80 % warning is set from that check.
+  **Measured** (2026-12-22, V325): with `unlimitedStorage`, `quota` is the disk's free space plus
+  what we already use — 20.02 GiB on a disk with 20.03 GiB free, and still 20.02 GiB after 100 MiB
+  were written. Without the permission it was 10 GiB. So 80 % means "the space left on this disk is
+  a quarter of what Store Scan holds": with 100 MB saved, the warning would come only at 25 MB
+  free. F13's meter therefore needs a floor in free space beside the 80 %; its size is to be agreed
+  when the meter is built.
 
 ### 7.5 History export and import (F13)
 
@@ -1251,6 +1334,13 @@ What we do:
   file. The Shopify CSV is parts (`core/export/shopify-parts.ts`): the worker holds one part at
   most, checks it when it is complete, then keeps it as a Blob. Every file is built before the
   first is saved, so an export cancelled or failed while building leaves nothing behind.
+- **The collections list is built in the panel, not in the worker** (slice G3, V315;
+  `app/collections-export.ts`): its descriptions become plain text through the DOM (§6.5), which a
+  worker doesn't have. It is one job of the same `export` type, with the same locks, saving
+  (`app/export-files.ts`) and report. It works in chunks of 250 collections and saves its progress
+  after each, which gives the panel's thread a turn. Measured once (2026-12-22), in Vitest's Chromium
+  on the build machine: the most a store lists, 25,000 collections, each with a 1.7 kB description,
+  takes 5.2 s, and no single block is longer than 0.1 s.
 - **Files on the disk always get their report** (V306), also when the export is cancelled between
   them — except when the panel closes, which leaves nothing to build it with.
 - **A cancelled or failed export in parts** keeps the parts already finished, but its report is still
@@ -1287,6 +1377,13 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **Rows** (`core/export/shopify.ts`, V303, V312): variant n and picture n share row n, as the admin
   writes them; the product's own cells are on row 1. Prices exactly as the store gave them; a picture's alt text
   from the picture, or from a variant that shows it; `//cdn…` gets `https:`, a bare path its store.
+- **The "Collection" column** (V320–V322, SRS R313–R316) is there only when the setting names a rule.
+  It isn't in the lock, since Shopify never exports it; `shopifyColumns` adds it last, and the test
+  against the real header is about the file without it. The rule is `core/export/placing.ts`: one
+  order of the collections, each product going to the first that lists it. `db/placing.ts` reads the
+  run in the worker, in one transaction with its header, one collection's product ids at a time.
+  Measured once (2026-12-22), in Vitest's Chromium on the build machine: 2,000 collections with
+  200,000 members take 1.0 s.
 - **Columns nothing public fills stay, blank** (D79): cost, SEO, category, tax code, stock tracker, gift
   card. A test names them, so a new one can't appear without the overwrite warning being looked at.
 - Writing rules: the Shopify profile (§8.2).
@@ -1305,6 +1402,11 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
   `123`) and show barcodes as `1.23E+12`. No CSV trick prevents that without changing the data, so
   the export dialog says: "To keep SKUs and barcodes exact, open this file with Excel's Data →
   From Text/CSV." XLSX (v1.1) solves it properly.
+- **Collections list** (`core/export/collections.ts`, V316, SRS R309–R312): the analysis profile, or
+  JSON with the products file's shape (`"collections": [`, format `store-scan-collections`). "Products
+  loaded" comes from `db/readings.ts`: the headers of the store's finished single-collection loads, and
+  the membership rows of its latest finished run, counted in one transaction with that run's header,
+  so a run being deleted is never counted short.
 - **JSON:** the metadata header first, then products, each written with `JSON.stringify`, as a
   stream (`{"meta": …, "products": [` … `]}`), so it never needs the whole catalog in memory.
 
@@ -1368,7 +1470,9 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **The same words everywhere** (V297): what a load's report says is one list
   (`core/catalog/lines.ts`), shown by the panel, the export dialog and the report. The dialog's
   warnings and the gate are `core/export/notes.ts`, which the report calls again, so it can't miss
-  a warning the dialog showed (F8 acceptance).
+  a warning the dialog showed (F8 acceptance). A collection list's lines are there too, and its
+  dialog and report share `listWarnings` (V317). The "Collection" column has a section of its own,
+  counted while the file is written (`placed` in the import check, V322).
 - **At most 1,000 products are named for one reason** (`EXPORT_NAMED_MAX`, SRS R296), then counted.
 - **Store text can't fake report lines:** a product title containing a line break and "No
   warnings" would otherwise print a fake line. So store text in the report is one value per line,
@@ -1823,12 +1927,11 @@ All of this code lives in `panel/dom/` (D28).
 
 ### 11.4 Regex watchdog
 
-- User URL rules (F10) and app-list patterns (F4, F15) run only in `regex.worker`. Patterns longer
-  than the cap in `shared/limits.ts` (500 characters) are refused.
+- User URL rules (F10) run only in `regex.worker`. Patterns longer than the cap in
+  `shared/limits.ts` (500 characters) are refused. The app list holds no regexes (D80).
 - Before each pattern the worker posts "starting pattern i". If no result arrives within 250 ms
   (one rule on one URL) or 1 s (a batch), the panel terminates the worker, marks pattern i as timed
-  out — a URL rule is switched off with a message (F10); an app pattern is skipped and logged (F4)
-  — and starts a fresh worker. JavaScript has no other way to stop a running regex.
+  out — the URL rule is switched off with a message (F10) — and starts a fresh worker. JavaScript has no other way to stop a running regex.
 
 ### 11.5 App-list signing and hosting (D7, D8, D21)
 
@@ -1839,46 +1942,76 @@ All of this code lives in `panel/dom/` (D28).
 - **The list itself** (V184; `core/fingerprints/list.ts`): `{version, publishedAt,
   compatibleExtensionVersions: {min, max?}, apps, themes}`. `version` is a whole number that grows
   with every published list; `publishedAt` is a day; the range holds dotted numbers, compared with
-  the manifest's `version`. `apps` stays empty until F4 (M3). Each theme has `themeStoreId`,
+  the manifest's `version`. Each theme has `themeStoreId`,
   `schemaName` (the `schema_name` seen next to that id on a store: the evidence SRS F3 asks for),
   the official `name` and `developer`, `url` (its Theme Store page), `latestVersion` and
   `checkedAt` (the day we read that page). The bundled copy is `data/fingerprints.json`.
+- **Each app** (V336; `core/fingerprints/app-entry.ts`) has `id`, `name` (as its App Store page
+  titles it), `maker`, `category`, `byShopify` (left out: no), `url` (left out for a tracking service
+  and for an app the store doesn't offer now), `checkedAt`, and `patterns` with at least one of:
+  - `addresses` — `host/path`: `*.` before the host takes any subdomain, a path ending in `/` takes
+    everything below it, a `*` stands for one whole path segment;
+  - `extensions` — a theme app extension's handle without its number (and the long hash some have
+    after it, V345), or one of its file names;
+  - `globals` — names; `markers` — one element name with a hyphen, `#id`, `.class` or `[data-…]`.
+
+  At most 1,000 apps, 30 patterns of a kind each, and 500 different names or markers asked of a page.
+  A category this version doesn't know becomes "Other". The file and the stored copy have the same
+  shape: start-up reads the stored one with the same reader, and one it couldn't read back would
+  replace every update with the bundled list.
+- **Matching** (`core/fingerprints/match.ts`): text compared with text. Evidence is at most 3 of a
+  kind per app. "Unrecognised" lists each extension no entry knows once per uuid (one version's
+  files share it), and each host outside the store and Shopify that a script comes from.
 - **Files on GitHub Pages:**
   - `version.json` — small and unsigned, `{version, publishedAt}`: only a hint whether to download
     the full file. If it lies, the worst outcome is one wasted download or a missed update; it can't
     change what takes effect.
   - `fingerprints.json` — the signed envelope.
-  - The Pages repository is public (free GitHub Pages needs that) and holds only these files and a
-    changelog.
+  - Pages serves the branch `app-list` of this project's public repository (free GitHub Pages needs
+    a public one). The branch holds only these files, a README and a changelog (V354).
 - **Checking order in the extension:**
-  1. Fetch with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"`,
-     `redirect: "error"` (F15: redirects not followed).
-  2. Size cap.
+  1. Fetch through `core/net/request.ts`, as every request: `credentials: "omit"`,
+     `referrerPolicy: "no-referrer"`, `cache: "no-store"`, `redirect: "manual"`. A redirect ends the
+     check (F15). First `version.json`; the full file only if it names a newer version and updates
+     are still allowed.
+  2. Size caps: 2 KB for the hint, 4 MB for the list.
   3. `crypto.subtle.verify("Ed25519", publicKey[keyId], signature, payload)`.
-  4. Parse; version newer than the copy we have, and compatible with this extension version.
+  4. Parse; version newer than the copy we have, and compatible with this extension version. Only
+     these two fields are read here, so a list in a later format is "for another version", not
+     broken.
   5. Schema, entry and length caps (V185): at most 2,000 themes, text at most 200 characters,
      unique Theme Store ids, versions as dotted numbers, days as real `YYYY-MM-DD` dates; anything
      else rejects the whole file (`shape`, `too-many`, `too-long`, `duplicate`). A link is kept
      only when it is `https://` on exactly `themes.shopify.com` (apps: `apps.shopify.com`) with no
      user name; any other link is dropped and its entry kept. The same reader checks the bundled
      copy at every start-up (§4.6).
-  6. Store as active.
+  6. Store as active, in one transaction that compares the versions again: another window may have
+     stored a newer one meanwhile.
+
+  Steps 3–5 are one function, `judgeUpdate` (`core/fingerprints/update.ts`), which the publishing
+  script runs too. The start of a check is stored before anything is sent, in one transaction, so of
+  two windows opening at once one asks (R330).
 
   Any failure: the last good copy stays, and the reason goes to diagnostics and Settings (F15).
 - **Keys:**
-  - The package holds a small table of accepted public keys (JWK) by `keyId`.
+  - The package holds a small table of accepted public keys (JWK) by `keyId`, and the address, in
+    `data/update-source.json` (`core/fingerprints/source.ts`). Without a good address and key there
+    are no updates (R328). A private half in that file is refused.
   - The private key is created with Node's `crypto.generateKeyPairSync("ed25519")` and kept
     **offline**, never in any repository (`.gitignore` blocks `*.pem` and `keys/`), with two
     separate backups.
   - **Rotation:** ship an extension version with the new public key, then sign with it. A leaked
     key is retired by shipping a version without it.
-- **Publishing (M3):** `npm run sign:fingerprints -- --key <path>`:
+- **Making a key:** `npm run key:fingerprints -- --out <path>` writes the private half there and adds
+  the public half to `data/update-source.json`. It refuses a path inside any git repository, and
+  never writes over a file.
+- **Publishing** (`docs/app-list.md`): `npm run sign:fingerprints -- --key <path> --to <folder>`:
   - validates `data/fingerprints.json` with **the same checks the extension runs**;
   - refuses a version that isn't newer than the last one published;
-  - writes the envelope and `version.json` into the Pages repository folder, and prints the
+  - writes the envelope and `version.json` into the publishing folder, and prints the
     changelog entry.
 
-  Which GitHub account hosts it is decided at M3.
+  It is hosted by the user's account `Aansamubeen456`, in this project's repository (V354).
 
 ### 11.6 Dependencies (supply chain)
 
@@ -1904,8 +2037,8 @@ cookies or headers (F14). It is pruned on every write to 1 MB / 7 days.
   never the page's address or Chrome's refusal text, which can name the page.
 - **Store checks** (`area: 'store'`, V173): `meta.changed` — `/meta.json` answered JSON with none
   of the 16 known keys (§6.7). It carries `storeDomain` as the host only, never an address.
-- **Saved profiles** (`area: 'store'`, V181): `profile.read-failed` and `profile.save-failed` —
-  history couldn't read or save a store's profile (F13). `detail` is the error's name only, and
+- **Saved profiles** (`area: 'store'`, V181): `profile.read-failed`, `profile.save-failed` and
+  `apps.save-failed` (V364) — history couldn't read or save a store's profile, or its apps (F13). `detail` is the error's name only, and
   `storeDomain` the host only.
 - **The app and theme list** (`area: 'startup'`, V189): `fingerprints.bundled-invalid` — the
   bundled copy failed its own checks; `fingerprints.seed-failed` — start-up couldn't store it
@@ -2068,8 +2201,21 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - **Coverage:** at least 80 % of lines **and branches** in `core/shopify`, `core/export`, `app` and
   `db`, enforced in the Vitest configuration. B8 asks for parsers and exporters; the job engine,
   locks, resume and database code carry as much risk, and branch coverage catches untested
-  state changes that line coverage misses. Measured over the unit and browser layers together
-  `[confirm at M2 that Vitest merges coverage from its Node and browser projects]`.
+  state changes that line coverage misses. Measured over the unit and browser layers together.
+  **Vitest merges the two** (2026-12-22, V326): over all 72 files, the statements and branches
+  covered in a joint run were exactly the ones covered by either layer alone, each file listed once.
+  **Enforced since 2026-12-23** (V329) by `npm run test:coverage`, which runs both layers and fails
+  when any one of the four areas is below 80 % of lines or of branches, so a well-tested area can't
+  hide another. Lines / branches then, rounded down: `core/shopify` 97 / 88 %, `core/export`
+  99 / 90 %, `app` 98 / 92 %, `db` 99 / 95 %. Two things it can't see: code run inside the export worker, so
+  `db/export.ts` and `db/placing.ts` are also tested directly on the page, and what only the
+  end-to-end tests reach. Measuring makes the largest export test several times slower, so this
+  command allows each test 60 s; `npm test` and `npm run test:browser` don't measure, and keep
+  Vitest's own limits.
+- **A full disk is a real one in the browser tests** (V329): Chrome's own storage limit, set low
+  through the DevTools protocol. Vitest runs several test files in one browser profile and Chrome
+  remembers a storage bucket's free space for about 30 s, so that test keeps its data in a bucket of
+  its own; otherwise it passes or fails by which file ran before it.
 - **Every agreed decision and acceptance criterion has a test** or a manual QA script, checked by
   `npm run check:trace` (§13.11).
 - **Two Vitest projects** (V217): `unit` runs in Node with `npm test`, together with
@@ -2201,7 +2347,9 @@ switches tabs (F1). A catalog scan can take many minutes, so:
   - F10 scan → zero;
   - catalog load → only the fixture store;
   - app-list updates off → nothing to the update host;
-  - updates on → only `version.json` and `fingerprints.json`.
+  - updates on → only `version.json` and `fingerprints.json`. `tests/e2e/updates.spec.ts` builds a
+    copy with an address and a key of its own for this: `STORESCAN_UPDATE_SOURCE=<file>` takes the
+    place of `data/update-source.json`, and a build into `dist/` refuses it (V350).
 - **Why the net-log:** Playwright's request events don't reliably include requests from extension
   service workers and workers. The net-log records everything Chrome sends.
 - **Every request counts, whoever started it.** Chrome's own downloader (the "Save image as" route,
@@ -2211,8 +2359,9 @@ switches tabs (F1). A catalog scan can take many minutes, so:
 - **Chromium's own background traffic is switched off** with its command-line switches.
   Playwright already passes `--disable-background-networking`, `--disable-component-update` and
   others; the first run (M1, Windows 11, 2026-12-11) needed one more, `--no-proxy-server`,
-  because Chromium's proxy auto-detection looked up the host `wpad` (V153). The switches live in
-  `tests/e2e/netlog.ts`. The fresh-install run (F0) doubles as the **baseline run** — Chromium
+  because Chromium's proxy auto-detection looked up the host `wpad` (V153). Where the computer's DNS server
+  is one Chrome knows, such as 8.8.8.8, Chrome also asks `dns.google` as soon as it starts; the runs
+  start with a profile whose secure DNS is off (V371). Both live in `tests/e2e/netlog.ts`. The fresh-install run (F0) doubles as the **baseline run** — Chromium
   with the extension loaded and nothing done but the welcome page and a first panel — and must log
   zero requests; it proves the switches are enough.
 - **A control run** has an extension page fetch a local test server and checks that the log
@@ -2245,6 +2394,13 @@ Recorded fixtures can't show that Shopify changed something yesterday (§6.7).
   version still answers as itself (`X-Shopify-API-Version`, §6.3).
 - **Output:** pass or fail per reader per store. Nothing it reads is saved (other businesses'
   content). A failure blocks the release until the readers and fixtures are updated.
+
+**App detection's check** (`npm run live:apps`, `tests/live/m3-apps.spec.ts`; V344), run on
+2026-12-23 for M3 slice A (`docs/qa/m3-apps-live.md`). The same rules as M1's below, plus: two pages
+per store, a home page and one product page; what the panel names is compared with what Chrome saw the
+page ask for, so a missed app fails; no cookie banner is accepted. `LIVE_SITES=host,host` runs a few
+stores, `LIVE_PAGES=home` only home pages. The record keeps app names, script hosts and address
+shapes, never page content.
 
 **M1's acceptance check** (`npm run live:m1`, `tests/live/`; V196). Built for SRS B13 M1 — "S0–S5
 shown correctly on matrix stores, S5 on a development store we own" — and run on 2026-12-14
@@ -2315,19 +2471,32 @@ same rules as the catalog load's, plus:
 - **What it keeps:** counts, request paths and statuses — never a collection's title, handle or
   description.
 
+**M2's acceptance check** (`docs/qa/m2-acceptance.md`; V324) is by hand: three products of the Dawn
+demo store go through Store Scan's Shopify CSV into our development store, and Shopify's own export of
+them comes back. `npm run compare:import` (`scripts/import-compare.ts`) compares the two files: what F8's
+acceptance names must be the same, everything else is listed apart. It reads two files, and writes
+and sends nothing. The document also lists what else M2's sign-off waits for.
+
 ### 13.8 Performance (B8)
 
-- **A generated store:** `npm run fixtures:synthetic` writes 25,000 products from a fixed seed —
+- **`npm run perf`** (`tests/perf/`, by hand, nothing else running; V328) does it all in about 1¼
+  minutes and reaches no real store.
+- **A generated store:** `tests/perf/synthetic.ts` makes 25,000 products from a fixed seed —
   made-up words, so it holds no one else's content — with a mix of variant counts (1 to 250),
-  options, images, tags and collections. The fixture server serves it. 25,000 products at 250 per
+  options, images, tags and collections, and a server of its own serves it. 25,000 products at 250 per
   page is exactly 100 pages, so it also tests the page cap (§6.4).
 - **Measured** (B8 goals):
   - profile visible within 2 s of connecting;
   - filter, sort, search and scroll within 100 ms from input to the next frame, with all 25,000
     products loaded;
   - panel memory within 300 MB with all 25,000 loaded — the JavaScript heap read through the
-    DevTools protocol (`Performance.getMetrics`) from Playwright `[confirm in M2]`. The heap leaves
-    out images and the GPU, so Chrome's Task Manager figure is also recorded by hand.
+    DevTools protocol (`Performance.getMetrics`) from Playwright (it can be, V328). The heap leaves
+    out images, so the private memory of the browser's largest page process is read from Windows too.
+- **In Chrome's real side panel** (V328): Playwright has no page for it, but the browser's own
+  DevTools session can attach to it (`Target.attachToTarget`), press keys and click in it. It is on
+  screen and drawn at 60 frames a second; a panel opened as a tab behind the store's isn't drawn
+  (§6.5). Each input is timed from the event to the next frame, and to the frame after the list's
+  last change.
 - The local server is fast, so this measures our code, not the network.
 - **Measured once in M2 slice E1** (2026-12-15, V274): Vitest's Chromium on the build machine,
   25,000 made-up products with 1 to 3 variants, only the list's own code timed — not input to the
@@ -2351,6 +2520,13 @@ same rules as the catalog load's, plus:
   state S0–S6, each flow's main view, and each dialog while open — against the WCAG 2.1 A and AA
   rules. Any violation fails the test. The welcome page is checked too, and one test plants a
   button with no name to show the check still fails when it should (`tests/e2e/accessibility.spec.ts`).
+- **The focus ring** (V333) is 3 px thick with a gap around the control, black on the light theme and
+  white on the dark one, so it shows whatever the control's own colour. Buttons keep 8 px between
+  them so a ring never runs into the next one. A product's title keeps the gap inside the button,
+  or the ring would cover the line below. A formatted description is a Tab stop too, to scroll it,
+  and no CSS state says that a frame has focus, so the panel notes it itself. One end-to-end test
+  presses Tab through the panel in both themes: every stop has the ring, and nothing cuts it off. A
+  date field's calendar button is Chrome's own part, with Chrome's own ring.
 - **What axe can't check** goes to a manual QA script, `docs/qa/keyboard.md`: every flow done with
   the keyboard only; focus always visible; progress announced by a screen reader (`aria-live`).
   Started in M2 slice E1 with F7's steps; slice E2 added the gallery, "Formatted" and the collection
@@ -2436,7 +2612,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
     "minimum_chrome_version": "142",
     "incognito": "not_allowed",
     "key": "<team public key, §14.3>",
-    "action": { "default_title": "Store Scan" },
+    "action": { "default_title": "Store Scan",
+                "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
     "side_panel": { "default_path": "panel/index.html" },
     "background": { "service_worker": "sw.js", "type": "module" },
     "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+S" } } },
@@ -2449,8 +2626,12 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   }
   ```
 
-  `icons` is added once the icon files exist: Chrome refuses to load an extension whose manifest
-  names a missing icon. `offscreen` (SRS B9, R195) is added with the code that uses it in M5,
+  **The icon** (V334) is a small shop inside a scanner's corners, white on orange — our own
+  drawing, with no letter and nothing from Shopify's logo, so it can't be taken for another
+  extension or for Shopify's own. `npm run icons` makes the four PNGs from `scripts/icon/`; at 16
+  pixels a second, simpler drawing on whole pixels is used, since the finer one blurs. The PNGs are
+  kept in the project, so a build needs no browser. Chrome refuses to load an extension whose
+  manifest names a missing icon. `offscreen` (SRS B9, R195) is added with the code that uses it in M5,
   together with the manifest test's list; until then the test checks B9 without it. The suggested shortcut is only a suggestion — if another extension or
   Chrome already uses it, Chrome leaves it unassigned and Settings shows "none assigned" (§12.4).
   The permissions match SRS B9 exactly, and a test enforces it (§14.4). No
@@ -2465,13 +2646,18 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - `npm run dev:ui`: the panel as a normal web page with the `platform/` fakes in place of
   `chrome.*`, with fast refresh — for UI work only.
 - `npm test` (unit, contract, `check:upload-core`, `check:trace` §13.11), `npm run test:browser`,
-  `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
+  `npm run test:coverage` (both layers, with the limit of §13.1), `npm run e2e`, `npm run lint`, `npm run typecheck` (`tsc -b` over the four projects, §3.1).
+- **Building beside a copy in use** (V341): `STORESCAN_DIST=<folder>` sends the build there, and the
+  browser tests load the extension from there; without it both use `dist/`. A build empties its
+  folder first, which breaks a panel that is open from it (`scripts/out-dir.ts`). A blank name
+  counts as none, and the project itself, a folder that holds it, or its sources are refused (V351).
+- `npm run icons`: makes the icons again after a drawing in `scripts/icon/` changes (§14.1).
 - `npm run sync:upload-core`: copies the upload tool's validator again (§8.5). It refuses while
   those files have uncommitted changes there, or import a file outside the list.
 - By hand only: `npm run smoke:live` before a release, `npm run live:m1` for M1's
   acceptance, `npm run live:catalog` for the catalog load, `npm run live:fallback` for the
-  fallback loads and `npm run live:collections` for collections (§13.7); `npm run fixtures:synthetic` and
-  `npm run perf` at each milestone (§13.8).
+  fallback loads and `npm run live:collections` for collections, `npm run live:apps` for app detection (§13.7); `npm run perf` at each
+  milestone (§13.8).
 
 ### 14.3 Extension ID and team installs (D22)
 
@@ -2515,8 +2701,10 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
     GitHub Release, if hosted there).
 - **Upgrade test** (automated, end-to-end): loads the previous release's ZIP — checked against its
   hash in `CHANGELOG.md` — creates history and changes settings, swaps in the new build in the same
-  folder, relaunches with the same profile, and checks that everything survived F0's data upgrade
-  `[confirm in M2 that a Playwright profile keeps the extension's data across this swap]`.
+  folder, relaunches with the same profile, and checks that everything survived F0's data upgrade.
+  A Playwright profile does keep it (2026-12-22, V327): after a swap from 0.0.1 to 0.0.2 in one
+  folder, the extension had the same ID and all of its IndexedDB, `chrome.storage` and
+  `localStorage` data, a 20 MB record included.
 - `.gitattributes` with `* text=auto eol=lf` ends the line-ending warnings. CSV exports set their
   own line endings in code.
 - `.gitignore`: `node_modules/`, `dist/`, `release/`, `coverage/`, `test-results/`,
@@ -2525,7 +2713,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 
 ### 14.5 Continuous integration (D63)
 
-- **Runs on every push and pull request** in the private repository: `npm ci` with install scripts
+- **Runs on every push and pull request** in the repository (public since 2026-12-23, V354): `npm ci` with install scripts
   off (§11.6); typecheck; lint; `npm test` (including `check:trace`); browser tests; end-to-end
   tests, including the privacy and interruption tests (§13); and the release-build checks of
   `npm run package` (§14.4).
@@ -2621,6 +2809,11 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D77 | F6 step 4's product → collections map is **membership rows only**: a `membership` job reads the collection list again, then each collection's products, and saves which products each holds, in collection order, on its own collection-list snapshot — no product data. What uses it (the collection filter and "Collection order", later export by collection) works over the loaded catalog, and counts what a collection lists that isn't loaded | The filter and the order need only ids and positions; copying every collection's products would write a second, partial copy of the catalog and need a `/cart.js` for its currency (R276), and a store with 300 collections would cost the same requests either way. Without product data the run needs no currency and no tab (D56) | A collection snapshot per collection (D74) for every collection (the same requests, many snapshots, a currency each); filling the map from F5's load (`products.json` doesn't say which collections a product is in) | Agreed 2026-12-21 (M2 slice E2, SRS R282) |
 | D78 | F5's barcode and weight enrichment **fills the catalog snapshot it was run on**: each product it reads gets a new record with the blanks filled (barcode, weight, stock tracking — never a value the list gave, never a price) and its `snapshotProducts` row records `enriched` (source, time, fields); the header gains an `enrichment` report; the load keeps its `finishedAt`, status and report | What the user browses and exports is one load; enrichment completes it, so the list, the detail view and the exports (F8) read one product, not a merge. Records stay content-addressed and shared (D18): the row moves to the new record, and the old one goes only when nothing else names it. The comparison (F13, M6) leaves enriched fields out unless both snapshots enriched the product (SRS R290) | A new snapshot copying the load with the enriched products (a second copy of 25,000 rows for 1,000 barcodes, and two loads of one moment in History); separate enrichment rows read beside each record (schema version 2, and every reader merges) | Agreed 2026-12-21 by the user (M2 slice F, SRS R286) |
 | D79 | The Shopify CSV **keeps the planned columns that public data never fills**, blank: cost, SEO title and description, category, tax code, stock tracker, gift card. The dialog and the report say what an overwriting import would empty | The user's choice; SRS F8 already planned them blank. The cost is that an import with "Overwrite products with matching handles" ticked empties those values, so the warning must name them all | Leaving the columns out (offered, not chosen): should keep a matching product's values | Agreed 2026-12-22 (SRS R308) |
+| D80 | App-list patterns are **plain text matched piece by piece** — host, path segments, handle, name, one simple selector — never regular expressions | A regex from a file that can be updated needs a worker, a watchdog and a way to say a pattern was skipped, and one bad pattern slows every store page. All 17 first entries fit plain text. It also keeps F15's file further from "remote code" | Bounded regexes in `regex.worker` (the plan until now): more an entry can say, at that cost. Reopened if an app can't be told apart without one | Proposed 2026-12-23 |
+| D81 | The app reader is **handed to Chrome as a function with arguments**, apart from the probe | Its names come from the list in use, which can be newer than the package (F15); a file takes no arguments. Apart from the probe, the first look at a page stays small, and no site that isn't a store is searched for app names | Names built into the probe's file: an updated list would look for old names. The whole probe as a function: larger, and it runs on every site | Proposed 2026-12-23 |
+| D82 | An accepted app list is used **from the next time a panel opens** | A list that changed under an open page would restart its reading, ask the store for `/meta.json` again and change the result on screen halfway | Taking it at once: a visible restart for the rare new list | Proposed 2026-12-23 (M3 slice B) |
+| D83 | A store's other pages are read for apps **only when the user presses a button**, and kept for that store while the panel is open | Opening the panel goes on asking a store for `/meta.json` alone, and the user decides when it is asked for more (P4). The line beside the button says that some apps load only on other pages | Reading them by itself after the first look (proposed first, turned down by the user): a fuller first result, for three to five requests to every store opened | Agreed 2026-12-23 (M3 slice C) |
+| D84 | The "Unrecognised" file is **JSON without the store's name**, with pixels only counted | It is made to be sent to us, and what an app-list entry needs is the app's handle or host and one address. Leaving the store out means the user gives away nothing by default about whose apps they looked at | The list as the panel shows it, store included: simpler, but then every file sent says which store uses which app · a CSV: opens in a spreadsheet, for a list of a few lines that ours reads by script | Agreed 2026-12-23 (M3 slice D) |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -2706,7 +2899,6 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | A helper from an older build is detected and stands down after an extension update | §4.4 | M4 |
 | A side panel's Web Locks are released at once when it closes or crashes (measured in M2 slice A for a closed extension page and a removed frame, V219; the real side panel still to check by hand in branded Chrome) | §5.2 | M2, side-panel QA |
 | `JSON.parse`'s source-text reviver gives the exact digits of large ids | §6.2 | M2 |
-| What `navigator.storage.estimate()` reports as `quota` with `unlimitedStorage` | §7.4 | M2 |
 | Whether Excel set to German or French regional settings misreads `64.80` when the separator is a semicolon (D48) | §8.4 | M2 |
 | Width and height can be read from AVIF, HEIC and TIFF file headers before decoding | §9.5 | M4 |
 | Chrome's `createImageBitmap` can't decode SVG (so SVG rasterises in the panel) | §9.5 | M4 |
@@ -2715,9 +2907,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Constructed stylesheets aren't blocked by a strict page CSP, and the ISOLATED world can add one next to the page's own | §10.3 | M5 |
 | A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
 | An empty `externally_connectable` blocks every other extension | §11.8 | M6 |
-| Vitest merges coverage from its Node and browser projects | §13.1 | M2 |
 | A test can grant and remove an optional host permission without Chrome's prompt | §13.2 | M2 |
-| Panel memory can be read through the DevTools protocol from Playwright | §13.8 | M2 |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
 | A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M2 |
 
@@ -3042,3 +3232,61 @@ R numbers.
 | V312 | The real export's rows and spellings, compared cell by cell with ours made from the same 100 products: the same 237 rows in the same order. What differs is meant: draft and unpublished, whole grams, no apostrophes, unknown cells blank | §8.3: picture n on variant n's row. SRS R305–R307. A gift card is written as an ordinary product: public data doesn't say it is one. |
 | V313 | The copied validator reads the real export's own weights (`0.0`, `118.0`) as errors and keeps the apostrophe as part of a SKU | Nothing here: our files have neither. For the upload tool to fix, then `sync:upload-core`. |
 | V314 | The overwrite warning named cost, SEO, category and stock tracking, but tax codes are blank too, and so is any barcode, weight or alt text the load doesn't have (`products.json` never gives a barcode; enrichment does) | §8.3: the blank columns, and a test that names them; the dialog's and the report's line. Gift card is blank too, but not in the warning: whether an import changes it on an existing product isn't known. SRS R308, D79. |
+| V315 | M2 slice G3: §4.5 gave the collections export to `csv.worker`, but its descriptions are exported as plain text and only the panel has a DOM (§6.5) | §4.5, §8.1: built in the panel, in chunks; timed at the largest list. The products' exports stay in the worker. |
+| V316 | M2 slice G3: nothing kept or worked out how many products each collection really lists, across its own load and the membership run | §8.4: `db/readings.ts`, read when the export runs; nothing new is stored. SRS R309. |
+| V317 | M2 slice G3: what a collection list and a membership run say was written in the panel's view, so a report would have needed a second copy | §8.6: `listLines` and `membershipLines` in `core/catalog/lines.ts`, used by the panel, the dialog and the report. |
+| V318 | M2 slice G3: the membership lines name collections by handle, so a handle with a line break could have faked a line in the report; a test found it | §8.6: the report escapes those lines like all store text. |
+| V319 | M2 slice G3: the keyboard script and the accessibility test had nothing for the list's export | `docs/qa/keyboard.md`: steps 25–26; an accessibility test of its own. |
+| V320 | M2 slice G4: the "Collection" column (SRS F6) had a setting and no design; Shopify's help page (2026-12-22) says it can stand anywhere, is read on the first row only and is never exported | §8.3: added last, outside the lock; no column at all for "None". SRS R313, R316. |
+| V321 | M2 slice G4: an export that fills it depends on a second snapshot, which may be deleted or replaced while the job waits | §5.1: the scope names the run; it is read in one transaction with its header, and a deleted run ends the job instead of leaving cells blank. |
+| V322 | M2 slice G4: "most specific" from a collection with pages missing could choose it because it looks small | §8.3: its size is the larger of what was read and the store's own count; the dialog, the gate and the report say the run is partial. SRS R314, R315. |
+| V323 | M2 slice G4: `db/readings.ts` counted a run's members in code of its own, which the column needed too | `readRun` in `db/membership.ts`, used by both; `newestMembership` takes a market. |
+| V324 | M2 acceptance: "recreates the same titles, handles, options, variants, prices and images" was to be judged by eye, and what else M2 waits for was spread over §13 and §17 | §13.7: `compare:import` and `docs/qa/m2-acceptance.md`, which carries no `Covers:` line until it has passed. Found while writing it: nothing in M2 asks for lasting site access, so D57 can't be tested yet; moving it to M4 waits for the user. SRS R317. |
+| V325 | M2 check: what `navigator.storage.estimate()` reports was open (§7.4, §17) | §7.4: with `unlimitedStorage`, the disk's free space plus our own use. So 80 % alone warns far too late; F13's meter also needs a floor in free space, to be agreed when it is built. |
+| V326 | M2 check: whether Vitest merges coverage from its two projects was open (§13.1, §17) | §13.1: it does, exactly. The 80 % goal isn't enforced yet: `app` (branches) and `db` are below it, partly because code in the export worker and code only the end-to-end tests reach isn't counted. |
+| V327 | M2 check: whether a Playwright profile keeps the extension's data when the build is swapped was open (§14.4) | §14.4: it does, so the upgrade test can work as designed. |
+| V328 | M2 check: B8 was to be measured at M2's sign-off, with memory read through the DevTools protocol (§13.8, §17), and to decide on a worker for reading pages (§6.5) | §13.8: `npm run perf` in the real side panel; every goal met (`docs/perf.md`). §6.5: reading pages stays on the main thread. The store is made in memory, not written by `fixtures:synthetic`. |
+| V329 | The 80 % coverage limit wasn't enforced: `app` and `db` were below it (V326) | §13.1: tests written for the paths that had none, then `npm run test:coverage` with the limit on each of the four areas; `@vitest/coverage-v8` added (§2, §14.2). How the browser tests get a full disk is written down. |
+| V330 | Those tests found that a sitemap load counted product files it couldn't read but never reported them: a catalog missing all their products was labelled "Complete", and exported without the "Export anyway" question | §6.4: `failedFiles` joins the report and is named in the panel and the export's report; such a load isn't complete, and is never called "no products". → SRS R318. |
+| V331 | Those tests found that a failed database upgrade was logged as "AbortError", whatever stopped it, and raised a second, unhandled error; so did a save refused by a full disk or a deleted snapshot | §7.3: the real error is logged; each failure is reported once. |
+| V332 | Those tests found two ways to leave things half-done: a job that couldn't be saved as running kept its locks, blocking its store until the panel closed; a membership page could be saved over a list already being deleted, which cancelled the delete (§7.2) | §5.2: the locks are given back at once. A members page is refused once its list is being deleted. |
+| V333 | First run of `docs/qa/keyboard.md`: the user couldn't tell which button had focus, and asked for a black ring with a gap | §13.9: 3 px with a gap, black or white by theme, instead of 2 px blue; room between buttons; tested by pressing Tab through the panel. That test found the formatted description had no ring at all. |
+| V334 | First run of `docs/qa/keyboard.md`: without an icon Chrome showed only an "S" tile, and another extension with an "S" was opened instead | §14.1: Store Scan's own icon in four sizes, its drawings and `npm run icons`; the manifest test checks the files. |
+| V335 | M3 slice A: how F4's names reach the page was open (`[decide in M3]`, V160) | §4.4, D81: a reader of its own, given to Chrome with its input; §3: `app` may import it. `platform` can't: it is also checked without a DOM (§3.1). |
+| V336 | M3 slice A: an app entry's format wasn't defined, and regexes in it would have needed `regex.worker` in M3 | §11.5: the fields and four kinds of pattern; §4.5, §11.4, D80: no regexes in the list. SRS R323. |
+| V337 | M3 slice A, looked up at Shopify: an extension's uuid changes with every uploaded version | §11.5: handles and file names; the list's reader refuses a uuid. SRS R319. |
+| V338 | M3 slice A, found while building: with the file's patterns in one shape and the stored copy's in another, start-up would have rejected its own stored list every time, and with it every later update | §11.5: one shape; a test reads the bundled list back from its own result. |
+| V339 | M3 slice A: a script on the page and in Shopify's list counted as two signals | §11.5: one. SRS R320. |
+| V340 | M3 slice A: the panel reads out what changes in it (§13.9), which would have been every address of every app | The section reads out only its count; "Scan again" keeps its focus while a look runs. |
+| V341 | M3 slice A: a test build emptied `dist/` while the user was testing the extension loaded from it | §14.2: `STORESCAN_DIST`. |
+| V342 | M3 slice A's tests: 22 unit tests (list, matching, reading, timing), 6 in a real page, 3 in the built extension — one checks that the panel's only request was the store's `/meta.json`, and the accessibility rules | `tests/unit/apps.test.ts`, `tests/browser/apps.test.ts`, `tests/e2e/apps.spec.ts`. |
+| V343 | M3 slice A: not checked on a real store — every page in these tests is made up, from what each maker documents | Open until a live check: which entries match, what stays unrecognised, and what a pixel frame's address looks like (SRS F4 signal 6). |
+| V344 | M3 slice A's open point V343: nothing had run on a real store | §13.7: `live:apps`. Six stores, 12 pages, no app of the list missed. The changes it led to haven't been run live: the user ended the run. |
+| V345 | That check: the handle of an extension whose version ends in a hash was read with the hash; an app's second host stood under "Unrecognised" | §11.5: the hash goes too; the entries of six apps hold the addresses seen. SRS R326. |
+| V346 | That check: the shape of the pixel sandbox's addresses, and Resource Timing's 250 entries | SRS R325 for signal 6, still to be built. The two stores measured raise the 250 themselves; one that doesn't is still to be found. |
+| V347 | M3 slice B: app-list updates | §4.6 step 5, §7.2, §11.5; `app/updates.ts`, `core/fingerprints/update.ts` and `source.ts`; the "App list" section and the welcome page's question. SRS R328–R332. |
+| V348 | The same slice: §11.5 said `redirect: "error"`, which can't be told from no connection | `redirect: "manual"`, as every other request (D20): never followed. |
+| V349 | The same slice: a list for a later version could be called broken, if its format had changed | §11.5 step 4: version and range are read before the content. |
+| V350 | The same slice: the package has no address to test against | §13.5: a build of the tests' own, never into `dist/`. Its key is made fresh each run, so no private key is in the repository. |
+| V351 | The same slice: a blank `STORESCAN_DIST` meant the project folder, which a build would have emptied. Seen before it was ever run | §14.2: `scripts/out-dir.ts` refuses it, with a test that builds nothing. |
+| V352 | The same slice's open points | The account that hosts the list and the signing key are the user's to choose and make (`docs/app-list.md`). GitHub Pages itself hasn't been tried: the tests answer as it does, with its CORS header (D8). |
+| V353 | The user chose the account of V352 (2026-12-23) | `data/update-source.json` holds `https://aansamubeen456.github.io/store-scan-list/`. Nothing answered there that day and nothing redirects. The key, the repository and the first publication are still the user's to make (`docs/app-list.md`). |
+| V354 | The user chose this project's own repository instead of a separate one (2026-12-23) | `data/update-source.json` holds `https://aansamubeen456.github.io/Store-scan-chrome-extension/`. §11.5: Pages serves the branch `app-list`, which shares no history with `main` and holds the list, `version.json`, a changelog and a README; `app-list/` is its checkout, ignored on `main`. The repository must stay public. What had been pushed was searched for private keys, tokens and product files: none. |
+| V355 | The list was published for the first time (2026-12-23), so V352's open point about GitHub Pages can be checked | Version 2, signed by the user with `k1`, from the branch `app-list`. Fetched from Node with the options of §11.5: both files answer 200 with `access-control-allow-origin: *`, no cookie and no redirect; `judgeUpdate` accepts the list for a copy with an older one and calls it `older` for a copy with version 2. Files of `main` that were tried answer 404. Not yet seen: the extension itself taking a newer list from there. |
+| V356 | App list version 3 (SRS R335, R336) | `data/fingerprints.json`: 69 entries, with no new kind of pattern and no change to the code that reads or matches them. The end-to-end tests read the bundled version from that file, so the next version needs no change there; the unit test now checks each category in the file itself, since the reader turns a mistyped one into "other" without a word. |
+| V357 | Version 3 was published (2026-12-23) | Signed by the user with `k1`; its content is the tested file. Fetched from Node: both files answer 200 with `access-control-allow-origin: *` and no cookie. `judgeUpdate` accepts it for a copy with version 2 and calls it `older` for one with version 3. Not yet seen: the extension itself taking it (V355). |
+| V358 | M3 slice C: pixel frames (SRS F4 signal 6, R337) | §4.4, `core/fingerprints/match.ts`: read from the frames and files signals 1 and 1b already give, on the store's own host only. The end of a frame's address is cut before it is shown. |
+| V359 | The same slice: the store's other pages (signal 7, R338–R340) | §4.4 "The store's other pages", D83. No reader was written twice: the function handed to Chrome takes a parsed document as well. |
+| V360 | The same slice: a parsed document has the panel's address, and a theme can write `products/tee` without a slash | `panel/dom/page.ts` sets the `<base>`, the page's own one respected; the reader looks for `products/`, not `/products/`. The second was found by a browser test. |
+| V361 | The same slice: the pages were first read by themselves, as D83 was proposed. The user chose a button | Rebuilt the same day. The end-to-end tests that count a store's requests are as they were: opening a store asks for `/meta.json` only, checked over both looks and "Scan again". |
+| V362 | The same slice: where F2 needed the home page (§6.1), the button asks for it a second time | Left so: it happens only where a page's own `Shopify` object can't be read, and the two reads keep different things. |
+| V363 | The same slice's open points | Not run on a live store: whether the page can see Shopify's pixel frames as the test page's, whether `/collections/all` answers everywhere, how much three pages add. Two update tests reloaded the panel while its check still ran, which cuts it off for a week (SRS R330); under load they failed, and now they wait for it to end. |
+| V364 | M3 slice D: when the apps go into history, and into which snapshot | §4.4 "Kept in history", §7.2: with the visit's own snapshot, after each look that worked. The profile is saved before any look ends, so the visit is a record the page state carries. |
+| V365 | The same slice: an unchanged profile adds no snapshot (R236), so the apps of an earlier visit would have been overwritten | §7.2: a page that shows other High or Medium apps than on an earlier visit starts a new snapshot (SRS R343). |
+| V366 | The same slice: a new app list asks for names the earlier reading wasn't asked for, which would read as apps added | §7.2: what a page was asked for is kept with its reading, and only names both were asked for are compared. |
+| V367 | The same slice: a file meant for us could name the store through an address, an extension's handle or its own file name | §4.4 "The "Unrecognised" file", D84. What we can't recognise as the store's is left to the user, and the panel says so. |
+| V368 | The same slice: a test found that the "couldn't be saved" line stayed after a later save worked | The section is drawn again whenever that changes. |
+| V369 | The same slice, on rereading the code: a page left before its second look would have made a late app read as added on the next visit | §7.2: each reading says whether that look was over. |
+| V370 | The same slice's open points | How large a real store's row is hasn't been measured. The file has no address to be sent to yet (SRS R346). |
+| V371 | The same slice's full run: a net-log test found a request to `dns.google`. It was Chrome's own, sent since this computer's network uses 8.8.8.8; nothing of ours asked for it | §13.5: the net-log runs start with a profile whose secure DNS is off. Checked beside a run without it, which still asks. |
+| V372 | The same run, under load: the focus ring's test ended early. A frame given a new document (its first one, or the one with the pictures) could drop the keyboard's focus to nowhere, or keep its ring after focus had moved on | §11.3, §13.9: the formatted description takes the focus back when its document arrives, and its ring follows focus on the panel's own controls too. Event order recorded with and without the fix; a test holds the pictures back until the frame has focus. |

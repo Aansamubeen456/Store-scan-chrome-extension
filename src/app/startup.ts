@@ -2,7 +2,8 @@
 // to run twice, so two windows opening at once do no harm.
 //
 // Step 1 (settings upgrade, database open or upgrade), step 2 (seeding the bundled theme list),
-// step 3 (pausing the jobs of a closed panel, M2) and step 4 (clean-up).
+// step 3 (pausing the jobs of a closed panel, M2), step 4 (clean-up) and step 5 (the weekly check
+// for a newer app list, only if the user allowed it).
 import type { FingerprintList } from '../core/fingerprints/list';
 import { addDiagnostic, pruneDiagnostics } from '../db/diagnostics';
 import { openForStartup, type StoreScanDb } from '../db/open';
@@ -23,6 +24,7 @@ import { activeFingerprints } from './fingerprints';
 import { cleanUpSavedData } from './history';
 import { pauseOrphanedJobs } from './jobs';
 import { followSettings, readSettings, upgradeSettings } from './settings';
+import { checkAtStartup } from './updates';
 
 export type StartupState =
   | { kind: 'starting' }
@@ -118,6 +120,9 @@ async function runStartup(onState: (state: StartupState) => void): Promise<Start
 
   // Step 4: clean-up, at most once an hour; never blocks the panel.
   void cleanUp(db);
+
+  // Step 5: app-list updates (F15), off until the user allows them; never blocks the panel.
+  void checkAtStartup({ db });
 
   return { kind: 'ready', db, fingerprints };
 }

@@ -4,18 +4,27 @@
 // mixes two states. An export that stops early leaves no file behind; Resume starts it again.
 import type { ExportContent, ExportCounts, ExportFormat } from '../core/export/build';
 import { importProblems, problemLines, type ImportCheck } from '../core/export/import-check';
-import { exportNames, partNames } from '../core/export/names';
+import { exportNames } from '../core/export/names';
+import { listNeedsAnyway } from '../core/export/collections';
 import { needsExportAnyway, type ExportSource } from '../core/export/notes';
+import type { PlacingRun } from '../core/export/placing';
 import type { ExportMessage, ExportRequest } from '../core/export/protocol';
 import { exportReport, type ExportScopeKind } from '../core/export/report';
 import type { JobCursor, JobRecord } from '../core/jobs/job';
 import type { Settings } from '../core/settings/schema';
 import { getProductsSnapshot } from '../db/catalog';
-import type { StoreScanDb } from '../db/open';
+import { getListSnapshot } from '../db/collections';
 import type { ProductsSnapshotRow } from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
-import { saveFile, type SaveOutcome } from '../platform/downloads';
 import { IMPORT_PROBLEMS_SHOWN } from '../shared/limits';
+import {
+  listExportScope,
+  readListExportScope,
+  runListExport,
+  type ListExportDeps,
+  type ListExportStart,
+} from './collections-export';
+import { saveExport } from './export-files';
 import type { JobContext, JobEngine, JobOutcome, StartResult } from './jobs';
 import { hold } from './locks';
 
@@ -32,6 +41,8 @@ export interface ExportScope {
   format: ExportFormat;
   /** Products asked for. */
   planned: number;
+  /** The membership run that fills the Shopify CSV's "Collection" column (F6); none without it. */
+  runId?: string;
 }
 
 export function readExportScope(value: unknown): ExportScope | null {
@@ -40,10 +51,16 @@ export function readExportScope(value: unknown): ExportScope | null {
   return typeof scope.snapshotId === 'string' &&
     SCOPES.some((kind) => kind === scope.kind) &&
     FORMATS.some((format) => format === scope.format) &&
-    typeof scope.planned === 'number'
+    typeof scope.planned === 'number' &&
+    (scope.runId === undefined || typeof scope.runId === 'string')
     ? (scope as ExportScope)
     : null;
 }
+
+/** Exports shown with the collections: one collection's products, or the list itself (F6). */
+export const isCollectionsExport = (job: Pick<JobRecord, 'type' | 'scope'>): boolean =>
+  job.type === 'export' &&
+  (readExportScope(job.scope)?.kind === 'collection' || readListExportScope(job.scope) !== null);
 
 /** The files an export saved, by the names Chrome gave them; empty until the first is saved. */
 export function savedFilesOf(job: Pick<JobRecord, 'type' | 'cursor'>): string[] {
@@ -82,14 +99,23 @@ export interface ExportStart {
   productIds?: readonly string[];
   /** The dialog's "Export anyway" (F8 "Gate on incomplete data"). */
   anyway: boolean;
+  /** The membership run the dialog showed, for the Shopify CSV's "Collection" column (F6). */
+  run?: PlacingRun;
 }
 
-export type ExportStartResult = StartResult | { kind: 'needs-anyway' };
+export type ExportStartResult =
+  | StartResult
+  | { kind: 'needs-anyway' }
+  /** A "Collection" column, but no run says which products each collection holds. */
+  | { kind: 'needs-run' };
 
-export interface ExportDeps {
-  db: StoreScanDb;
-  extensionVersion: string;
-  save?: (file: Blob, filename: string, signal: AbortSignal) => Promise<SaveOutcome>;
+/** Whether an export has the "Collection" column, which only the Shopify CSV can (F6, F14). */
+export const hasCollectionColumn = (
+  format: ExportFormat,
+  { collectionColumn }: Pick<Settings, 'collectionColumn'>,
+): boolean => format === 'shopify-csv' && collectionColumn !== 'none';
+
+export interface ExportDeps extends ListExportDeps {
   startWorker?: () => Worker;
 }
 
@@ -113,13 +139,16 @@ export class ExportJobs {
 
   /** Starts an export. Incomplete data without "Export anyway" makes no job at all (F8). */
   async start(input: ExportStart, settings: Settings): Promise<ExportStartResult> {
-    if (needsExportAnyway(input.source) && !input.anyway) return { kind: 'needs-anyway' };
     const { source, kind, format, productIds } = input;
+    const run = hasCollectionColumn(format, settings) ? input.run : null;
+    if (run === undefined) return { kind: 'needs-run' };
+    if (needsExportAnyway(source, run) && !input.anyway) return { kind: 'needs-anyway' };
     const scope: ExportScope = {
       snapshotId: source.id,
       kind,
       format,
       planned: productIds?.length ?? source.report.received,
+      ...(run === null ? {} : { runId: run.id }),
     };
     const { result } = await this.engine.start(
       {
@@ -137,6 +166,25 @@ export class ExportJobs {
     return result;
   }
 
+  /** Starts an export of the collection list, with the same gate (F6, F8 format 4). */
+  async startList(input: ListExportStart, settings: Settings): Promise<ExportStartResult> {
+    const { source, anyway } = input;
+    if (listNeedsAnyway(source) && !anyway) return { kind: 'needs-anyway' };
+    const { result } = await this.engine.start(
+      {
+        type: 'export',
+        storeKey: source.storeKey,
+        scope: listExportScope(input),
+        settings,
+        unit: 'collections',
+        snapshotId: source.id,
+      },
+      this.run,
+      'read',
+    );
+    return result;
+  }
+
   resume(jobId: string): Promise<StartResult> {
     return this.engine.resume(jobId, this.run, 'read');
   }
@@ -147,6 +195,8 @@ export class ExportJobs {
 
   private readonly run = async (ctx: JobContext): Promise<JobOutcome> => {
     const { db } = this.deps;
+    const list = readListExportScope(ctx.job.scope);
+    if (list !== null) return runListExport(ctx, this.deps, list);
     const scope = readExportScope(ctx.job.scope);
     if (scope === null) return { state: 'failed', reason: 'older-version' };
     const snapshot = await getProductsSnapshot(db, scope.snapshotId);
@@ -155,6 +205,10 @@ export class ExportJobs {
     }
     const productIds = await this.chosen(ctx.job.id, scope);
     if (productIds === undefined) return { state: 'failed', reason: 'data-deleted' };
+    const run = scope.runId === undefined ? null : await getListSnapshot(db, scope.runId);
+    if (scope.runId !== undefined && (run === null || run.status === 'deleting')) {
+      return { state: 'failed', reason: 'data-deleted' };
+    }
 
     // Named for when this run started: a resumed export is a new file.
     const exportedAt = Date.now();
@@ -174,7 +228,7 @@ export class ExportJobs {
     if (check !== undefined && importProblems(check) > acceptedProblems(ctx.job)) {
       return this.ask(ctx, scope, built.counts, check);
     }
-    return this.save(ctx, scope, snapshot, { exportedAt, myshopifyDomain }, built);
+    return this.save(ctx, scope, { snapshot, run }, { exportedAt, myshopifyDomain }, built);
   };
 
   /**
@@ -219,11 +273,12 @@ export class ExportJobs {
     // A currency the store's cart didn't confirm is never written as if it were (F8).
     const currency = snapshot.currencyConfirmed ? snapshot.currency : null;
     if (scope.format === 'shopify-csv') {
-      const { csvHeaders: headers, csvStatus: status } = job.settings;
+      const { csvHeaders: headers, csvStatus: status, collectionColumn: rule } = job.settings;
       return {
         format: 'shopify-csv',
         shopify: { headers, status, origin: snapshot.origin },
         myshopifyDomain,
+        placing: scope.runId === undefined || rule === 'none' ? null : { runId: scope.runId, rule },
       };
     }
     if (scope.format === 'analysis-csv') {
@@ -296,80 +351,49 @@ export class ExportJobs {
   private async save(
     ctx: JobContext,
     scope: ExportScope,
-    snapshot: ProductsSnapshotRow,
+    { snapshot, run }: { snapshot: ProductsSnapshotRow; run: PlacingRun | null },
     { exportedAt, myshopifyDomain }: { exportedAt: number; myshopifyDomain: string | null },
     { files, counts }: { files: readonly Blob[]; counts: ExportCounts },
   ): Promise<JobOutcome> {
-    const { extensionVersion } = this.deps;
-    const saver = this.deps.save ?? saveFile;
     const { settings } = ctx.job;
-    const names = exportNames({
-      host: new URL(snapshot.origin).host,
-      scope:
-        snapshot.kind === 'collection' ? `collection-${snapshot.collection.handle}` : scope.kind,
-      currency: snapshot.currencyConfirmed ? snapshot.currency : null,
-      at: exportedAt,
-      extension: scope.format === 'json' ? 'json' : 'csv',
-    });
-    // The names Chrome really used, so the report names the files beside it.
-    const saved: string[] = [];
-    const saveReport = (unfinished: boolean): Promise<SaveOutcome> => {
-      const text = exportReport({
-        files: saved,
-        ...(unfinished ? { unfinishedOf: files.length } : {}),
-        format: scope.format,
-        separator: settings.analysisSeparator,
-        importSettings: settings,
-        scope: scope.kind,
-        planned: scope.planned,
-        counts,
-        source: snapshot,
-        myshopifyDomain,
-        exportedAt,
-        extensionVersion,
-      });
-      return saver(
-        new Blob([text], { type: 'text/plain;charset=utf-8' }),
-        `${names.folder}/${names.report}`,
-        // Files on the disk always get their report, even when a cancel stopped the rest (§8.1).
-        // Only a closing panel can't: nothing is left to build it with.
-        ctx.signal.reason === 'panel-closed' ? ctx.signal : new AbortController().signal,
-      );
-    };
-    /** Notes the files so far; a job cancelled in this very moment simply isn't saved. */
-    const noted = (files: readonly string[]): Promise<void> =>
-      this.checkpoint(ctx, scope, counts.products, files).catch((error: unknown) => {
-        if (!ctx.signal.aborted) throw error;
-      });
-
-    const parts = partNames(names.data, files.length);
-    for (const [at, file] of files.entries()) {
-      const outcome = await saver(file, `${names.folder}/${parts[at] ?? names.data}`, ctx.signal);
-      if (outcome.kind === 'saved') {
-        saved.push(outcome.name);
-        await noted(saved);
-        continue;
-      }
-      if (saved.length > 0) await saveReport(true);
-      return this.unsaved(ctx, outcome);
-    }
-    const outcome = await saveReport(false);
-    if (outcome.kind !== 'saved') return this.unsaved(ctx, outcome);
-    await noted([...saved, outcome.name]);
+    const ended = await saveExport(
+      ctx,
+      {
+        files,
+        names: exportNames({
+          host: new URL(snapshot.origin).host,
+          scope:
+            snapshot.kind === 'collection'
+              ? `collection-${snapshot.collection.handle}`
+              : scope.kind,
+          currency: snapshot.currencyConfirmed ? snapshot.currency : null,
+          at: exportedAt,
+          extension: scope.format === 'json' ? 'json' : 'csv',
+        }),
+        report: (saved, unfinished) =>
+          exportReport({
+            files: saved,
+            ...(unfinished ? { unfinishedOf: files.length } : {}),
+            format: scope.format,
+            separator: settings.analysisSeparator,
+            importSettings: settings,
+            ...(run === null ? {} : { run }),
+            scope: scope.kind,
+            planned: scope.planned,
+            counts,
+            source: snapshot,
+            myshopifyDomain,
+            exportedAt,
+            extensionVersion: this.deps.extensionVersion,
+          }),
+        note: (saved) => this.checkpoint(ctx, scope, counts.products, saved),
+      },
+      this.deps.save,
+    );
+    if (ended !== null) return ended;
     return counts.missing > 0
       ? { state: 'completed_with_gaps', reason: 'finished-with-gaps' }
       : { state: 'completed' };
-  }
-
-  /** How a file Chrome didn't save ends the export. */
-  private async unsaved(
-    ctx: JobContext,
-    outcome: Exclude<SaveOutcome, { kind: 'saved' }>,
-  ): Promise<JobOutcome> {
-    if (outcome.kind === 'cancelled') return { state: 'failed', reason: 'nothing-saved' };
-    logDiagnostic({ area: 'jobs', code: 'export.download-failed', detail: outcome.reason });
-    if (outcome.reason === 'FILE_NO_SPACE') await ctx.pause('disk-full');
-    return { state: 'failed', reason: 'download-failed' };
   }
 
   private checkpoint(

@@ -1,5 +1,5 @@
 // The app and theme list the panel uses (SRS F15, F3): the copy shipped in the package, seeded
-// into IndexedDB at start-up (docs/DESIGN.md §4.6 step 2). Updates come in M3.
+// into IndexedDB at start-up (docs/DESIGN.md §4.6 step 2), or a newer signed update (updates.ts).
 import bundledFile from '../../data/fingerprints.json';
 import { EMPTY_LIST, readFingerprintList, type FingerprintList } from '../core/fingerprints/list';
 import { seedFingerprints } from '../db/fingerprints';

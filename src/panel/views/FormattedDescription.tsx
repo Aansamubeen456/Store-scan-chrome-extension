@@ -48,15 +48,36 @@ export function FormattedDescription({ html, origin }: { html: string; origin: s
     if (frame.current !== null) showInFrame(frame.current, shown);
   }, [shown]);
 
+  // The frame is a Tab stop, to scroll it, but no CSS state of its own says it has focus (SRS B8):
+  // focus going into it takes the panel's own window's focus away. A new document in the frame gives
+  // the window its focus back, so moving on from there shows only as focus on another control.
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    const note = (): void => {
+      setFocused(frame.current !== null && document.activeElement === frame.current);
+    };
+    const events = ['blur', 'focus', 'focusin'] as const;
+    for (const event of events) window.addEventListener(event, note);
+    return () => {
+      for (const event of events) window.removeEventListener(event, note);
+    };
+  }, []);
+
+  // The first document can arrive after the focus did, and drops it to nowhere without any event.
+  const keepFocus = (): void => {
+    if (focused && document.activeElement === document.body) frame.current?.focus();
+  };
+
   return (
     <>
       <p className="panel__muted">{D.formattedNote(clean.blocked)}</p>
       <iframe
         ref={frame}
-        className="browse__frame"
+        className={focused ? 'browse__frame browse__frame--focused' : 'browse__frame'}
         sandbox=""
         referrerPolicy="no-referrer"
         title={D.formattedFrame}
+        onLoad={keepFocus}
       />
     </>
   );

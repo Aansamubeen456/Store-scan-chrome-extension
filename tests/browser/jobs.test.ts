@@ -15,6 +15,7 @@ import { clampSettings } from '../../src/core/settings/schema';
 import { addJob, getJob, JobNotRunning } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
 import { DB_NAME } from '../../src/db/schema';
+import { attachDiagnosticsWriter } from '../../src/platform/diagnostics';
 import { RESUME_WINDOW_MS } from '../../src/shared/limits';
 
 let db: StoreScanDb;
@@ -36,6 +37,8 @@ afterEach(async () => {
   for (const engine of engines.splice(0)) engine.close();
   for (const lock of held.splice(0)) lock.release();
   db.close();
+  // Whatever a job did, no lock may outlive it: a forgotten one would block its store.
+  await expect.poll(async () => [...(await heldLockNames())]).toEqual([]);
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.deleteDatabase(DB_NAME);
     request.onsuccess = () => resolve();
@@ -322,19 +325,159 @@ describe('running, pausing and resuming (DESIGN §5.3, §5.6, §5.7)', () => {
   });
 });
 
-describe('start-up step 3 (DESIGN §4.6, §5.2)', () => {
-  function stored(fields: Partial<JobRecord>): JobRecord {
-    return {
-      ...newJob({
-        id: crypto.randomUUID(),
-        ...catalogOf('one'),
-        extensionVersion: '0.0.1',
-        now: 0,
-      }),
-      ...fields,
-    };
-  }
+function stored(fields: Partial<JobRecord>): JobRecord {
+  return {
+    ...newJob({
+      id: crypto.randomUUID(),
+      ...catalogOf('one'),
+      extensionVersion: '0.0.1',
+      now: 0,
+    }),
+    ...fields,
+  };
+}
 
+describe('jobs that can’t start (DESIGN §5.6, §5.7)', () => {
+  const never: JobRun = () => Promise.reject(new Error('must not run'));
+
+  it('[D37] one that is gone or over isn’t started; one from a newer version is left as it is', async () => {
+    const runner = engine();
+    expect(await runner.resume('gone', never)).toEqual({ kind: 'not-startable' });
+    const over = stored({ state: 'completed' });
+    const newer = stored({ state: 'paused', cursor: { v: CURSOR_VERSIONS.catalog + 1 } });
+    for (const job of [over, newer]) await addJob(db, job);
+    expect(await runner.resume(over.id, never)).toEqual({ kind: 'not-startable' });
+    expect(await runner.resume(newer.id, never)).toEqual({ kind: 'newer-version' });
+    expect(await getJob(db, newer.id)).toEqual(newer);
+  });
+
+  it('[D37] [D70] one past its window, or in an older format, ends when it is resumed', async () => {
+    const runner = new JobEngine({
+      db,
+      extensionVersion: '0.0.1',
+      now: () => RESUME_WINDOW_MS + 1,
+      channel: null,
+    });
+    engines.push(runner);
+    const cursor = { v: CURSOR_VERSIONS.catalog };
+    const late = stored({ state: 'paused', checkpointAt: 0, cursor });
+    const older = stored({ state: 'paused', checkpointAt: RESUME_WINDOW_MS, cursor: { v: 0 } });
+    for (const job of [late, older]) await addJob(db, job);
+    const ended = { state: 'completed_with_gaps' };
+    expect(await runner.resume(late.id, never)).toEqual({
+      kind: 'ended',
+      reason: 'not-resumed-in-time',
+    });
+    expect(await runner.resume(older.id, never)).toEqual({
+      kind: 'ended',
+      reason: 'older-version',
+    });
+    expect(await getJob(db, late.id)).toMatchObject(ended);
+    expect(await getJob(db, older.id)).toMatchObject(ended);
+  });
+
+  it('[D36] one another window holds waits for it', async () => {
+    const job = stored({ state: 'paused' });
+    await addJob(db, job);
+    const other = await tryHold(`job:${job.id}`);
+    if (other === null) throw new Error('lock taken');
+    held.push(other);
+    expect(await engine().resume(job.id, never)).toEqual({ kind: 'queued', blockedBy: 'job' });
+  });
+
+  it('[D37] cancelled in the moment its locks are taken: it isn’t started, and holds nothing', async () => {
+    const gated = gatedLocks('heavy:one');
+    const panel = new JobEngine({ db, extensionVersion: '0.0.1', locks: gated.locks });
+    engines.push(panel);
+    const job = stored({ state: 'paused' });
+    await addJob(db, job);
+    const arrived = gated.close();
+    const resuming = panel.resume(job.id, never);
+    await arrived;
+    await engine().cancel(job.id);
+    gated.open();
+    expect(await resuming).toEqual({ kind: 'not-startable' });
+    expect(await stateOf(job.id)).toBe('cancelled');
+    await expect.poll(async () => (await heldLockNames()).has('heavy:one')).toBe(false);
+  });
+
+  it('[D34] [D37] a start that can’t be saved gives its locks back', async () => {
+    const gated = gatedLocks('heavy:one');
+    const panel = new JobEngine({ db, extensionVersion: '0.0.1', locks: gated.locks });
+    engines.push(panel);
+    const job = stored({ state: 'paused' });
+    await addJob(db, job);
+    const arrived = gated.close();
+    const resuming = panel.resume(job.id, never);
+    await arrived;
+    db.close();
+    gated.open();
+    await expect(resuming).rejects.toThrow();
+    expect(await heldLockNames()).toEqual(new Set());
+  });
+
+  it('[D34] a job cancelled while it waits never starts', async () => {
+    const one = gatedRun();
+    const runner = engine();
+    const first = await runner.start(catalogOf('one'), one.run);
+    const second = await runner.start(catalogOf('one'), never);
+    expect(second.result.kind).toBe('queued');
+    expect(await runner.cancel(second.job.id)).toBe(true);
+    one.finish();
+    await expect.poll(() => stateOf(first.job.id)).toBe('completed');
+    expect(await stateOf(second.job.id)).toBe('cancelled');
+    expect(await runner.cancel(second.job.id)).toBe(false);
+  });
+});
+
+describe('what a panel hears of its jobs (DESIGN §5.7)', () => {
+  it('[D34] every change, in any window, until it stops listening', async () => {
+    const here = engine();
+    let changes = 0;
+    const stop = here.follow(() => {
+      changes += 1;
+    });
+    const { run, finish } = gatedRun();
+    const { job } = await engine().start(catalogOf('one'), run);
+    await expect.poll(() => changes).toBeGreaterThan(0);
+    expect(here.isRunningHere(job.id)).toBe(false);
+    stop();
+    const heard = changes;
+    finish();
+    await expect.poll(() => stateOf(job.id)).toBe('completed');
+    expect(changes).toBe(heard);
+  });
+
+  it('[D37] deleted under it in another window, a running job stops', async () => {
+    const { run, contexts, finish } = gatedRun();
+    const { job } = await engine().start(catalogOf('one'), run);
+    await expect.poll(() => contexts.length).toBe(1);
+    await db.delete('jobs', job.id);
+    const otherWindow = new BroadcastChannel(JOBS_CHANNEL);
+    otherWindow.postMessage('changed');
+    await expect.poll(() => contexts[0]?.signal.reason as unknown).toBe('data-deleted');
+    otherWindow.close();
+    finish();
+  });
+
+  it('[D42] the database closing under a job is noted; its locks are given back', async () => {
+    const noted: string[] = [];
+    attachDiagnosticsWriter((entry) => {
+      noted.push(entry.code);
+      return Promise.resolve();
+    }, true);
+    const { run, finish, contexts } = gatedRun();
+    const { job } = await engine().start(catalogOf('one'), run);
+    await expect.poll(async () => (await getJob(db, job.id))?.checkpointAt).toBeDefined();
+    expect(contexts).toHaveLength(1);
+    db.close();
+    finish();
+    await expect.poll(() => noted).toEqual(['jobs.finish-failed']);
+    await expect.poll(async () => (await heldLockNames()).has(`job:${job.id}`)).toBe(false);
+  });
+});
+
+describe('start-up step 3 (DESIGN §4.6, §5.2)', () => {
   it('[D36] [D37] pauses a running job nobody holds; leaves one another window runs', async () => {
     const orphan = stored({ state: 'running', startedAt: 0 });
     const elsewhere = stored({ state: 'running', startedAt: 0 });

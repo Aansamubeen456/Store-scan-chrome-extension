@@ -219,6 +219,8 @@ export interface CatalogReport {
   emptyButReported: boolean;
   /** Fallbacks: products that couldn't be read, one by one (`.js`) or listed as null (GraphQL). */
   failedProducts?: number;
+  /** The sitemap: product files that couldn't be read, so nobody knows how many products are missing. */
+  failedFiles?: number;
   /** GraphQL: products priced in another currency than the load's, left out (§6.3). */
   otherCurrency?: number;
   /** GraphQL: products with more variants than could be read (F5-FB). */
@@ -253,6 +255,7 @@ export function isComplete(report: CatalogReport): boolean {
     report.variantsMayBeCut.length === 0 &&
     !report.emptyButReported &&
     (report.failedProducts ?? 0) === 0 &&
+    (report.failedFiles ?? 0) === 0 &&
     (report.otherCurrency ?? 0) === 0 &&
     (report.variantsUnread?.length ?? 0) === 0
   );

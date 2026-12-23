@@ -149,6 +149,7 @@ row 4/10. Results: `docs/qa/m2-fallback-live.md`.
   returns the file as uploaded. Not needed by spikes 8–14; due before M4.
 - **Checked in the matrix, not spikes (SRS B13):** Buy Button script address (the documented
   address is recorded; a site that embeds it is still needed, row 11), theme role names,
-  pixel-frame address pattern, thumbnail size option, CDN size suffixes — recorded when M1 and M4
+  pixel-frame address pattern (found 2026-12-23: SRS F4 signal 6, `docs/qa/m3-apps-live.md`),
+  thumbnail size option, CDN size suffixes — recorded when M1 and M4
   need them.
 - **Password and challenge page markers** (DESIGN §5.4) — need rows 6 and 8.

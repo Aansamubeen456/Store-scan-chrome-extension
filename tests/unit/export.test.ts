@@ -355,7 +355,12 @@ const input: ExportReportInput = {
   files: ['shop.example_all_PKR_2026-12-22-1430.csv'],
   format: 'analysis-csv',
   separator: 'comma',
-  importSettings: { csvHeaders: 'legacy', csvStatus: 'draft', targetCurrency: '' },
+  importSettings: {
+    csvHeaders: 'legacy',
+    csvStatus: 'draft',
+    collectionColumn: 'none',
+    targetCurrency: '',
+  },
   scope: 'all',
   planned: 2,
   counts: { ...noCounts, products: 2, variants: 5, images: 3 },

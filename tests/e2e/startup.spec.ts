@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test as plain, type Page } from '@playwright/test';
 import { launchExtension, pageUrl, serviceWorkerOf, test } from './extension';
-import { QUIET_CHROMIUM, networkAddresses } from './netlog';
+import { QUIET_CHROMIUM, networkAddresses, quietProfile } from './netlog';
 
 const S1 = 'Click the Store Scan icon to connect this page.';
 
@@ -197,7 +197,11 @@ plain(
   // eslint-disable-next-line no-empty-pattern -- Playwright test functions take an object pattern.
   async ({}, testInfo) => {
     const netLog = testInfo.outputPath('netlog.json');
-    const context = await launchExtension([`--log-net-log=${netLog}`, ...QUIET_CHROMIUM]);
+    const context = await launchExtension(
+      [`--log-net-log=${netLog}`, ...QUIET_CHROMIUM],
+      undefined,
+      quietProfile(testInfo.outputPath('profile')),
+    );
     try {
       const serviceWorker = await serviceWorkerOf(context);
       const extensionId = new URL(serviceWorker.url()).host;

@@ -499,6 +499,7 @@ export function fallbackReport(scope: CatalogScope, cursor: FallbackCursor): Cat
     report.variantsUnread = cursor.variantsUnread;
   } else {
     report.listed = cursor.listed;
+    report.failedFiles = cursor.failedFiles;
   }
   return report;
 }

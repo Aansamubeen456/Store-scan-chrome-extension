@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.29 · **Date:** 2026-12-22 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.41 · **Date:** 2026-12-23 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -23,7 +23,16 @@ F found while building barcode and weight enrichment (R286–R290); v1.27 applie
 found while building the analysis CSV and JSON exports (R291–R296); v1.28 applies what M2 slice G2
 found while building the Shopify import CSV, whose format was provisional (R297–R303); v1.29 locks
 that format to a real export of Shopify's admin (R304–R307) and keeps the columns public data can't
-fill, blank (R308).
+fill, blank (R308); v1.30 applies what M2 slice G3 found while building the collections list export
+(R309–R312); v1.31 applies what M2 slice G4 found while building the Shopify CSV's "Collection"
+column (R313–R316); v1.32 names the source store of M2's round trip (R317);
+v1.33 makes a sitemap file that couldn't be read a named gap (R318); v1.34 applies what M3 slice A
+found while building app detection (R319–R324); v1.35 applies its check on live stores
+(R325–R327); v1.36 applies what M3 slice B found while building app-list updates (R328–R332);
+v1.37 names the account that hosts the list (R333), and v1.38 the repository (R334); v1.39 says what
+an entry's address may rest on (R335–R336); v1.40 applies what M3 slice C found while building the
+pixel frames and the store's other pages (R337–R341); v1.41 applies what M3 slice D found while
+building the apps in history and the "Unrecognised" file (R342–R347).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -31,7 +40,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -168,8 +177,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Trigger:** extension installed / updated.
 - **Steps:** on install open a local welcome page (no external URL) with the usage notice (B1), a
   3-step how-to, and the opt-in question for app-list updates (F15; no answer = off). The
-  question names the host the update comes from, so it arrives with F15 in M3; until then there
-  are no updates to opt in to and the setting stays off (R221). Default
+  question names the host the update comes from, so it is asked only by a version that has an
+  update address; without one there is nothing to opt in to and the setting stays off (R221, R328). Default
   settings apply until changed; the bundled app list is stored, and any IndexedDB upgrade runs,
   the first time the panel opens (R174).
 - **Edge cases:** update with a new IndexedDB schema → run versioned migration; on failure keep old
@@ -321,8 +330,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   1b. The browser's list of resources the page has loaded (Resource Timing). It keeps scripts
      that were loaded and then removed from the page, which a DOM snapshot misses.
   2. Theme app extension assets: `cdn.shopify.com/extensions/<uuid>/<handle-or-version>/assets/<file>`
-     (community-reported). The middle segment changes on every app deploy → match on the **uuid**
-     and the file names, not the version. Shopify now also serves assets from the store's own
+     (community-reported). The uuid is new for **every uploaded version** (Shopify staff,
+     2025-08-26), and the middle segment is usually the extension's handle and a number, sometimes
+     only a version or a name its developer chose → match on the **handle without its number**, or
+     on a **file name**, never on the uuid (R319). Shopify now also serves assets from the store's own
      `/cdn/…` path; whether extensions use it is unknown → match both forms.
   3. Inline ScriptTag loader list: `asyncLoad` / `var urls=[…]` injected via `content_for_header`
      (URLs carry `?shop=`). It can still list **uninstalled** apps → an asyncLoad-only match is
@@ -331,12 +342,26 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      It never reads their values — page objects are untrusted (same rule as F2, R22).
   5. DOM markers (selectors, meta tags, custom elements).
   6. Shopify's sandboxed pixel frames (Customer events / Web Pixels): apps' tracking pixels run in
-     sandboxed iframes, invisible to signals 1–5. We read the iframe addresses and list them as
-     "App pixel" evidence. Exact address pattern to confirm in the store matrix.
+     sandboxed iframes, invisible to signals 1–5. We read their addresses and list them as
+     "App pixel" evidence: `/web-pixels@<hash>/` on the store's own host, with `web-pixel-<id>` for
+     an app's, `custom/web-pixel-<id>` for one the merchant wrote, and `web-pixel-shopify-…` for
+     Shopify's own, which isn't listed (R325). An id doesn't say which app it is, so a pixel always
+     stands under "Unrecognised", as "App pixel" or "Custom pixel", once per id, and the panel says
+     why. Its address is shown without what follows the id: that repeats the page the user is on
+     (R337).
   7. Static HTML of up to 3 other pages (home if not already open, one product page, one
      collection page) — apps often load only on product pages. The product and collection URLs
-     come from links on the current page, else from the sitemap, so **app detection never waits
-     for a catalog load** (F5). These fetches use the polite limiter (F5) and the prefix of the
+     come from links on the current page, then from the pages already read, else from the sitemap
+     (its first product), so **app detection never waits for a catalog load** (F5). A collection no
+     link leads to is `/collections/all`, which every online store has; on a headless store none is
+     guessed (R339).
+     They are read **only when the user presses "Look at other pages too"** (R338): opening the
+     panel on a store asks it for nothing but `/meta.json`, and "Scan again" reads the open page
+     only. The button's line says what it asks the store for. Pages are read one at a time and kept,
+     per store and market prefix, while the panel is open: another page of the store shows what was
+     read (P4), and pressing again asks only for what is missing. A store that answers with a
+     password page, a challenge, a block or a long wait isn't asked for the rest. The panel names each page read and, for one that wasn't, the reason (P2); evidence
+     seen on another page says which (R340). These fetches use the polite limiter (F5) and the prefix of the
      page the user is viewing (`Shopify.routes.root`): stores redirect other markets' pages to the
      visitor's own (spikes 8–14: 6 of 12 product pages; none under the visitor's own prefix, one
      store tried `[confirm in M3]`). A page that still redirects is listed as not read, never
@@ -345,8 +370,18 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Timing:** first pass when the panel connects; an automatic **second pass after 10 s** (apps
   that load late: on idle, scroll or click); a manual **"Scan again"** button any time.
 - **Matching:** fingerprint DB entries {app name, category, maker, Shopify App Store URL, patterns
-  per signal type}. Confidence: **High** (≥2 signal types), **Medium** (1 strong signal), **Low**
-  (1 weak). Each detected app shows its evidence ("matched script static.klaviyo.com/…").
+  per signal type}. Confidence: **High** (≥2 signal types), **Medium** (1 strong signal: an address
+  or an app extension file), **Low** (1 weak: only a global name or a DOM marker, which a removed
+  app can leave behind). A script on the page and the same script in Shopify's `asyncLoad` list are
+  one signal, not two: Shopify loads whatever is listed, removed apps included (R320). Each detected
+  app shows its evidence ("Script or file: static.klaviyo.com/…") — not "loaded", since a consent
+  tool can hold a script back while it is on the page (R321).
+- **An entry in our list** rests on facts read at their source — the app's Shopify App Store page and
+  the maker's own documentation — with the day they were read. An address may also rest on the
+  maker's own script file, or on a live store that loads it from the maker's own domain or from an
+  app extension with the app's name (R335). An app with a fact we couldn't read stays out: its files
+  still show under "Unrecognised", which is true, where a guess might not be (R322). A maker's
+  general library is listed as that library, never as the maker's Shopify app.
 - **Shopify's own apps** (e.g. Shopify Inbox, Shopify Forms, Search & Discovery) are labelled
   "by Shopify" so they are not read as third-party apps.
 - **Also detected:** tracking pixels (Meta, TikTok, GA4, Pinterest…), page builders, review apps,
@@ -354,15 +389,29 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Unknown:** unmatched theme app extension handles, pixel frames and third-party script domains
   are listed as "Unrecognised" with evidence. The user can **export them to a file** and send it
   to us to grow the DB. Nothing is ever sent automatically (P3).
+  - **What the file holds** (R345): each extension and script host with one address and
+    the kind of page that showed it, the app list's version, Store Scan's version and the time.
+    Pixels are only counted: their numbers belong to the store and name no app (R325).
+  - **What it doesn't hold:** the store's hosts and the words of its name, wherever an address or a
+    handle has them, nor the page's address. An address may still tell something about the store
+    that we can't recognise, so the panel says to look through the file before sending it.
 - **Headless stores (S4):** headless storefronts don't use theme app extensions, so results are
   labelled "Limited: headless store".
 - **Edge cases:** consent banners hold back scripts → we **never accept a banner for the user**;
   show "Some apps may load only after you accept cookies" and rescan after they do; apps removed but
-  leftover code → Low confidence; huge pages → cap scanned resources at 2,000 and say so; regex
-  patterns from DB time-boxed and length-capped (ReDoS guard).
+  leftover code → Low confidence; huge pages → cap scanned resources at 2,000 and say so; patterns in
+  the DB are plain text compared piece by piece, never regular expressions, so none can hang the
+  panel (R323); a page that can't be read again → the earlier result stays, with its time.
 - **Change tracking:** each result is saved with its confidence and evidence. F13 reports "app
   added / removed" only for High and Medium matches, so weak matches never raise false alerts.
   The raw signals are saved too, so two visits can be re-matched with the same app list (F15).
+  They are kept **page by page**, since pages of one store show different apps: each with its kind,
+  how it was read (the open page or another page's HTML), when, and which names it was asked for —
+  a later list looks for names this one didn't, and a name never asked for isn't a missing one
+  (R342).
+  - **Left out:** the store's own files, except app extensions and pixels; the page's address when
+    it isn't a home, product or collection page, because an account or order page is the visitor's
+    (R344).
 - **Seed data for the DB:** `feracommerce/shopify_app_detector` (Apache-2.0, ~300 apps) — usable
   with attribution. Wappalyzer forks (`enthec/webappanalyzer`, `HTTPArchive/wappalyzer`) are
   **GPL-3.0** → learn from their approach, do not copy their data (or the extension becomes GPL).
@@ -520,8 +569,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   labelled with a currency that wasn't confirmed for the same request mode. A password or
   challenge page never produces "0 products". A fallback's report also counts the products that
   couldn't be read, those left out for another currency and those whose variants couldn't all be
-  read, and (b) gives the number the sitemap lists; the load is complete only when the first
-  three are zero. A product too large for the Storefront API even alone stops (a) there, and
+  read, and (b) gives the number the sitemap lists and how many of its product files couldn't be
+  read (R318); the load is complete only when all of these but the listed number are zero. A product too large for the Storefront API even alone stops (a) there, and
   says so (R264).
 
 ### F6 — Collections and collection membership
@@ -555,14 +604,43 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      to its end is a gap, named in the report.
 - **Collections export (CSV / JSON):** handle, title, description (plain text), image URL,
   product count (store-reported), products loaded, and how the collection was found. Needed for
-  migrations; not part of Shopify's product CSV.
+  migrations; not part of Shopify's product CSV. It writes the whole latest list, one row per
+  collection in the store's order (F8 format 4). The JSON also has the id, the image's alt text and
+  the published date.
+  - **"Products loaded"** is what Store Scan really read of a collection, in its own load (step 2)
+    or in the latest product → collections run (step 4), under the list's own market prefix. A
+    reading of every page beats one with pages missing; otherwise the latest counts. The file says
+    beside it whether that was every product and when. A collection never loaded is **blank, not 0**
+    (R309).
+  - **The report** names each collection whose store count differs from a full reading, and each not
+    read in full (R310).
+  - The dialog and the report say that the file can't tell which collections are automated, and that
+    Shopify can't import it (R312).
 - **Migration warnings (shown in the export dialog):**
   - **Automated (smart) collections can't be copied.** Their rules aren't public, and Shopify's
     CSV import creates **manual** collections — a migrated "Sale" collection would stop updating
     itself.
   - **"Collection" CSV column:** it holds one collection per product, and filling it creates
-    collections in the target store. **Default: none.** Other choices: "first found", or "most
-    specific" = the smallest collection by product count, ties broken alphabetically.
+    collections in the target store. **Default: none**, and then the file has no such column. Other
+    choices: "first found" = the first in the store's list, or "most specific" = the smallest
+    collection by product count, ties broken alphabetically.
+    - **It needs step 4's run**, finished, under the products' own market prefix (P8): without one
+      the dialog says so and can't export with a rule chosen. A run that didn't read every
+      collection in full needs "Export anyway" (R315).
+    - **Product count** means the products the run found in it, not the store's own count (a hint
+      only). A collection not read to its end takes the larger of the two, so that it isn't chosen
+      for what is missing (R314).
+    - **In the file:** the last column, headed `Collection` with both sets of names; the
+      collection's name exactly as the store gives it, on the product's first row. A product in no
+      collection is blank, and a collection without a name is never chosen (R316).
+    - **The dialog says what an import does** (Shopify's help page, read 2026-12-22, R313): it
+      creates collections that don't exist, without conditions. When it overwrites a product, a name
+      here **takes the product out of every other collection it was added to by hand**; a blank
+      changes nothing. It refuses the product when the name belongs to certain collections, such as
+      one with several product sources.
+    - **The report** says when the collections were read and how completely, names each collection
+      used with its number of products and each product without one, and names shared by several
+      collections, which an import makes into one (R316).
 - **Translated stores:** under a language prefix (e.g. `/fr/`), product and collection titles are
   translated and handles never are (spike 14, R214). Every dataset is labelled with its
   language (P8); for migrations we recommend scanning the default-language root, and F8 shows the
@@ -663,7 +741,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      the user made from Shopify's admin. Left out: that store's own metafield and market columns, and
      columns nothing public fills and that weren't planned (linked options, unit price, packed size).
      Two spellings differ on purpose (R306): SKUs and barcodes have no apostrophe, weights are whole
-     grams.
+     grams. The optional "Collection" column (F6) is added last: Shopify imports it but never
+     exports it, so the real export doesn't have it (R316).
      **Rows:** what describes the product (title, description, vendor, type, tags, published, option
      names, status) is on its first row only, as in Shopify's template (R299). Inventory policy is
      `deny` and fulfilment service `manual` on every variant row (R298). Weight and its unit are
@@ -683,7 +762,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   3. **JSON** (normalized catalog with a metadata header: store, scan times, request mode,
      currency status, language). Every product as Store Scan holds it, with its source, when it
      was read and what enrichment filled.
-  4. **Collections list** (CSV / JSON, defined in F6).
+  4. **Collections list** (CSV / JSON, defined in F6): the analysis CSV's writing rules and separator
+     setting. It holds no prices, so its name and its gate leave the currency out: only a list with
+     something missing needs "Export anyway" (R311).
   5. XLSX — v1.1.
 - **Large exports:** every format is built in a Web Worker, streamed from IndexedDB in chunks,
   never holding the whole catalog in memory (a 25,000-product export can pass 100 MB).
@@ -702,7 +783,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - The migration warnings are shown for this format only: the other files can't be imported (R303).
 - **Gate on incomplete data:** if the catalog finished with gaps or the currency isn't confirmed,
   **every format** needs an explicit **"Export anyway"** (R292), and the affected products are
-  listed in `report.txt`.
+  listed in `report.txt`. So does a "Collection" column filled from collections not all read in full
+  (R315).
 - **An export that is cancelled or fails** while its one file is being built saves nothing, and
   starts again from the beginning. Asked for products that are no longer saved, it writes the
   rest, ends "completed with gaps" and the report says how many (R295).
@@ -1079,9 +1161,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     again", or the first check of a store in this panel; moving around a store whose check is
     kept (F1 step 2c) is not a new visit. A visit that finds the same profile as the store's
     newest one adds no snapshot: that snapshot's `lastSeenAt` moves instead, and "as of" shows it
-    (R236). Theme and app changes come from these; before comparing, both
-    visits are re-matched with the same app list, so an app-list update never shows as a store
-    change (F15).
+    (R236). **Its apps count too** (R343): when a page shows other High or Medium apps than it did
+    on an earlier visit, that snapshot ends where it was last seen before, and this visit starts a
+    new one with the same profile. Only the same page is compared, read the same way, with the list
+    in use and for the names both were asked for; an app counts as gone
+    only if the newer reading was whole, and as added only if the earlier one was: past its second
+    look (F4) and not cut short. One snapshot holds at most 10 pages.
+    Theme and app changes come from these; before comparing, both visits are re-matched with the
+    same app list, so an app-list update never shows as a store change (F15).
   - **Catalog snapshot** — saved when a catalog load (F5) finishes, never automatically started
     (it costs requests). A single-collection load (F6) is a **collection snapshot**, compared only
     with the same collection.
@@ -1224,13 +1311,16 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Updates are off until the user opts in.** The welcome page (F0) asks: "Allow app-list updates?
   One small file at most once a week, from <host>, with no identifiers." No answer = off. This
   keeps F0's rule that a fresh install makes zero network requests. Changeable in Settings (F14).
-- **Where the file comes from:** a static HTTPS host — **GitHub Pages** (DESIGN.md D8; which
-  account is decided at M3). The URL is **fixed in the
+- **Where the file comes from:** a static HTTPS host — **GitHub Pages** (DESIGN.md D8), at
+  `https://aansamubeen456.github.io/Store-scan-chrome-extension/` (R333, R334). The URL is **fixed in the
   extension package** — the file can't change it — and **redirects to another host are not
   followed**. The privacy statement (F14 About) names the host and says it sees the user's IP
-  address and the time of each check.
+  address, the time of each check, and that Store Scan asked: Chrome adds the extension's own
+  address to the request, the same for every user (R329). The question says so too.
 - **When it checks:** only when the panel opens **and** the last check was more than 7 days ago,
-  plus a **"Check now"** button — so no `alarms` permission is needed (B9). Requests carry no
+  plus a **"Check now"** button, shown while updates are on — so no `alarms` permission is needed
+  (B9). The 7 days count from the start of a check that sent a request, however it ended; while
+  offline nothing is sent or counted (R330). Requests carry no
   cookies, no referrer, no query string, and no stored cache tags (`cache: "no-store"`), so nothing
   can tell two checks from the same user apart. A tiny version file is fetched first; the full
   file only if it is newer.
@@ -1242,13 +1332,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Version rules:** a file **older than the copy we already have is rejected** (stops an attacker
   re-serving an old, genuinely signed file); the file states the extension versions it works
   with, and an incompatible file is ignored. In every rejection the last good copy stays in use.
+  An accepted list is used **from the next time a panel opens** (R331).
 - **Content limits (checked after the signature):** schema check; caps on number of entries, text
-  lengths and pattern sizes; regexes length- and time-capped (F4). **Links may only point to
+  lengths and pattern sizes; an entry with nothing to look for rejects the file. **Links may only point to
   `apps.shopify.com` and `themes.shopify.com`**; any other link is dropped. All text is shown as
   plain text (F2 rule).
 - **Web Store rule:** a remote config file is allowed when all logic is in the package; building an
   interpreter for remote commands is not, "even if fetched as data". So the file may only hold
-  names, URLs, literal strings and bounded regexes read by fixed code — **no expression language,
+  names, URLs and literal strings read by fixed code — **no regexes (R323), no expression language,
   no scripts, no selectors that trigger actions**.
 - **An update must not look like a store change:** profile snapshots keep the raw signals they
   found (F13). Before two visits are compared, both are re-matched with the **same** app list, so
@@ -1347,7 +1438,9 @@ bytes, width, height, sha256, sourceUrl, rewrittenUrl?, ruleId?, jobId, part) ·
 HostGrant(origin, grantedAt, remember) · Collection(id, handle, title, description, image (src, alt), publishedAt, productsCountReported, foundVia: list — menu and sitemap only if D75 is reopened) — its language is its list's (P8), and the products loaded are its collection snapshot's (R272) ·
 Job(id, type, scope, state, progress, cursor, errors[]) · AppMatch(appId, confidence, evidence[]) ·
 Fingerprint(version, publishedAt, compatibleExtensionVersions, signature, source: bundled|updated,
-lastCheck {time, result}, apps[], themes[]) · ProfileSnapshot adds (rawSignals[], fingerprintVersion) ·
+lastCheck {time, result}, apps[], themes[]) · ProfileSnapshot adds (apps: AppMatch[] and,
+per page, its kind, path?, how and when it was read, what it was asked for and its raw signals
+(R342); fingerprintVersion) ·
 Settings(schemaVersion, values — F14 table) ·
 JobSettings (copy pinned at job start, F14) · DiagnosticEntry(time, area, message, storeDomain?) —
 max 1 MB, 7 days.
@@ -1698,6 +1791,45 @@ max 1 MB, 7 days.
 | R306 | The real export writes an apostrophe before SKUs and barcodes of digits only, and weights with decimals. In the 103 variants with a SKU that are also in the store's public data, the SKU is the same without the apostrophe; Shopify's help asks for grams without decimals | F8: SKUs and barcodes exactly as the store has them, no apostrophe (P1); whole grams. |
 | R307 | `Variant Barcodes` holds several barcodes, split by `;`, with an optional `type:` before each | F8: ours is always one, so those signs in a barcode are escaped with a backslash, as Shopify's help describes. |
 | R308 | Columns Store Scan can never fill (cost, SEO, category, tax code, stock tracker) empty a matching product's values on an overwriting import; leaving the columns out should keep them. The warning didn't name tax codes, or barcodes, weights and alt text that weren't loaded | F8: the columns stay, blank (user's choice 2026-12-22, DESIGN D79); the dialog and the report name what such an import would empty. Gift card is blank too, but whether an import changes it isn't known (DESIGN V314). |
+| R309 | M2 slice G3: F6 didn't say what "products loaded" counts: a collection's own load, the product → collections run, or both, nor what a collection never loaded shows | F6 Collections export: both, under the list's market prefix; a full reading first, then the latest; with "all products loaded" and when. Never loaded is blank. |
+| R310 | M2 slice G3: F6's acceptance wants the store's count beside the loaded one "with any gap explained"; in a list that is one per collection | F6 Collections export: the report names the collections whose store count differs, and those not read in full. |
+| R311 | M2 slice G3: F8's file names and gate rest on a currency, and the collections list has no prices | F8 format 4: no currency in the name; the gate asks only when something of the list is missing. |
+| R312 | M2 slice G3: the list is "needed for migrations", but public data doesn't say which collections are automated, and Shopify doesn't import collections from a file | F6 Collections export: the dialog and the report say both. |
+| R313 | M2 slice G4: Shopify's help page says more about the "Collection" column than F6 did: on an overwriting import a name there takes the product out of its other hand-picked collections, a blank changes nothing, and some collections refuse products | F6 Migration warnings: the dialog and the report say so. Read on the page, not yet tried in a store. |
+| R314 | M2 slice G4: "smallest by product count" (R62) didn't say whose count; the store's own is often wrong (R48) | F6: the count found by the product → collections run; for a collection not read to its end, the larger of the two. |
+| R315 | M2 slice G4: the column can't be filled before F6 step 4 has run, and a partial run can pick another collection | F6, F8 gate: no export with a rule and no finished run of the same market; "Export anyway" for a partial one. |
+| R316 | M2 slice G4: where the column goes, and what it holds for products in no collection, nameless collections and shared names | F6, F8 format 1: last, on the first row; blank; never chosen; named in the report. |
+| R317 | M2 acceptance check: R248 left the round trip's source store open | Shopify's own Dawn demo store (matrix row 1): public, small, and used by M2's earlier live checks. Three of its products go into our development store and are deleted afterwards (`docs/qa/m2-acceptance.md`). |
+| R318 | The tests for the coverage limit: F5 didn't say what a sitemap product file that can't be read means for the report, and such a load was shown as complete | F5 acceptance: counted, named and never "complete" — how many products the file listed can't be known. |
+| R319 | M3 slice A, looking up how Shopify addresses extension files: F4 matched on the uuid, but Shopify staff say every uploaded version gets a new one (community.shopify.dev, 2025-08-26; confirmed in Shopify/cli issue 4567) | F4 signal 2: the handle without its number, or a file name. A uuid in the list is refused. |
+| R320 | M3 slice A: "≥2 signal types" would have made an app High from one script seen twice — on the page and in Shopify's own list of app scripts | F4 matching: they count once; which signals are strong and which weak is written down. |
+| R321 | M3 slice A: "loaded" can be untrue — a consent tool keeps a script on the page without loading it | F4 matching: the evidence says "Script or file". |
+| R322 | M3 slice A: what an entry in the app list may rest on wasn't said (F3's themes had a rule) | F4: facts read at their source, with the day. 17 entries so far; TikTok's pixel, Shopify Inbox, Privy and PageFly wait for a source or a store that shows them. The "top 50" of M3 is still to come. |
+| R323 | M3 slice A: F4 and F15 allowed bounded regexes in the app list, which need a worker and a watchdog | F4, F15: plain text only (DESIGN D80). Regexes stay for the user's own URL rules (F10). |
+| R324 | M3 slice A builds signals 1–5 and the two looks | Still to come in M3: pixel frames (signal 6, once a store shows their address), other pages (signal 7), exporting "Unrecognised", saving the raw signals, and F15's updates. The panel says its result is from this page only. |
+| R325 | Live check of M3 slice A (2026-12-23): the pixel frames' address pattern was open | F4 signal 6: the pattern, seen on five stores. |
+| R326 | The same check: TikTok's pixel, left out by R322 for want of a source, is loaded by several stores | It is in the list; so are second addresses of six apps, seen beside the first. 18 entries, 10 of them confirmed on a live store. |
+| R327 | The same check: on two of six stores a reviews app loaded only on the product page | Nothing changes: it confirms that signal 7 (other pages) is needed. Until it is built the panel says its result is from this page only. |
+| R328 | M3 slice B: which GitHub account hosts the list isn't decided | F0, F15: a version without an address or a key asks no question, offers no check and makes no request; the panel says updates aren't set up. |
+| R329 | The same slice: Chrome adds `Origin: chrome-extension://<id>` to the request | F15, F0: the host also sees that Store Scan asked. The id is the same for everyone, so it names no user; the question says it. |
+| R330 | The same slice: "at most once a week" didn't say whether a failed check counts | F15: it does, from the start of the check, so an unreachable host isn't asked at every opening. Offline nothing is sent, so nothing counts. "Check now" doesn't wait. |
+| R331 | The same slice: when an accepted list takes effect | F15: from the next opening, so a page's result never changes halfway. The panel says which version is in use until then. |
+| R332 | The same slice: F15's last acceptance item needs F13's comparisons | It is checked in M6, when they exist. The other two are checked now. |
+| R333 | The user chose the account that hosts the app list (2026-12-23) | F15: `Aansamubeen456`; the host the question names is `aansamubeen456.github.io`. Updates stay off until the user has made the signing key (R328). |
+| R334 | The user chose this project's own repository for the list, not a separate one (2026-12-23) | F15: its public site holds the list only, from a branch of its own. The repository, and so the code, has to stay public while any copy uses updates; the user was told so before choosing. |
+| R335 | App list version 3: many makers show their snippet only after signing in, so R322's rule kept real apps out | F4: an address may also rest on the maker's own script file, or on a live store that loads it from the maker's own domain or an extension with the app's name. Names, makers and links still come only from their source. |
+| R336 | The same list | 69 entries, 61 of them met on a live store; every source is in `docs/qa/app-list-v3.md`. They are the apps the check met, not the 50 most used: Shopify Inbox, Privy and PageFly still wait. Kinds without a category of their own (payments, shipping, wishlists) show as "Other". |
+| R337 | M3 slice C builds signal 6 from the addresses seen live (R325) | F4: a pixel is listed once per id, as "App pixel" or "Custom pixel", with a line saying its number doesn't name the app. What follows the id in a frame's address is the page the user is on, so it isn't shown. |
+| R338 | The same slice: F4 didn't say when signal 7 runs. The user decided it on 2026-12-23 | F4: only on a button, never by itself (D83). It costs a store three requests, or five when its sitemap is needed; what was read is kept while the panel is open. The panel says its result is from this page only until then, since some apps load only elsewhere (R327). |
+| R339 | The same slice: a page can link to no collection, and D75 left the collections' sitemap unread | F4: `/collections/all`, which Shopify gives every online store. On a headless store the collection page is then listed as not read. |
+| R340 | The same slice: evidence from another page looked like the open page's | F4: each line of evidence seen only on another page names it; the count says "on the pages read" once there is one. This replaces R324's "from this page only", which now shows only while no other page was read. |
+| R341 | The same slice | Still to come in M3 for F4: exporting "Unrecognised" to a file and saving the raw signals with each result. Signals 6 and 7 haven't run on a live store. |
+| R342 | M3 slice D saves the raw app signals: they are one page's, not a store's | F4 "Change tracking", B10: kept page by page, with how and when each was read and which names it was asked for. |
+| R343 | The same slice: F13 adds no snapshot for a visit whose profile is unchanged, so an app added or removed would have overwritten the only record of the earlier state | F13: another set of High or Medium apps on the same page starts a new snapshot; what is compared, and when, is stated there. |
+| R344 | The same slice: a page's address can be the visitor's own (an order, an account), and a pixel's address holds the address of the page it is on | F4: only home, product and collection pages keep theirs; a pixel's is cut after its version (R337). The store's own files are left out: no app list can name them. |
+| R345 | The same slice builds the "Unrecognised" export; F4 didn't say what the file holds | F4 "Unknown": what is in it and what isn't. It is meant to be sent to us, so it doesn't name the store (agreed by the user, D84). |
+| R346 | The same slice: the panel says "send it to us", and there is no address to send it to yet | Open: a support address or page is needed before release. |
+| R347 | The same slice | F4 is complete in M3. Its comparison of two visits, and history's export, come with F13 (M6). Apps that load only after a cookie choice can read as added or removed between two visits; the comparison has to say so. Signals 6 and 7 still haven't run on a live store. |
 
 ## B13. Milestones (after SRS sign-off)
 

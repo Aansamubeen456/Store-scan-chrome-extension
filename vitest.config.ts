@@ -2,11 +2,24 @@ import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 import { UPLOAD_CORE_ALIAS } from './scripts/upload-core.ts';
 
+/** What the coverage limit holds for. */
+const COVERED = ['src/core/shopify', 'src/core/export', 'src/app', 'src/db'];
+
 // Two layers (docs/DESIGN.md §13.1): `unit` in Node (`npm test`), and `browser` in Chromium through
 // Playwright for what only a browser has — IndexedDB, Web Locks, BroadcastChannel
 // (`npm run test:browser`). The browser layer uses the same full Chromium as the end-to-end tests.
 export default defineConfig({
   test: {
+    // The limit of §13.1, over both layers together (`npm run test:coverage`): each area reaches it
+    // by itself, so a well-tested one can't hide another.
+    coverage: {
+      provider: 'v8',
+      include: COVERED.map((area) => `${area}/**/*.ts`),
+      reporter: ['text-summary', 'html', 'json-summary'],
+      thresholds: Object.fromEntries(
+        COVERED.map((area) => [`${area}/**`, { lines: 80, branches: 80 }]),
+      ),
+    },
     projects: [
       {
         test: {

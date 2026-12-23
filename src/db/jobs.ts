@@ -148,11 +148,13 @@ export async function checkpoint<S extends StoreName>(
   now: number,
 ): Promise<JobRecord> {
   const tx = checkpointTx(db, stores);
+  // When `write` gives up (its snapshot is gone, the disk is full) its own error is the one to
+  // report; the rolled back transaction's promise must not become an unhandled one beside it.
+  tx.done.catch(() => undefined);
   const jobs = tx.objectStore('jobs');
   const job = await jobs.get(jobId);
   if (job === undefined || job.state !== 'running') {
     tx.abort();
-    await tx.done.catch(() => undefined);
     throw new JobNotRunning(jobId);
   }
   await write(tx);

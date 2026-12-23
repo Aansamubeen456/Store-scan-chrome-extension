@@ -1,8 +1,10 @@
 // What a load's report says, in words (SRS P2, F5): one list for the panel, the export dialog and
 // the export's own report, so the three never disagree (F8 acceptance).
 import { STRINGS } from '../../shared/strings';
+import { isListComplete, type CollectionsListReport } from './collections';
 import type { EnrichmentReport } from './enrich';
-import { countDiffers, type CatalogReport } from './load';
+import { countDiffers, isComplete, type CatalogReport } from './load';
+import type { MembershipReport } from './membership';
 
 /** What a load's report has to say beyond its count; empty when nothing is missing or odd. */
 export function catalogLines(report: CatalogReport, currency: string | null): string[] {
@@ -11,7 +13,8 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
   if (report.listed !== undefined) lines.push(C.listed(report.listed));
   if (report.emptyButReported && report.reported !== null) {
     lines.push(C.emptyButReported(report.reported));
-  } else if (report.received === 0 && report.stop === 'last-page') {
+  } else if (report.received === 0 && isComplete(report)) {
+    // Only when nothing went missing: a file or product that couldn't be read may have been one.
     lines.push(C.noProducts);
   }
   if (countDiffers(report)) lines.push(C.countDiffers);
@@ -26,6 +29,7 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
   if (report.variantsMayBeCut.length > 0) {
     lines.push(C.variantsCut(report.variantsMayBeCut.length));
   }
+  if ((report.failedFiles ?? 0) > 0) lines.push(C.failedFiles(report.failedFiles ?? 0));
   if ((report.failedProducts ?? 0) > 0) lines.push(C.failedProducts(report.failedProducts ?? 0));
   if ((report.otherCurrency ?? 0) > 0) {
     lines.push(C.otherCurrency(report.otherCurrency ?? 0, currency));
@@ -43,6 +47,43 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
     0,
   );
   if (warnings > 0) lines.push(C.warnings(warnings));
+  return lines;
+}
+
+/** What a collection list's report has to say beyond its count (F6 step 1). */
+export function listLines(report: CollectionsListReport): string[] {
+  const C = STRINGS.collections;
+  const lines: string[] = [];
+  if (report.received === 0 && report.stop === 'last-page') lines.push(C.none);
+  if (isListComplete(report) && report.reported !== null && report.reported !== report.received) {
+    lines.push(C.countDiffers);
+  }
+  if (report.stop === 'ignored-paging') {
+    lines.push(C.stop['ignored-paging'](report.received));
+  } else if (report.stop !== null && report.stop !== 'last-page') {
+    const line = C.stop[report.stop];
+    if (line !== '') lines.push(line);
+  }
+  if (report.failedPages.length > 0) {
+    lines.push(STRINGS.catalog.failedPages(report.failedPages.map((failed) => failed.page)));
+  }
+  const warnings = Object.values(report.warnings).reduce((sum, n) => sum + (n ?? 0), 0);
+  if (warnings > 0) lines.push(STRINGS.catalog.warnings(warnings));
+  return lines;
+}
+
+/** What a membership run found (F6 step 4): read, not published, gaps, and why it stopped. */
+export function membershipLines(report: MembershipReport): string[] {
+  const C = STRINGS.collections;
+  const lines: string[] = [];
+  if (report.done) {
+    lines.push(C.membershipRead(report.read, report.collections - report.notPublished));
+  }
+  lines.push(C.membershipMembers(report.members));
+  if (report.notPublished > 0) lines.push(C.membershipNotPublished(report.notPublished));
+  if (report.gaps.length > 0) lines.push(C.membershipGaps(report.gaps.map((gap) => gap.handle)));
+  if (report.notReached > 0) lines.push(C.membershipNotReached(report.notReached));
+  if (report.stop !== null) lines.push(C.membershipStop[report.stop]);
   return lines;
 }
 

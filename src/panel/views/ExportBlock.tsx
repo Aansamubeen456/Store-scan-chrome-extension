@@ -2,6 +2,7 @@
 // what is missing. Incomplete data is exported only with "Export anyway"; the report saved beside
 // the file repeats every warning shown here. Shared by the product list and a loaded collection.
 import { useId, useState } from 'react';
+import { hasCollectionColumn } from '../../app/export';
 import { readSettings, writeSetting } from '../../app/settings';
 import type { ExportFormat } from '../../core/export/build';
 import {
@@ -10,53 +11,22 @@ import {
   importNotes,
   needsExportAnyway,
 } from '../../core/export/notes';
+import type { PlacingRun } from '../../core/export/placing';
 import type { ExportScopeKind } from '../../core/export/report';
 import type { ProductsSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
 import { useExportView, type ExportView } from '../exportView';
+import { useMembershipRun } from '../membership';
 import { useSetting } from '../settings';
 import { whenOf } from './JobRow';
+import { SeparatorSelect, SettingSelect } from './SettingSelect';
 
 const E = STRINGS.export;
 const FORMATS: readonly ExportFormat[] = ['analysis-csv', 'json', 'shopify-csv'];
-const SEPARATORS = ['comma', 'semicolon'] as const;
 const HEADER_SETS = ['legacy', 'current'] as const;
 const STATUSES = ['draft', 'active'] as const;
-
-/** One of a setting's choices, saved as soon as it is made. */
-function SettingSelect<T extends string>({
-  label,
-  value,
-  options,
-  names,
-  onPick,
-}: {
-  label: string;
-  value: T;
-  options: readonly T[];
-  names: Readonly<Record<T, string>>;
-  onPick: (value: T) => Promise<unknown>;
-}) {
-  return (
-    <label className="browse__field">
-      {label}
-      <select
-        value={value}
-        onChange={(event) => {
-          const next = options.find((one) => one === event.target.value);
-          if (next !== undefined) void onPick(next);
-        }}
-      >
-        {options.map((one) => (
-          <option key={one} value={one}>
-            {names[one]}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+const COLLECTION_RULES = ['none', 'firstFound', 'mostSpecific'] as const;
 
 /** The target store's currency: none until it is three letters (F8, F14). */
 function TargetCurrency({ value }: { value: string }) {
@@ -76,6 +46,16 @@ function TargetCurrency({ value }: { value: string }) {
         }}
       />
     </label>
+  );
+}
+
+/** Which run names the collections, or that one is needed first (F6 step 4). */
+function RunLine({ run }: { run: PlacingRun | null | undefined }) {
+  if (run === undefined) return null;
+  return run === null ? (
+    <p>{E.shopify.needsRun}</p>
+  ) : (
+    <p className="panel__muted">{E.shopify.runRead(whenOf(run.finishedAt))}</p>
   );
 }
 
@@ -107,23 +87,31 @@ function ExportForm({
   const [anyway, setAnyway] = useState(false);
   const [starting, setStarting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const separator = useSetting('analysisSeparator');
   const csvHeaders = useSetting('csvHeaders');
   const csvStatus = useSetting('csvStatus');
+  const collectionColumn = useSetting('collectionColumn');
   const targetCurrency = useSetting('targetCurrency');
   const importSettings =
-    format === 'shopify-csv' && csvHeaders !== null && csvStatus !== null && targetCurrency !== null
-      ? { csvHeaders, csvStatus, targetCurrency }
+    format === 'shopify-csv' &&
+    csvHeaders !== null &&
+    csvStatus !== null &&
+    collectionColumn !== null &&
+    targetCurrency !== null
+      ? { csvHeaders, csvStatus, collectionColumn, targetCurrency }
       : null;
+  const newestRun = useMembershipRun(snapshot.storeKey, snapshot.market);
+  // The run that names each product's collection, only for a file with that column (F6).
+  const placing = importSettings !== null && hasCollectionColumn(format, importSettings);
+  const run = placing ? (newestRun ?? null) : null;
   const group = useId();
 
   // The narrowest choice first in line: a selection, then a filter, then everything.
   const choice = choices.find((one) => one.kind === kind) ?? choices.at(-1);
   const warnings = [
     ...exportWarnings(snapshot),
-    ...(importSettings === null ? [] : importNotes(snapshot, importSettings)),
+    ...(importSettings === null ? [] : importNotes(snapshot, importSettings, run)),
   ];
-  const gate = needsExportAnyway(snapshot);
+  const gate = needsExportAnyway(snapshot, run);
   if (choice === undefined) return null;
 
   const start = (): void => {
@@ -138,12 +126,16 @@ function ExportForm({
             format,
             anyway,
             ...(choice.productIds === undefined ? {} : { productIds: choice.productIds }),
+            ...(run === null ? {} : { run }),
           },
           settings,
         ),
       )
       .then(
-        (result) => setNote(result.kind === 'queued' ? E.queued : null),
+        ({ kind: result }) =>
+          setNote(
+            result === 'queued' ? E.queued : result === 'needs-run' ? E.shopify.needsRun : null,
+          ),
         () => setNote(E.startFailed),
       )
       .finally(() => setStarting(false));
@@ -180,15 +172,9 @@ function ExportForm({
         ))}
         {format === 'shopify-csv' ? null : <p className="panel__muted">{E.notForShopify}</p>}
       </fieldset>
-      {format === 'analysis-csv' && separator !== null ? (
+      {format === 'analysis-csv' ? (
         <>
-          <SettingSelect
-            label={E.separator}
-            value={separator}
-            options={SEPARATORS}
-            names={E.separators}
-            onPick={(next) => writeSetting('analysisSeparator', next)}
-          />
+          <SeparatorSelect />
           <p className="panel__muted">{E.excelHint}</p>
         </>
       ) : null}
@@ -208,6 +194,14 @@ function ExportForm({
             names={E.shopify.statuses}
             onPick={(next) => writeSetting('csvStatus', next)}
           />
+          <SettingSelect
+            label={E.shopify.collectionColumn}
+            value={importSettings.collectionColumn}
+            options={COLLECTION_RULES}
+            names={E.shopify.collectionRules}
+            onPick={(next) => writeSetting('collectionColumn', next)}
+          />
+          {placing ? <RunLine run={newestRun} /> : null}
           <TargetCurrency value={importSettings.targetCurrency} />
         </>
       ) : null}
@@ -244,7 +238,13 @@ function ExportForm({
       ) : null}
       <button
         type="button"
-        disabled={busy !== null || starting || choice.count === 0 || (gate && !anyway)}
+        disabled={
+          busy !== null ||
+          starting ||
+          choice.count === 0 ||
+          (placing && run === null) ||
+          (gate && !anyway)
+        }
         onClick={start}
       >
         {busy === 'exporting' ? E.starting : E.start}

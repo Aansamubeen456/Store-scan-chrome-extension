@@ -21,9 +21,11 @@ import {
   type GraphqlPageRead,
   type SitemapCursor,
 } from '../../src/core/catalog/fallback';
+import { catalogLines } from '../../src/core/catalog/lines';
 import { isComplete, type CatalogScope } from '../../src/core/catalog/load';
 import type { ProductRecord } from '../../src/core/catalog/record';
 import type { GraphqlProduct } from '../../src/core/shopify/graphql';
+import { STRINGS } from '../../src/shared/strings';
 
 const SCOPE: CatalogScope = { origin: 'https://shop.example', prefix: '/', reported: 42 };
 
@@ -253,6 +255,23 @@ describe('a fallback load’s report (P2)', () => {
     expect(fallbackReport(SCOPE, { ...done, received: 0 }).emptyButReported).toBe(true);
     const sitemap = fallbackReport(SCOPE, sitemapCursor(42, { received: 42, nextItem: 42 }));
     expect(sitemap).toMatchObject({ listed: 42, pagesRead: 42 });
+  });
+
+  it('[F5] a sitemap file that couldn’t be read is a gap, and is named', () => {
+    const cursor = sitemapCursor(42, { received: 42, nextItem: 42, stop: 'last-page' });
+    const C = STRINGS.catalog;
+    expect(isComplete(fallbackReport(SCOPE, cursor))).toBe(true);
+    const cut = fallbackReport(SCOPE, { ...cursor, failedFiles: 1 });
+    expect(isComplete(cut)).toBe(false);
+    expect(catalogLines(cut, 'PKR')).toEqual([C.listed(42), C.failedFiles(1)]);
+    // Nothing found in the files that could be read doesn't mean the store has nothing.
+    const none = { ...SCOPE, reported: null };
+    const empty = sitemapCursor(0, { stop: 'last-page' });
+    expect(catalogLines(fallbackReport(none, empty), null)).toContain(C.noProducts);
+    expect(catalogLines(fallbackReport(none, { ...empty, failedFiles: 2 }), null)).toEqual([
+      C.listed(0),
+      C.failedFiles(2),
+    ]);
   });
 
   it('[F5] reads back only a cursor of its own reader', () => {

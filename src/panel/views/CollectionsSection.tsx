@@ -5,10 +5,11 @@
 // plain text only (F2).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isReaderOff } from '../../app/catalog';
-import { readExportScope } from '../../app/export';
+import { isCollectionsExport } from '../../app/export';
 import type { StartResult } from '../../app/jobs';
 import { readSettings } from '../../app/settings';
-import { isListComplete, type CollectionRef } from '../../core/catalog/collections';
+import type { CollectionRef } from '../../core/catalog/collections';
+import { listLines, membershipLines } from '../../core/catalog/lines';
 import type { JobRecord } from '../../core/jobs/job';
 import type { Settings } from '../../core/settings/schema';
 import { collectionSnapshotsOf, collectionsOf, listSnapshotsOf } from '../../db/collections';
@@ -22,6 +23,7 @@ import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
 import { ExportBlock, type ExportBusy } from './ExportBlock';
 import { JobRow, timeOf } from './JobRow';
+import { ListExportBlock } from './ListExportBlock';
 
 const JOBS_SHOWN = 5;
 /** Collections listed at once; the filter narrows the rest (§9). */
@@ -30,14 +32,11 @@ const COLLECTIONS_SHOWN = 100;
 /** Shopify's built-in "every product" collection; a store may also list its own under it (F6). */
 const ALL = 'all';
 
-const isCollectionExport = (job: JobRecord): boolean =>
-  job.type === 'export' && readExportScope(job.scope)?.kind === 'collection';
-
 const isCollectionJob = (job: JobRecord): boolean =>
   job.type === 'collections-list' ||
   job.type === 'collection' ||
   job.type === 'membership' ||
-  isCollectionExport(job);
+  isCollectionsExport(job);
 
 const isActive = (job: JobRecord): boolean => job.state === 'running' || job.state === 'queued';
 
@@ -77,58 +76,14 @@ function useCollectionsData(tools: CatalogTools, storeKey: string) {
   return { jobs, list, rows, loads };
 }
 
-function ListLines({ list }: { list: CollectionListSnapshotRow }) {
-  const { report } = list;
-  const lines: string[] = [];
-  if (report.received === 0 && report.stop === 'last-page') lines.push(STRINGS.collections.none);
-  if (isListComplete(report) && report.reported !== null && report.reported !== report.received) {
-    lines.push(STRINGS.collections.countDiffers);
-  }
-  if (report.stop === 'ignored-paging') {
-    lines.push(STRINGS.collections.stop['ignored-paging'](report.received));
-  } else if (report.stop !== null && report.stop !== 'last-page') {
-    const line = STRINGS.collections.stop[report.stop];
-    if (line !== '') lines.push(line);
-  }
-  if (report.failedPages.length > 0) {
-    lines.push(STRINGS.catalog.failedPages(report.failedPages.map((failed) => failed.page)));
-  }
-  const warnings = Object.values(report.warnings).reduce((sum, n) => sum + (n ?? 0), 0);
-  if (warnings > 0) lines.push(STRINGS.catalog.warnings(warnings));
-  if (lines.length === 0) return null;
-  return (
+const Lines = ({ lines }: { lines: readonly string[] }) =>
+  lines.length === 0 ? null : (
     <ul className="panel__list">
       {lines.map((line) => (
         <li key={line}>{line}</li>
       ))}
     </ul>
   );
-}
-
-/** What a membership run found (F6 step 4): read, not published, gaps, and why it stopped. */
-function MembershipLines({ list }: { list: CollectionListSnapshotRow }) {
-  const report = list.membership;
-  if (report === undefined) return null;
-  const C = STRINGS.collections;
-  const lines: string[] = [];
-  if (report.done)
-    lines.push(C.membershipRead(report.read, report.collections - report.notPublished));
-  lines.push(C.membershipMembers(report.members));
-  if (report.notPublished > 0) lines.push(C.membershipNotPublished(report.notPublished));
-  if (report.gaps.length > 0) lines.push(C.membershipGaps(report.gaps.map((gap) => gap.handle)));
-  if (report.notReached > 0) lines.push(C.membershipNotReached(report.notReached));
-  if (report.stop !== null) lines.push(C.membershipStop[report.stop]);
-  return (
-    <>
-      <h4 className="browse__subheading">{C.membershipHeading}</h4>
-      <ul className="panel__list">
-        {lines.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-    </>
-  );
-}
 
 function LatestList({ list }: { list: CollectionListSnapshotRow }) {
   const status =
@@ -143,8 +98,13 @@ function LatestList({ list }: { list: CollectionListSnapshotRow }) {
       <p>{STRINGS.collections.count(list.report.received, list.report.reported)}</p>
       <p>{status}</p>
       <p className="panel__muted">{STRINGS.catalog.market(list.market)}</p>
-      <ListLines list={list} />
-      <MembershipLines list={list} />
+      <Lines lines={listLines(list.report)} />
+      {list.membership === undefined ? null : (
+        <>
+          <h4 className="browse__subheading">{STRINGS.collections.membershipHeading}</h4>
+          <Lines lines={membershipLines(list.membership)} />
+        </>
+      )}
       <p className="panel__muted">{STRINGS.collections.onlyListed}</p>
       <p className="panel__muted">
         {STRINGS.catalog.times(timeOf(list.startedAt), timeOf(list.finishedAt))}
@@ -243,11 +203,11 @@ export function CollectionsBlock({
   const collectionReaderOff = isReaderOff('collection-products.json');
   const listBusy = jobs.some((job) => job.type === 'collections-list' && isActive(job));
   const collectionBusy = jobs.some((job) => job.type === 'collection' && isActive(job));
-  const exporting = jobs.some((job) => isCollectionExport(job) && isActive(job));
+  const exporting = jobs.some((job) => isCollectionsExport(job) && isActive(job));
+  const membershipActive = jobs.some((job) => job.type === 'membership' && isActive(job));
   // A paused run counts too: Resume or Cancel it rather than start another.
-  const membershipBusy = jobs.some(
-    (job) => job.type === 'membership' && (isActive(job) || job.state === 'paused'),
-  );
+  const membershipBusy =
+    membershipActive || jobs.some((job) => job.type === 'membership' && job.state === 'paused');
 
   // The newest load of each collection, by handle (newest first already).
   const loadOf = useMemo(() => {
@@ -333,6 +293,14 @@ export function CollectionsBlock({
         </>
       ) : null}
       {list !== null ? <LatestList list={list} /> : null}
+      {list !== null && rows.length > 0 ? (
+        <ListExportBlock
+          key={list.id}
+          tools={tools}
+          list={list}
+          busy={listBusy || membershipActive ? 'loading' : exporting ? 'exporting' : null}
+        />
+      ) : null}
       {rows.length > 0 ? (
         <div className="collections__list">
           <p className="panel__muted">{STRINGS.collections.countHint}</p>

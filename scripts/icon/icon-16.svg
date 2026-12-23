@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The same icon for 16 pixels: drawn on whole pixels, or its lines would blur. -->
+  <rect width="16" height="16" rx="3" fill="#d9480f" />
+  <path fill="#ffffff" d="M2 2h3v1h-2v2h-1zM11 2h3v3h-1v-2h-2zM14 11v3h-3v-1h2v-2zM5 14h-3v-3h1v2h2z" />
+  <path fill="#ffffff" d="M5 4h6l1 2v2h-8v-2z" />
+  <path fill="#ffffff" d="M5 9h6v3h-2v-2h-2v2h-2z" />
+</svg>

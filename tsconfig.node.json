@@ -12,6 +12,7 @@
     "tests/browser",
     "tests/e2e",
     "tests/live",
+    "tests/perf",
     "vite.config.ts",
     "vite.inject.config.ts",
     "vitest.config.ts",

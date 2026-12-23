@@ -3,6 +3,7 @@
 import source from '../../../vendor/upload-tool-core/SOURCE.json';
 import { STRINGS } from '../../shared/strings';
 import { noNames, type Named } from './named';
+import type { PlacedCounts } from './placing';
 
 /** The upload tool commit whose rules did the checking: the report names it (§8.5). */
 export const VALIDATOR_COMMIT: string = source.commit;
@@ -45,6 +46,8 @@ export interface ImportCheck {
   /** `handle: address`, for what a description points to on the source store. */
   sourceLinks: Named;
   sourceImages: Named;
+  /** Only when the file has a "Collection" column (F6). */
+  placed?: PlacedCounts;
 }
 
 export const newImportCheck = (): ImportCheck => ({

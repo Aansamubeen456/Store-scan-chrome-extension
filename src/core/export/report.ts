@@ -1,8 +1,9 @@
 // The report written beside every export (SRS F8 "report.txt contents"; docs/DESIGN.md §8.6): what
 // the file holds, where it came from, what is missing, and every warning the dialog showed. Store
 // text goes in through `forReport`, one value per line, so a title can't fake a line (§8.6).
+import { EXPORT_NAMED_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
-import { catalogLines, enrichmentLines } from '../catalog/lines';
+import { catalogLines, enrichmentLines, listLines, membershipLines } from '../catalog/lines';
 import type { ExportCounts, ExportFormat } from './build';
 import {
   findingLine,
@@ -20,7 +21,8 @@ import {
   type ExportSource,
   type ImportSettings,
 } from './notes';
-import { forReport } from './text';
+import { sharedNames, type PlacingRun } from './placing';
+import { forReport, type TextCounts } from './text';
 
 export type ExportScopeKind = 'all' | 'filtered' | 'selected' | 'collection';
 
@@ -33,6 +35,8 @@ export interface ExportReportInput {
   separator: 'comma' | 'semicolon';
   /** The Shopify CSV's settings; unused for the other formats. */
   importSettings: ImportSettings;
+  /** The membership run its "Collection" column was filled from, if it has one. */
+  run?: PlacingRun;
   scope: ExportScopeKind;
   /** Products asked for. */
   planned: number;
@@ -43,10 +47,10 @@ export interface ExportReportInput {
   extensionVersion: string;
 }
 
-const when = (at: number, offset: number | undefined): string =>
+export const when = (at: number, offset: number | undefined): string =>
   `${localTime(at, offset)} (${utcOffset(at, offset)})`;
 
-function named(list: Named): string[] {
+export function namedLines(list: Named): string[] {
   const rest = list.count - list.names.length;
   return [
     ...list.names.map((handle) => `  - ${forReport(handle)}`),
@@ -55,26 +59,49 @@ function named(list: Named): string[] {
 }
 
 /** The reasons behind the one line that counts values left out (F8 "skipped fields (and why)"). */
-function skipped(source: ExportSource): string[] {
+export function skippedLines(warnings: Partial<Record<string, number>>): string[] {
   const reasons = STRINGS.export.report.skipped;
   return (Object.keys(reasons) as (keyof typeof reasons)[]).flatMap((kind) => {
-    const n = source.report.warnings[kind] ?? 0;
+    const n = warnings[kind] ?? 0;
     return n > 0 ? [`  - ${reasons[kind]}: ${n}`] : [];
   });
 }
 
-const section = (title: string, lines: readonly string[]): string[] => [
+export const section = (title: string, lines: readonly string[]): string[] => [
   '',
   title,
   '-'.repeat(title.length),
   ...lines,
 ];
 
-const count = (list: { count: number }, line: (n: number) => string, lines: string[]): string[] =>
-  list.count > 0 ? [line(list.count), ...lines] : [];
+/** A counted line with what explains it; nothing for a count of zero. */
+export const countLines = (
+  list: { count: number },
+  line: (n: number) => string,
+  lines: string[],
+): string[] => (list.count > 0 ? [line(list.count), ...lines] : []);
+
+/** Store text that needs care, by handle (§8.7); empty when nothing was found. */
+export const textLines = (
+  counts: TextCounts,
+  broken: (characters: number, handles: number) => string,
+  control: (handles: number) => string,
+): string[] => [
+  ...countLines(
+    counts.invisibleTitles,
+    STRINGS.export.report.invisible,
+    namedLines(counts.invisibleTitles),
+  ),
+  ...countLines(
+    counts.brokenIn,
+    (n) => broken(counts.brokenCharacters, n),
+    namedLines(counts.brokenIn),
+  ),
+  ...countLines(counts.controlIn, control, namedLines(counts.controlIn)),
+];
 
 const itemLines = (items: readonly string[], total: number): string[] =>
-  named({ count: total, names: [...items] });
+  namedLines({ count: total, names: [...items] });
 
 /** What only the Shopify CSV has: its parts, the import check, and what stays behind (F8). */
 function importSections(check: ImportCheck): string[] {
@@ -94,7 +121,7 @@ function importSections(check: ImportCheck): string[] {
       ...(problems === 0
         ? [R.noErrors]
         : [R.errors(problems), ...itemLines(shown, problems), R.savedAnyway]),
-      ...count(
+      ...countLines(
         check.warnings,
         R.checkWarnings,
         itemLines(
@@ -102,16 +129,51 @@ function importSections(check: ImportCheck): string[] {
           check.warnings.count,
         ),
       ),
-      ...count(check.moreOptions, R.moreOptions, named(check.moreOptions)),
-      ...count(check.largeImages, R.largeImages, named(check.largeImages)),
-      ...count(check.formulaLike, R.formulaLike, named(check.formulaLike)),
+      ...countLines(check.moreOptions, R.moreOptions, namedLines(check.moreOptions)),
+      ...countLines(check.largeImages, R.largeImages, namedLines(check.largeImages)),
+      ...countLines(check.formulaLike, R.formulaLike, namedLines(check.formulaLike)),
     ]),
     ...section(R.staysWithSource, [
       R.imagesHosted,
-      ...count(check.sourceLinks, R.sourceLinks, named(check.sourceLinks)),
-      ...count(check.sourceImages, R.sourceImages, named(check.sourceImages)),
+      ...countLines(check.sourceLinks, R.sourceLinks, namedLines(check.sourceLinks)),
+      ...countLines(check.sourceImages, R.sourceImages, namedLines(check.sourceImages)),
     ]),
   ];
+}
+
+/** What the "Collection" column was filled from, and what it holds (F6). */
+function placingSection({ run, counts }: ExportReportInput, offset: number | undefined): string[] {
+  const placed = counts.importCheck?.placed;
+  if (run?.membership === undefined || placed === undefined) return [];
+  const R = STRINGS.export.report;
+  const used = [...placed.used.values()];
+  const shared = sharedNames(placed);
+  return section(R.placing, [
+    R.placingRead(when(run.finishedAt, offset)),
+    // The run's lines name collections by their handles: store text (§8.6).
+    ...[...listLines(run.report), ...membershipLines(run.membership)].map(forReport),
+    ...countLines(
+      { count: used.length },
+      R.placingUsed,
+      itemLines(
+        used
+          .slice(0, EXPORT_NAMED_MAX)
+          .map(({ title, handle, products }) => R.placingOne(title, handle, products)),
+        used.length,
+      ),
+    ),
+    ...countLines(placed.none, R.placingNone, namedLines(placed.none)),
+    ...countLines(
+      { count: shared.length },
+      R.placingShared,
+      itemLines(
+        shared
+          .slice(0, EXPORT_NAMED_MAX)
+          .map(({ title, handles }) => `${title}: ${handles.join(', ')}`),
+        shared.length,
+      ),
+    ),
+  ]);
 }
 
 /** The report's text. `offset`: minutes east of UTC, for tests; otherwise this computer's. */
@@ -175,24 +237,16 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
           : [STRINGS.export.incomplete]),
     ...gaps,
     // The line they explain is always the last of `gaps`.
-    ...skipped(source),
+    ...skippedLines(source.report.warnings),
     ...(counts.missing > 0 ? [R.missing(counts.missing)] : []),
-    ...(counts.cutIn.count > 0 ? [R.cut(counts.cutIn.count), ...named(counts.cutIn)] : []),
+    ...countLines(counts.cutIn, R.cut, namedLines(counts.cutIn)),
   ];
-  const text = [
-    ...(counts.invisibleTitles.count > 0
-      ? [R.invisible(counts.invisibleTitles.count), ...named(counts.invisibleTitles)]
-      : []),
-    ...(counts.brokenIn.count > 0
-      ? [R.broken(counts.brokenCharacters, counts.brokenIn.count), ...named(counts.brokenIn)]
-      : []),
-    ...(counts.controlIn.count > 0
-      ? [R.control(counts.controlIn.count), ...named(counts.controlIn)]
-      : []),
-  ];
+  const text = textLines(counts, R.broken, R.control);
   const warnings = [
     ...exportWarnings(source),
-    ...(input.format === 'shopify-csv' ? importNotes(source, input.importSettings) : []),
+    ...(input.format === 'shopify-csv'
+      ? importNotes(source, input.importSettings, input.run ?? null)
+      : []),
   ];
   return [
     R.title,
@@ -209,11 +263,12 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
           R.enrichment,
           enrichmentLines(source.enrichment, when(source.enrichment.at, offset)),
         )),
+    ...placingSection(input, offset),
     ...(counts.importCheck === undefined ? [] : importSections(counts.importCheck)),
     ...section(R.text, text.length === 0 ? [R.textFine] : text),
     ...section(R.warnings, [
       ...(warnings.length === 0 ? [R.noWarnings] : warnings),
-      ...(needsExportAnyway(source) ? [R.anyway] : []),
+      ...(needsExportAnyway(source, input.run ?? null) ? [R.anyway] : []),
     ]),
     '',
   ].join('\n');

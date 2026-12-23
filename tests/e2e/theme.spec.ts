@@ -1,11 +1,14 @@
 // Theme detection in the real extension (SRS F3, F15; docs/DESIGN.md §4.6 step 2): the bundled
 // theme list seeded at start-up and kept when a newer copy is stored, F3's labels with their
 // sources, and only a list entry giving an official name and a Theme Store link.
+import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique } from './page-fixture';
+import { clickIcon, heading, openTab, stored, test, unique } from './page-fixture';
 import { STORES } from './server';
 
+const BUNDLED = (JSON.parse(readFileSync('data/fingerprints.json', 'utf8')) as { version: number })
+  .version;
 const PAGE = STRINGS.profile.source.page;
 const LIST = STRINGS.theme.listSource;
 
@@ -16,27 +19,6 @@ async function visit(panel: Page, extensionId: string, url: string): Promise<voi
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
 }
-
-/** One row of the extension's database (all rows when `key` is null), read from the panel page. */
-const stored = (panel: Page, table: string, key: string | null) =>
-  panel.evaluate(
-    ([name, id]) =>
-      new Promise<unknown>((resolve, reject) => {
-        const open = indexedDB.open('storescan');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const store = db.transaction(name).objectStore(name);
-          const read = id === null ? store.getAll() : store.get(id);
-          read.onerror = () => reject(read.error);
-          read.onsuccess = () => {
-            db.close();
-            resolve(read.result);
-          };
-        };
-      }),
-    [table, key] as const,
-  );
 
 /** Stores a list as if an update had arrived (F15, M3), written from the panel page. */
 const storeList = (panel: Page, list: unknown) =>
@@ -72,7 +54,7 @@ test('[F3] [F15] [D68] a Theme Store theme: what it reports, its official name a
   expect(await stored(panel, 'fingerprints', 'active')).toMatchObject({
     source: 'bundled',
     list: {
-      version: 1,
+      version: BUNDLED,
       themes: [{ themeStoreId: 887 }, { themeStoreId: 849 }, { themeStoreId: 2481 }],
     },
   });
@@ -81,7 +63,7 @@ test('[F3] [F15] [D68] a Theme Store theme: what it reports, its official name a
   // Its developer name is the test's own, to show which copy labelled the theme.
   const today = new Date().toISOString().slice(0, 10);
   await storeList(panel, {
-    version: 2,
+    version: BUNDLED,
     publishedAt: today,
     compatibleExtensionVersions: { min: '0.0.1' },
     apps: [],
@@ -102,7 +84,7 @@ test('[F3] [F15] [D68] a Theme Store theme: what it reports, its official name a
   // Start-up keeps a stored copy at least as new as the bundled one.
   expect(await stored(panel, 'fingerprints', 'active')).toMatchObject({
     source: 'updated',
-    list: { version: 2 },
+    list: { version: BUNDLED },
   });
 
   await visit(panel, extensionId, unique(server.url(STORES.online, '/store.html')));
@@ -131,7 +113,7 @@ test('[F3] [F15] [D68] a Theme Store theme: what it reports, its official name a
   await expect
     .poll(() => stored(panel, 'snapshots', null))
     .toMatchObject([
-      { fingerprintVersion: 2, profile: { theme: { value: { themeStoreId: 887 } } } },
+      { fingerprintVersion: BUNDLED, profile: { theme: { value: { themeStoreId: 887 } } } },
     ]);
 });
 

@@ -1,8 +1,25 @@
-// Our app and theme list (SRS F15, F3): the bundled copy, and in M3 signed updates. Every copy is
+// Our app and theme list (SRS F15, F3): the bundled copy, and signed updates (update.ts). Every copy is
 // read through `readFingerprintList`, the same checks the publishing script runs (DESIGN §11.5):
 // a schema check, caps on entries and text, and links only to `themes.shopify.com` — any other
-// link is dropped, the entry kept. The file is data only: names, numbers, dates and links.
-import { FINGERPRINT_TEXT_MAX, FINGERPRINT_THEMES_MAX } from '../../shared/limits';
+// link is dropped, the entry kept. The file is data only: names, numbers, dates, links and plain
+// text to look for (app-entry.ts).
+import {
+  FINGERPRINT_APPS_MAX,
+  FINGERPRINT_PATTERNS_MAX,
+  FINGERPRINT_QUESTIONS_MAX,
+  FINGERPRINT_TEXT_MAX,
+  FINGERPRINT_THEMES_MAX,
+} from '../../shared/limits';
+import {
+  APP_CATEGORIES,
+  isAddressPattern,
+  isExtensionPattern,
+  isGlobalName,
+  isMarker,
+  type AppCategory,
+  type AppEntry,
+  type AppPatterns,
+} from './app-entry';
 import { compareVersions, isDottedVersion } from './version';
 
 /** A Theme Store theme (F3 "our theme list"). */
@@ -25,8 +42,7 @@ export interface FingerprintList {
   version: number;
   publishedAt: string;
   compatibleExtensionVersions: { min: string; max?: string };
-  /** App entries come with F4 (M3); until then the list holds none. */
-  apps: [];
+  apps: AppEntry[];
   themes: ThemeEntry[];
 }
 
@@ -74,8 +90,8 @@ function version(value: unknown): string {
   return read;
 }
 
-/** Only `https://themes.shopify.com/…`, with nothing that could hide another host. */
-function themeLink(value: unknown): string | undefined {
+/** Only `https://` on exactly this host, with nothing that could hide another one. */
+function linkTo(host: string, value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > FINGERPRINT_TEXT_MAX) return undefined;
   let url: URL;
   try {
@@ -84,7 +100,7 @@ function themeLink(value: unknown): string | undefined {
     return undefined;
   }
   const plain = url.protocol === 'https:' && url.username === '' && url.password === '';
-  return plain && url.host === 'themes.shopify.com' ? url.href : undefined;
+  return plain && url.host === host ? url.href : undefined;
 }
 
 function readTheme(value: unknown, dropped: { links: number }): ThemeEntry {
@@ -103,37 +119,108 @@ function readTheme(value: unknown, dropped: { links: number }): ThemeEntry {
     checkedAt: value.checkedAt,
   };
   if (value.url !== undefined) {
-    const url = themeLink(value.url);
+    const url = linkTo('themes.shopify.com', value.url);
     if (url === undefined) dropped.links += 1;
     else entry.url = url;
   }
   return entry;
 }
 
+const APP_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** One kind of pattern; a kind the entry leaves out is empty. */
+function readPatterns(value: unknown, valid: (item: string) => boolean): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Rejected('shape');
+  if (value.length > FINGERPRINT_PATTERNS_MAX) throw new Rejected('too-many');
+  return value.map((item) => {
+    const read = text(item);
+    if (!valid(read)) throw new Rejected('shape');
+    return read;
+  });
+}
+
+function readApp(value: unknown, dropped: { links: number }): AppEntry {
+  if (!isBag(value) || !isBag(value.patterns) || !isDay(value.checkedAt)) {
+    throw new Rejected('shape');
+  }
+  const id = text(value.id);
+  if (!APP_ID.test(id)) throw new Rejected('shape');
+  const patterns: AppPatterns = {
+    addresses: readPatterns(value.patterns.addresses, isAddressPattern),
+    extensions: readPatterns(value.patterns.extensions, isExtensionPattern),
+    globals: readPatterns(value.patterns.globals, isGlobalName),
+    markers: readPatterns(value.patterns.markers, isMarker),
+  };
+  // An entry nothing can match is a mistake in the file.
+  if (Object.values(patterns).every((kind) => kind.length === 0)) throw new Rejected('shape');
+  const category = text(value.category) as AppCategory;
+  const entry: AppEntry = {
+    id,
+    name: text(value.name),
+    maker: text(value.maker),
+    category: APP_CATEGORIES.includes(category) ? category : 'other',
+    byShopify: value.byShopify === true,
+    patterns,
+    checkedAt: value.checkedAt,
+  };
+  if (value.url !== undefined) {
+    const url = linkTo('apps.shopify.com', value.url);
+    if (url === undefined) dropped.links += 1;
+    else entry.url = url;
+  }
+  return entry;
+}
+
+/** What decides whether a list may be used at all, before its content is read (F15). */
+export type ListHeader = Pick<FingerprintList, 'version' | 'compatibleExtensionVersions'>;
+
+function readHeader(value: Bag): ListHeader {
+  const { version: listVersion, compatibleExtensionVersions: range } = value;
+  if (typeof listVersion !== 'number' || !Number.isSafeInteger(listVersion) || listVersion < 1) {
+    throw new Rejected('shape');
+  }
+  if (!isBag(range)) throw new Rejected('shape');
+  const compatible: FingerprintList['compatibleExtensionVersions'] = { min: version(range.min) };
+  if (range.max !== undefined) compatible.max = version(range.max);
+  return { version: listVersion, compatibleExtensionVersions: compatible };
+}
+
+export function readListHeader(value: unknown): ListHeader | null {
+  try {
+    return isBag(value) ? readHeader(value) : null;
+  } catch (error) {
+    if (error instanceof Rejected) return null;
+    throw error;
+  }
+}
+
 export function readFingerprintList(value: unknown): ListReading {
   try {
     if (!isBag(value)) throw new Rejected('shape');
-    const { version: listVersion, publishedAt, compatibleExtensionVersions: range } = value;
-    if (typeof listVersion !== 'number' || !Number.isSafeInteger(listVersion) || listVersion < 1) {
-      throw new Rejected('shape');
+    const header = readHeader(value);
+    const { publishedAt } = value;
+    if (!isDay(publishedAt)) throw new Rejected('shape');
+    if (!Array.isArray(value.apps) || !Array.isArray(value.themes)) throw new Rejected('shape');
+    if (value.apps.length > FINGERPRINT_APPS_MAX || value.themes.length > FINGERPRINT_THEMES_MAX) {
+      throw new Rejected('too-many');
     }
-    if (!isDay(publishedAt) || !isBag(range)) throw new Rejected('shape');
-    const compatible: FingerprintList['compatibleExtensionVersions'] = { min: version(range.min) };
-    if (range.max !== undefined) compatible.max = version(range.max);
-    if (!Array.isArray(value.apps) || value.apps.length > 0) throw new Rejected('shape');
-    if (!Array.isArray(value.themes)) throw new Rejected('shape');
-    if (value.themes.length > FINGERPRINT_THEMES_MAX) throw new Rejected('too-many');
 
     const dropped = { links: 0 };
+    const apps = value.apps.map((app) => readApp(app, dropped));
+    if (new Set(apps.map((app) => app.id)).size !== apps.length) throw new Rejected('duplicate');
+    for (const kind of ['globals', 'markers'] as const) {
+      const asked = new Set(apps.flatMap((app) => app.patterns[kind]));
+      if (asked.size > FINGERPRINT_QUESTIONS_MAX) throw new Rejected('too-many');
+    }
     const themes = value.themes.map((theme) => readTheme(theme, dropped));
     if (new Set(themes.map((theme) => theme.themeStoreId)).size !== themes.length) {
       throw new Rejected('duplicate');
     }
     const list: FingerprintList = {
-      version: listVersion,
+      ...header,
       publishedAt,
-      compatibleExtensionVersions: compatible,
-      apps: [],
+      apps,
       themes,
     };
     return { kind: 'ok', list, droppedLinks: dropped.links };
@@ -144,7 +231,7 @@ export function readFingerprintList(value: unknown): ListReading {
 }
 
 /** Whether this extension version may use the list (F15 version rules). */
-export function worksWith(list: FingerprintList, extensionVersion: string): boolean {
+export function worksWith(list: ListHeader, extensionVersion: string): boolean {
   const { min, max } = list.compatibleExtensionVersions;
   const fromMin = compareVersions(extensionVersion, min);
   if (fromMin === null || fromMin < 0) return false;

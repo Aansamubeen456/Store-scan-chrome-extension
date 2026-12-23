@@ -236,6 +236,10 @@ export class JobEngine {
     const started = await moveJob(this.db, job.id, 'running', undefined, this.now(), {
       touch: true,
       onlyFrom: job.state,
+    }).catch(async (error: unknown) => {
+      // Not saved as running (a full disk): it isn't started, so it mustn't keep its store blocked.
+      await releaseAll(taken.locks);
+      throw error;
     });
     if (started === null) {
       await releaseAll(taken.locks);

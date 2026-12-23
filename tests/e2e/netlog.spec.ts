@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { launchExtension, pageUrl, serviceWorkerOf } from './extension';
-import { QUIET_CHROMIUM, networkAddresses } from './netlog';
+import { QUIET_CHROMIUM, networkAddresses, quietProfile } from './netlog';
 
 // The privacy tests (§13.5) pass when the log lists nothing, so this proves the log and its reader
 // do catch a request an extension page makes.
@@ -18,7 +18,11 @@ test('the net-log records a request an extension page makes', async ({}, testInf
   const target = `http://127.0.0.1:${port}/netlog-check`;
 
   const netLog = testInfo.outputPath('netlog.json');
-  const context = await launchExtension([`--log-net-log=${netLog}`, ...QUIET_CHROMIUM]);
+  const context = await launchExtension(
+    [`--log-net-log=${netLog}`, ...QUIET_CHROMIUM],
+    undefined,
+    quietProfile(testInfo.outputPath('profile')),
+  );
   try {
     const extensionId = new URL((await serviceWorkerOf(context)).url()).host;
     const page = await context.newPage();

@@ -4,6 +4,7 @@
 import { use, useEffect, useState } from 'react';
 import { readMembership, type SavedMembership } from '../app/browse';
 import { newestMembership } from '../db/membership';
+import type { CollectionListSnapshotRow } from '../db/schema';
 import { CatalogContext } from './catalog';
 
 const KEPT_STORES = 3;
@@ -68,4 +69,35 @@ export function useMembership(storeKey: string): SavedMembership | null {
   }, [tools, storeKey]);
 
   return saved;
+}
+
+/**
+ * The header of the store's newest finished run under this market, for an export that names each
+ * product's collection (F6): undefined until it is looked up, null when there is none.
+ */
+export function useMembershipRun(
+  storeKey: string,
+  market: string,
+): CollectionListSnapshotRow | null | undefined {
+  const tools = use(CatalogContext);
+  const [run, setRun] = useState<CollectionListSnapshotRow | null>();
+  useEffect(() => {
+    if (tools === null) return;
+    let current = true;
+    const refresh = (): void => {
+      void newestMembership(tools.db, storeKey, market).then(
+        (newest) => {
+          if (current) setRun((shown) => (shown?.id === newest?.id && shown ? shown : newest));
+        },
+        () => undefined,
+      );
+    };
+    refresh();
+    const stop = tools.engine.follow(refresh);
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [tools, storeKey, market]);
+  return run;
 }

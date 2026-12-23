@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { build, defineConfig, type Plugin } from 'vite';
 import { buildManifest, type Manifest } from './scripts/manifest.ts';
+import { OUT_DIR } from './scripts/out-dir.ts';
 import { packageOf, readNotice, renderNotices, type Notice } from './scripts/notices.ts';
 import { PAGE_SCRIPTS, pageScriptConfig } from './vite.inject.config.ts';
 import { UPLOAD_CORE_ALIAS } from './scripts/upload-core.ts';
@@ -23,6 +24,24 @@ function manifest(): Plugin {
         source: `${JSON.stringify(buildManifest(source, pkg.version), null, 2)}\n`,
       });
     },
+  };
+}
+
+/**
+ * For tests only: an update address and key of the test's own (tests/e2e/updates.spec.ts), in place
+ * of data/update-source.json. Never in `dist/`, so a build people load can't carry them.
+ */
+function testUpdateSource(): Plugin | null {
+  const file = process.env['STORESCAN_UPDATE_SOURCE'];
+  if (file === undefined) return null;
+  if (OUT_DIR === fromRoot('dist')) {
+    throw new Error('STORESCAN_UPDATE_SOURCE is for tests: set STORESCAN_DIST to another folder.');
+  }
+  const shipped = fromRoot('data/update-source.json').replaceAll('\\', '/');
+  return {
+    name: 'storescan-test-update-source',
+    enforce: 'pre',
+    load: (id) => (id === shipped ? readFileSync(file, 'utf8') : null),
   };
 }
 
@@ -100,12 +119,12 @@ export default defineConfig({
   // the path the manifest's side_panel.default_path names.
   root: fromRoot('src'),
   publicDir: fromRoot('public'),
-  plugins: [react(), manifest(), licenceNotices(), pageScripts()],
+  plugins: [react(), manifest(), licenceNotices(), pageScripts(), testUpdateSource()],
   resolve: { alias: UPLOAD_CORE_ALIAS },
   // Module workers, loaded from our own files (§4.5).
   worker: { format: 'es', plugins: () => [workerPackages()] },
   build: {
-    outDir: fromRoot('dist'),
+    outDir: OUT_DIR,
     emptyOutDir: true,
     target: 'chrome142',
     sourcemap: 'hidden',
