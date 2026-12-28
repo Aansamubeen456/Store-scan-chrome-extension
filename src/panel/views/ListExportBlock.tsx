@@ -14,7 +14,9 @@ import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
 import { useExportView } from '../exportView';
 import type { ExportBusy } from './ExportBlock';
+import { Icon } from './Icon';
 import { whenOf } from './JobRow';
+import { Note } from './Message';
 import { SeparatorSelect } from './SettingSelect';
 
 const E = STRINGS.export;
@@ -105,7 +107,7 @@ function ListExportForm({
         {busy === 'exporting' ? E.starting : E.start}
       </button>
       {busy === 'loading' ? <p className="panel__muted">{C.busy}</p> : null}
-      {note === null ? null : <p className="panel__muted">{note}</p>}
+      <Note text={note} />
     </div>
   );
 }
@@ -123,6 +125,7 @@ export function ListExportBlock({
   return (
     <div className="export__block">
       <button type="button" aria-expanded={view.open} onClick={() => change({ open: !view.open })}>
+        <Icon name="download" />
         {C.open}
       </button>
       {view.open ? (

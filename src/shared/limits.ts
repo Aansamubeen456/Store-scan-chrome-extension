@@ -40,11 +40,13 @@ export const DIAGNOSTICS_BUFFER_MAX = 50;
 /** §7.4: clean-up runs at most this often. */
 export const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
-/** §12.1: settings import size cap and list limits. */
-export const SETTINGS_IMPORT_MAX_BYTES = 256 * 1024;
-export const SELECTOR_HISTORY_MAX = 50;
-export const URL_RULES_SAVED_MAX = 100;
-export const URL_RULES_ACTIVE_MAX = 5;
+/**
+ * §12.1, F14: a settings file larger than this isn't read. The largest one Store Scan can write, 100
+ * URL rules with every field full, stays below it.
+ */
+export const SETTINGS_FILE_MAX_BYTES = 3_000_000;
+/** §11.7: log entries shown at once in Settings; the file holds them all. */
+export const DIAGNOSTICS_SHOWN = 100;
 
 /** §4.5, D34: heavy jobs running at once across all stores. */
 export const HEAVY_JOBS_MAX = 2;
@@ -60,6 +62,42 @@ export const RESPONSE_SITEMAP_MAX_BYTES = 50_000_000;
 /** §4.3, §9.8: an image the panel reads itself, as bytes. */
 export const RESPONSE_IMAGE_MAX_BYTES = 20_000_000;
 
+/** §5.4, F10, F11: an image file being saved; Shopify itself takes product images up to 20 MB. */
+export const RESPONSE_IMAGE_FILE_MAX_BYTES = 100_000_000;
+
+/** §9.1, D50: image data downloading or waiting for the ZIP at once, across every image job. */
+export const IMAGE_MEMORY_BYTES = 128_000_000;
+/** What an image sets aside of it until its own size is known. */
+export const IMAGE_HELD_BYTES = 20_000_000;
+/**
+ * §9.5, D50: width × height × 4 of the largest image converted, 40 megapixels, and of all the images
+ * being converted at once.
+ */
+export const IMAGE_DECODED_BYTES = 160_000_000;
+/** §4.5, D34: images converted at once, across every image job. */
+export const IMAGE_WORKERS_MAX = 2;
+/** F11: the longest side a shrunk image may be asked to have: a WebP's own limit. */
+export const IMAGE_SIDE_MAX = 16_383;
+
+/** §9.3, D49: a ZIP part closes before a file would take it past either. */
+export const ZIP_PART_BYTES = 1_900_000_000;
+export const ZIP_PART_FILES = 10_000;
+/** §9.4: collected before each write into a ZIP in a chosen folder (spike 16). */
+export const FOLDER_WRITE_BYTES = 4_000_000;
+/** §9.6, F11: files Chrome downloads at once. */
+export const DOWNLOADS_MAX = 3;
+/** F11: from this many files on, "Ask where to save each file" would be a nuisance. */
+export const LOOSE_FILES_MANY = 20;
+/** F11: letters of a file's whole path under the Downloads or the chosen folder. */
+export const SAVED_PATH_MAX = 150;
+
+/** §9.1: images saved in one step of the job, and the longest a finished one waits for it. */
+export const IMAGE_SAVE_EVERY = 100;
+export const IMAGE_SAVE_EVERY_MS = 1_000;
+
+/** §9.1: images in a row that got no answer before the job pauses instead of failing them all. */
+export const IMAGES_FAILING_MAX = 5;
+
 /**
  * §9.8: the panel starts no image while its list has scrolled within this long, so a fast scroll
  * through 25,000 products asks for nothing it only passed.
@@ -72,6 +110,82 @@ export const IMAGE_SCROLL_QUIET_MS = 150;
  */
 export const DESCRIPTION_IMAGES_MAX = 30;
 export const DESCRIPTION_IMAGE_MAX_BYTES = 5_000_000;
+
+/** §9.7, F10: how long a page is read for its images, and how long at a time without a break. */
+export const SCAN_BUDGET_MS = 3_000;
+export const SCAN_SLICE_MS = 8;
+/** F10: images listed at most, and how they are handed to the panel (§4.3). */
+export const SCAN_IMAGES_MAX = 5_000;
+export const SCAN_BATCH_IMAGES = 500;
+export const SCAN_BATCH_CHARS = 4_000_000;
+/** F10: the longest web address taken from a page. */
+export const SCAN_ADDRESS_MAX = 8_192;
+/** F10: an image the page holds itself (`data:`, `blob:`), and all of them in one scan as text. */
+export const INLINE_IMAGE_MAX_BYTES = 20_000_000;
+export const SCAN_INLINE_CHARS = 100_000_000;
+/** §11.3: a drawing's text; cleaning one holds up the panel meanwhile. */
+export const SVG_MAX_CHARS = 5_000_000;
+/** §11.3: elements a drawing may come to once everything it points at is drawn. */
+export const SVG_PARTS_MAX = 200_000;
+/** §4.4: no word from the page for this long, and the scan ends with what it has. */
+export const SCAN_SILENCE_MS = 6_000;
+/** §4.4: reading one `blob:` image in its page. */
+export const BLOB_READ_MS = 30_000;
+/** Scans kept while the panel is open: a tab's list is there again when the user comes back to it. */
+export const SCANS_KEPT = 5;
+/** F10: a CSS selector the user types, and how many of those used are remembered (§12.1). */
+export const SELECTOR_MAX = 1_000;
+export const SELECTORS_KEPT = 50;
+/** F10: the choosing layer stays this long after a choice, so a second click never reaches a link. */
+export const CHOICE_SETTLE_MS = 300;
+/** F10: an area smaller than this on a side is a click, not a drawing. */
+export const AREA_MIN_SIDE = 5;
+/** F10 "Auto-scroll": how long and how far, and the wait after each screen. */
+export const SCROLL_TIME_MS = 60_000;
+export const SCROLL_SCREENS_MAX = 200;
+export const SCROLL_STEP_MS = 250;
+/** F10: at its end, a page has this many longer waits to grow before it counts as finished. */
+export const SCROLL_END_STEPS = 3;
+export const SCROLL_END_STEP_MS = 1_000;
+/** F12: Chrome takes two pictures a second at most (§10.2). */
+export const FRAME_GAP_MS = 550;
+/** §10.2: the waits before asking again, after "too many" and after "no access". */
+export const FRAME_BUSY_MS = 1_000;
+export const FRAME_REFUSED_MS = 500;
+/** §10.2: how long a screen has at least to settle, and at most for its images and animations. */
+export const SHOT_SETTLE_MS = 300;
+export const SHOT_WAIT_MS = 1_500;
+/** §10.2: how often a page that isn't shown is looked at again. */
+export const SHOT_UNSHOWN_MS = 500;
+/** §10.5: what a page that got the closed panel's room has to be laid out in: at most, and then unchanged. */
+export const LAID_OUT_MAX_MS = 1_500;
+export const LAID_OUT_STEADY_MS = 300;
+/** §10.5: how long a screenshot without the panel waits for the page to be shown again. */
+export const FULL_WIDTH_UNSHOWN_MS = 300_000;
+/** F12: no file is higher than this, in its own pixels (spike 19), or larger than Chrome can draw. */
+export const SHOT_PART_ROWS = 16_384;
+export const CANVAS_AREA_MAX = 268_435_456;
+/** F12: how long the page may take to say how large it is. */
+export const VIEW_ANSWER_MS = 5_000;
+/** F12: below this width many sites show another layout. */
+export const DESKTOP_WIDTH = 1_280;
+/** F12: a larger PNG is said to be better off as a JPG. */
+export const LARGE_PICTURE_BYTES = 20_000_000;
+/** F12: per cent. Not the setting for images: text suffers first. */
+export const SCREENSHOT_QUALITY = 90;
+/** F10: from putting the page back until it is read, for scripts that follow the scrolling. */
+export const SCROLL_SETTLE_MS = 300;
+
+/** F10 "URL rules": saved at most, used on one page at most, and the longest one may be. */
+export const URL_RULES_KEPT = 100;
+export const URL_RULES_ACTIVE = 5;
+export const URL_RULE_CHARS_MAX = 500;
+/** §11.4: addresses handed to the regex worker at a time, and how long it has for one or for many. */
+export const REGEX_BATCH = 500;
+export const REGEX_ONE_MS = 250;
+export const REGEX_BATCH_MS = 1_000;
+/** F11: the width a drawing without a size of its own is drawn at. */
+export const DRAWING_WIDTH = 1_024;
 
 /** §5.4, F5, F14: requests in flight to one host — where each limiter starts, and its hard maximum. */
 export const STORE_REQUESTS_START = 2;
@@ -139,6 +253,28 @@ export const JOB_ERRORS_KEPT = 50;
 /** §7.2: rows removed per transaction when a snapshot is deleted. */
 export const DELETE_CHUNK_ROWS = 500;
 
+/** §7.4, D88: with less than this left on the disk, the panel says so. */
+export const FREE_SPACE_LOW_BYTES = 1_000_000_000;
+
+/**
+ * §7.5: what a history backup may hold, checked while it is read: a file from someone else could be
+ * made to fill the disk. Our own stay far below.
+ */
+export const BACKUP_FILE_MAX_BYTES = 4_000_000_000;
+export const BACKUP_UNPACKED_MAX_BYTES = 20_000_000_000;
+export const BACKUP_ENTRIES_MAX = 10_000;
+export const BACKUP_INDEX_MAX_CHARS = 5_000_000;
+export const BACKUP_LINE_MAX_CHARS = 30_000_000;
+/** Text packs this well only when it was made to; counted from this size on. */
+export const BACKUP_RATIO_MAX = 500;
+export const BACKUP_RATIO_FROM_BYTES = 10_000_000;
+/** Read from the packed file at a time, and at most in one piece: its list of files. */
+export const BACKUP_READ_BYTES = 64 * 1024;
+export const BACKUP_PIECE_MAX_BYTES = 10_000_000;
+
+/** §7.4, F13: about what a saved product takes, for the size shown before a load. */
+export const SAVED_PRODUCT_BYTES = 5_000;
+
 /** §8.1: an export reads the saved products in chunks of this many, or about this many bytes. */
 export const EXPORT_CHUNK_PRODUCTS = 500;
 export const EXPORT_CHUNK_BYTES = 5_000_000;
@@ -167,9 +303,6 @@ export const COLLECTIONS_PAGES_MAX = 100;
 
 /** SRS F5 step 2b: a product listed with exactly this many variants may have been cut short. */
 export const VARIANTS_CUT_AT = 250;
-
-/** SRS F5 "Fallback cost rule": a fallback needing more requests than this asks first. */
-export const FALLBACK_ASK_ABOVE = 50;
 
 /** §6.6: addresses read from one sitemap file — the Sitemaps protocol's own limit. */
 export const SITEMAP_URLS_MAX = 50_000;

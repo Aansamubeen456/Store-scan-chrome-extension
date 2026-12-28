@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SETTINGS,
+  SETTING_GROUPS,
   SETTING_KEYS,
   clampSetting,
   clampSettings,
+  defaultsOf,
+  settingChanges,
   storeConcurrency,
+  type SettingKey,
 } from '../../src/core/settings/schema';
 
 /** A stand-in for chrome.storage.local: enough for platform/settings, nothing more. */
@@ -18,6 +22,9 @@ function fakeChromeStorage() {
     },
     set: async (items: Record<string, unknown>) => {
       for (const [name, value] of Object.entries(items)) store.set(name, value);
+    },
+    remove: async (keys: string[]) => {
+      for (const key of keys) store.delete(key);
     },
   });
   vi.stubGlobal('chrome', {
@@ -69,6 +76,63 @@ describe('settings schema (SRS F14)', () => {
   });
 });
 
+describe('the Settings screen’s table (SRS F14)', () => {
+  it('[F14] shows every setting, each in one group', () => {
+    expect(Object.values(SETTING_GROUPS).flat().toSorted()).toEqual([...SETTING_KEYS].toSorted());
+  });
+
+  it('[F14] lists what would change, the less careful changes first', () => {
+    const now = clampSettings({ storeConcurrency: 2, removeAccessAfterJob: true });
+    expect(settingChanges(now, { ...now })).toEqual([]);
+    expect(
+      settingChanges(now, {
+        appearance: 'dark',
+        storeConcurrency: 4,
+        cdnConcurrency: 1,
+        csvStatus: 'active',
+        removeAccessAfterJob: false,
+      }),
+    ).toEqual([
+      { key: 'storeConcurrency', from: 2, to: 4, riskier: true },
+      { key: 'csvStatus', from: 'draft', to: 'active', riskier: true },
+      { key: 'removeAccessAfterJob', from: true, to: false, riskier: true },
+      { key: 'appearance', from: 'system', to: 'dark', riskier: false },
+      { key: 'cdnConcurrency', from: 6, to: 1, riskier: false },
+    ]);
+  });
+
+  it('[F14] knows which way each safety choice is the less careful one', () => {
+    const riskier = (key: SettingKey, from: unknown, to: unknown): boolean | undefined =>
+      settingChanges({ ...clampSettings({}), [key]: from }, { [key]: to })[0]?.riskier;
+    const numbers = SETTING_GROUPS.requests.filter((key) => SETTINGS[key].kind === 'int');
+    expect(numbers).toHaveLength(7);
+    for (const key of numbers) {
+      expect([key, riskier(key, 1, 2), riskier(key, 2, 1)]).toEqual([key, true, false]);
+    }
+    const choices: [SettingKey, unknown, unknown][] = [
+      ['politeness', 'gentle', 'normal'],
+      ['csvStatus', 'draft', 'active'],
+      ['removeAccessAfterJob', true, false],
+      ['appListUpdates', false, true],
+      ['keepHistory', false, true],
+      ['diagnosticsLog', false, true],
+    ];
+    for (const [key, careful, less] of choices) {
+      expect([key, riskier(key, careful, less), riskier(key, less, careful)]).toEqual([
+        key,
+        true,
+        false,
+      ]);
+    }
+    expect(riskier('snapshotsPerStore', 1, 2)).toBe(false);
+  });
+
+  it('[F14] gives the defaults of the settings it is asked for', () => {
+    expect(defaultsOf(SETTING_GROUPS.history)).toEqual({ keepHistory: true, snapshotsPerStore: 5 });
+    expect(defaultsOf(SETTING_KEYS)).toEqual(clampSettings({}));
+  });
+});
+
 describe('settings storage', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -98,6 +162,16 @@ describe('settings storage', () => {
     expect(settings.keepHistory).toBe(true);
     expect(settings.appListUpdates).toBe(false);
     expect(local.size).toBe(0);
+  });
+
+  it('[F14] a reset leaves nothing stored, and touches only what it is asked for', async () => {
+    const { local } = fakeChromeStorage();
+    const { readSettings, resetSettings, writeSetting } = await import('../../src/app/settings');
+    await writeSetting('csvStatus', 'active');
+    await writeSetting('imageQuality', 60);
+    await resetSettings(SETTING_GROUPS.export);
+    expect(local.has('setting:csvStatus')).toBe(false);
+    expect(await readSettings()).toMatchObject({ csvStatus: 'draft', imageQuality: 60 });
   });
 
   it('holds a stored value that is out of range to the hard limit on read', async () => {

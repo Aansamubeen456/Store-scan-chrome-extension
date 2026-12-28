@@ -7,5 +7,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: 'list',
-  timeout: 30_000,
+  // The panel is a tab behind the page here, and Chrome draws such a tab about once a second: a click,
+  // which waits for two still frames, takes two. In the side panel it is at once.
+  timeout: 45_000,
 });

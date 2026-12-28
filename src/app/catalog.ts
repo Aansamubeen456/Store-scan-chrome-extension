@@ -24,14 +24,14 @@ import { readCollectionRef, type CollectionRef } from '../core/catalog/collectio
 import { collectionProductsUrl } from '../core/shopify/collections';
 import { isRoot } from '../core/shopify/prefix';
 import { isProductsPage, productsPageUrl, readProductsPage } from '../core/shopify/products';
-import { whenOnline } from '../platform/online';
 import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import { collectionsListRun } from './collections';
 import { enrichRun } from './enrich';
 import { membershipRun } from './membership';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
-import { pinStoreCeiling } from './net';
+import { pinCeiling } from './net';
+import { SelfResume } from './self-resume';
 import { PAUSED, SnapshotLoad, turnReaderOff, type CatalogDeps, type Step } from './snapshot-load';
 
 export type { CatalogDeps } from './snapshot-load';
@@ -96,7 +96,7 @@ export function catalogRun(deps: CatalogDeps): JobRun {
       return { state: 'failed', reason: 'nothing-saved' };
     }
     const host = new URL(scope.origin).host;
-    const unpin = (deps.pinCeiling ?? pinStoreCeiling)(host, storeConcurrency(ctx.job.settings));
+    const unpin = (deps.pinCeiling ?? pinCeiling)(host, storeConcurrency(ctx.job.settings));
     // Stops this run's own requests once it has settled, even while others are still out.
     const own = new AbortController();
     try {
@@ -312,20 +312,14 @@ export interface EnrichStart {
  */
 export class CatalogJobs {
   private readonly run: JobRun;
-  private readonly waits = new Map<string, () => void>();
-  /** When a job waiting on the store resumes by itself, for the jobs list. */
-  private readonly resumesAt = new Map<string, number>();
-  /** Jobs already resumed once after a store's wait: limited again, they wait for a click. */
-  private readonly resumedAfterWait = new Set<string>();
+  private readonly waits: SelfResume;
 
   constructor(
     private readonly engine: JobEngine,
     deps: Omit<CatalogDeps, 'onSelfPause'>,
   ) {
-    const withPause: CatalogDeps = {
-      ...deps,
-      onSelfPause: (jobId, reason, until) => this.resumeLater(jobId, reason, until),
-    };
+    this.waits = new SelfResume((jobId) => this.engine.resume(jobId, this.run, 'write'));
+    const withPause: CatalogDeps = { ...deps, onSelfPause: this.waits.later };
     const catalog = catalogRun(withPause);
     const list = collectionsListRun(withPause);
     const membership = membershipRun(withPause);
@@ -460,52 +454,26 @@ export class CatalogJobs {
   }
 
   resume(jobId: string): Promise<StartResult> {
-    this.forget(jobId);
+    this.waits.forget(jobId);
     return this.engine.resume(jobId, this.run, 'write');
   }
 
   pause(jobId: string): Promise<boolean> {
-    this.forget(jobId);
+    this.waits.forget(jobId);
     return this.engine.pause(jobId);
   }
 
   cancel(jobId: string): Promise<boolean> {
-    this.forget(jobId);
+    this.waits.forget(jobId);
     return this.engine.cancel(jobId);
   }
 
   /** When a job paused by the store's wait resumes by itself, or null. */
   resumeTime(jobId: string): number | null {
-    return this.resumesAt.get(jobId) ?? null;
+    return this.waits.timeOf(jobId);
   }
 
   close(): void {
-    for (const stop of this.waits.values()) stop();
-    this.waits.clear();
-    this.resumesAt.clear();
-  }
-
-  private forget(jobId: string): void {
-    this.waits.get(jobId)?.();
-    this.waits.delete(jobId);
-    this.resumesAt.delete(jobId);
-  }
-
-  private resumeLater(jobId: string, reason: JobReason, until: number | null): void {
-    this.forget(jobId);
-    const resume = (): void => {
-      this.waits.delete(jobId);
-      this.resumesAt.delete(jobId);
-      void this.engine.resume(jobId, this.run, 'write');
-    };
-    if (reason === 'offline') {
-      this.waits.set(jobId, whenOnline(resume));
-    } else if (reason === 'store-limiting' && until !== null) {
-      if (this.resumedAfterWait.has(jobId)) return;
-      this.resumedAfterWait.add(jobId);
-      const timer = setTimeout(resume, Math.max(0, until - Date.now()));
-      this.waits.set(jobId, () => clearTimeout(timer));
-      this.resumesAt.set(jobId, until);
-    }
+    this.waits.close();
   }
 }

@@ -1,6 +1,6 @@
-// The app and theme list in use and its updates (SRS F15 "Status shown", F14 "Check now"): version
-// and day, where the copy came from, the choice to allow updates, and how the last check ended.
-import { useCallback, useState } from 'react';
+// The app and theme list in use and its updates (SRS F15 "Status shown", F14): version and day, where the
+// copy came from, the choice to allow updates, "Check now", and how the last check ended.
+import { useCallback, useEffect, useState } from 'react';
 import { checkForUpdate, UPDATE_SOURCE } from '../../app/updates';
 import { readFingerprintRow } from '../../db/fingerprints';
 import type { StoreScanDb } from '../../db/open';
@@ -16,28 +16,36 @@ const dayOf = (day: string): string =>
 const timeOf = (at: number): string =>
   new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-function Stored({ row, inUse }: { row: FingerprintRow; inUse: number }) {
-  const { list, source, storedAt } = row;
-  return (
-    <p>
-      {W.inUse(list.version, dayOf(list.publishedAt), list.apps.length, list.themes.length)}{' '}
-      {source === 'bundled' ? W.bundled : W.updated(timeOf(storedAt))}
-      {list.version === inUse ? null : ` ${W.nextTime(inUse)}`}
-    </p>
-  );
+/** A check older than this was cut off. */
+const STILL_RUNNING_MS = 60_000;
+const LOOK_AGAIN_MS = 1_000;
+
+export interface AppList {
+  /** Null until it is read, and if it can't be. */
+  row: FingerprintRow | null;
+  /** What a check is doing, or why there was none. */
+  note: string | null;
+  checking: boolean;
+  check(): void;
 }
 
-/** `inUse`: the version this panel started with; an update waits for the next opening. */
-export function AppListView({ db, inUse }: { db: StoreScanDb; inUse: number }) {
+export function useAppList(db: StoreScanDb): AppList {
   const [row, setRow] = useState<FingerprintRow | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const allowed = useSetting('appListUpdates');
 
   const refresh = useCallback(
     () => readFingerprintRow(db).then(setRow, () => setNote(W.failed)),
     [db],
   );
+  useEffect(() => void refresh(), [refresh]);
+  // The check a panel starts with (F15) may still be running: how it ends is read once it has.
+  useEffect(() => {
+    const last = row?.lastCheck;
+    if (last?.result !== 'unfinished' || Date.now() - last.time > STILL_RUNNING_MS) return;
+    const timer = setTimeout(() => void refresh(), LOOK_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [row, refresh]);
 
   const check = (): void => {
     if (checking) return;
@@ -51,33 +59,45 @@ export function AppListView({ db, inUse }: { db: StoreScanDb; inUse: number }) {
       .then(refresh)
       .finally(() => setChecking(false));
   };
+  return { row, note, checking, check };
+}
 
-  const last = row?.lastCheck;
+/** `inUse`: the version this panel started with; an update waits for the next opening. */
+export function StoredList({ list, inUse }: { list: AppList; inUse: number }) {
+  if (list.row === null) return null;
+  const { list: stored, source, storedAt } = list.row;
   return (
-    <details
-      className="app-list"
-      onToggle={(event) => {
-        if (event.currentTarget.open) void refresh();
-      }}
-    >
-      <summary>{W.heading}</summary>
-      {row === null ? null : <Stored row={row} inUse={inUse} />}
+    <p>
+      {W.inUse(stored.version, dayOf(stored.publishedAt), stored.apps.length, stored.themes.length)}{' '}
+      {source === 'bundled' ? W.bundled : W.updated(timeOf(storedAt))}
+      {stored.version === inUse ? null : ` ${W.nextTime(inUse)}`}
+    </p>
+  );
+}
+
+export function lastCheckText({ row }: Pick<AppList, 'row'>): string {
+  const last = row?.lastCheck;
+  return last === undefined ? W.never : W.last(timeOf(last.time), W.result[last.result]);
+}
+
+export function AppListView({ list, inUse }: { list: AppList; inUse: number }) {
+  const allowed = useSetting('appListUpdates');
+  return (
+    <>
+      <StoredList list={list} inUse={inUse} />
       {UPDATE_SOURCE === null ? (
         <p className="panel__muted">{W.notSetUp}</p>
       ) : (
         <>
           <UpdatesChoice host={UPDATE_SOURCE.host} />
           {allowed === true ? (
-            <button type="button" aria-disabled={checking} onClick={check}>
+            <button type="button" aria-disabled={list.checking} onClick={list.check}>
               {W.checkNow}
             </button>
           ) : null}
-          <p role="status">
-            {note ??
-              (last === undefined ? W.never : W.last(timeOf(last.time), W.result[last.result]))}
-          </p>
+          <p role="status">{list.note ?? lastCheckText(list)}</p>
         </>
       )}
-    </details>
+    </>
   );
 }

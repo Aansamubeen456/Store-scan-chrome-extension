@@ -1,11 +1,21 @@
-// Service worker: opens the panel, adds the menu item and opens the welcome page on install —
-// nothing else (docs/DESIGN.md §4.1, D30).
-// It holds no state, fetches no store data and never listens for outside messages (§11.8, D54).
+// Service worker: opens the panel, adds the menu item and opens the welcome page on install (docs/
+// DESIGN.md §4.1, D30), and takes a screenshot at the window's full width, for which the panel has to
+// be closed (§10.5, D65) — nothing else.
+// It holds no other state, fetches no store data and never listens for outside messages (§11.8, D54).
+import { FullWidth } from '../app/full-width';
+import { followFullWidthOrders } from '../platform/full-width';
 import { connectKey, type ConnectHandoff, type ConnectMessage } from '../shared/connect';
 import { PROTOCOL_VERSION } from '../shared/protocol';
 import { STRINGS } from '../shared/strings';
 
 const MENU_ID = 'storescan-connect';
+
+const fullWidth = new FullWidth();
+followFullWidthOrders({
+  begin: (order) => fullWidth.begin(order),
+  stop: () => fullWidth.stop(),
+});
+void fullWidth.recover().catch(() => undefined);
 
 chrome.runtime.onInstalled.addListener((details) => {
   // F0: a fresh install opens the local welcome page — no outside address (D30).
@@ -39,6 +49,7 @@ function connect(tab: chrome.tabs.Tab): void {
   chrome.sidePanel.open({ tabId }).catch(() => {
     // Chrome refused to open the panel; the user can click again.
   });
+  fullWidth.panelOpens(tab.windowId);
 
   const handoff: ConnectHandoff = { tabId, windowId: tab.windowId, at: Date.now() };
   const message: ConnectMessage = { v: PROTOCOL_VERSION, type: 'connect', ...handoff };

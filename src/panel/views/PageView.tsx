@@ -1,18 +1,31 @@
-// One view per page state (SRS B5, F1, F2 special cases). Page-supplied and store-supplied text is
-// shown as plain text only — React escapes it — never as HTML (F2).
-import type { VisitRecord } from '../../app/app-history';
+// One view per page state (SRS B5, F1, F2 special cases): what kind of page it is at the top, then what
+// can be done with it, for a store one tab for each part (docs/DESIGN.md §12.5). Page-supplied and
+// store-supplied text is shown as plain text only — React escapes it — never as HTML (F2).
+import { useState, type ReactNode } from 'react';
 import type { PageState, SavedProfile, StoreStatus } from '../../app/page';
 import { SHOPIFY_SIGNALS, type PageReading } from '../../core/page/classify';
 import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
 import { viewingRoot } from '../../core/shopify/prefix';
 import { STRINGS } from '../../shared/strings';
+import { SECTIONS, type SectionId } from '../sections';
 import { AppsSection } from './AppsSection';
 import { CatalogSection } from './CatalogSection';
+import { Icon, type IconName } from './Icon';
 import { Message } from './Message';
+import { PageImagesSection } from './PageImagesSection';
 import { ProfileCard, ThemeSection } from './ProfileCard';
+import { ScreenshotSection } from './ScreenshotSection';
+import { SectionPanel, Sections } from './Sections';
+import { VisitChanges } from './VisitChanges';
 
 type StoreState = Extract<PageState, { kind: 'store' }>;
+
+/** How a page state looks at a glance; its words say the same. */
+type Tone = 'good' | 'plain' | 'warn';
+
+const hostOf = (origin: string): string | null =>
+  /^https?:/.test(origin) ? new URL(origin).host : null;
 
 function SignalList({ signals }: { signals: readonly (keyof typeof STRINGS.signal)[] }) {
   return (
@@ -24,32 +37,105 @@ function SignalList({ signals }: { signals: readonly (keyof typeof STRINGS.signa
   );
 }
 
-function ReadingView({ reading }: { reading: Extract<PageState, { kind: 'read' }>['reading'] }) {
+/** What kind of page this is: its name and address, then the state in words. */
+function PageHead({
+  icon,
+  host,
+  name,
+  children,
+}: {
+  icon: IconName;
+  host: string | null;
+  name?: StoreProfile['name'];
+  children: ReactNode;
+}) {
+  return (
+    <div className="card head">
+      <span className="tile tile--large">
+        <Icon name={icon} />
+      </span>
+      <div className="head__text">
+        {name === undefined ? null : (
+          <p className="head__name" title={STRINGS.profile.sourceTitle[name.source]}>
+            {name.value}
+          </p>
+        )}
+        {host === null ? null : (
+          <p className={name === undefined ? 'head__name' : 'head__host'}>{host}</p>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function StateHeading({ tone, children }: { tone: Tone; children: string }) {
+  return (
+    <h2 className="panel__heading state" data-tone={tone}>
+      {children}
+    </h2>
+  );
+}
+
+/** A page Store Scan can do nothing with, or not yet: one thing to read, one thing to do. */
+function Empty({ icon, children }: { icon: IconName; children: ReactNode }) {
+  return (
+    <div className="card empty">
+      <span className="tile tile--large">
+        <Icon name={icon} />
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function ReadingView({
+  reading,
+  origin,
+}: {
+  reading: Extract<PageState, { kind: 'read' }>['reading'];
+  origin: string;
+}) {
+  const host = hostOf(origin);
   switch (reading.kind) {
     case 'pdf':
-      return <Message text={STRINGS.restricted} detail={STRINGS.restrictedPdf} />;
+      return (
+        <Empty icon="closed">
+          <Message text={STRINGS.restricted} detail={STRINGS.restrictedPdf} />
+        </Empty>
+      );
     case 'shopify-admin':
-      return <Message text={STRINGS.shopifyAdmin} />;
+      return (
+        <Empty icon="overview">
+          <Message text={STRINGS.shopifyAdmin} />
+        </Empty>
+      );
     case 'theme-editor':
-      return <Message text={STRINGS.themeEditor} />;
+      return (
+        <Empty icon="overview">
+          <Message text={STRINGS.themeEditor} />
+        </Empty>
+      );
     case 'buy-button':
       return (
-        <>
-          <h2 className="panel__heading">{STRINGS.buyButton}</h2>
+        <PageHead icon="website" host={host}>
+          <StateHeading tone="plain">{STRINGS.buyButton}</StateHeading>
           <p className="panel__muted">{STRINGS.buyButtonDetail}</p>
           {reading.linkedShop ? <p>{STRINGS.buyButtonShop(reading.linkedShop)}</p> : null}
-        </>
+        </PageHead>
       );
     case 'not-shopify':
       return (
-        <>
-          <h2 className="panel__heading">{STRINGS.notShopify}</h2>
+        <PageHead icon="website" host={host}>
+          <StateHeading tone="plain">{STRINGS.notShopify}</StateHeading>
           <p className="panel__muted">{STRINGS.notShopifyDetail}</p>
-          <p>{STRINGS.signalsChecked}</p>
-          <SignalList signals={SHOPIFY_SIGNALS} />
           {reading.truncated ? <p className="panel__muted">{STRINGS.partialReading}</p> : null}
-          <p className="panel__muted">{STRINGS.topFrameOnly}</p>
-        </>
+          <details className="more">
+            <summary>{STRINGS.signalsChecked}</summary>
+            <SignalList signals={SHOPIFY_SIGNALS} />
+            <p className="panel__muted">{STRINGS.topFrameOnly}</p>
+          </details>
+        </PageHead>
       );
   }
 }
@@ -58,10 +144,12 @@ function ReadingView({ reading }: { reading: Extract<PageState, { kind: 'read' }
 function Evidence({ reading }: { reading: Extract<PageReading, { kind: 'shopify' }> }) {
   return (
     <>
-      {reading.shop ? <p>{STRINGS.shopifyShop(reading.shop)}</p> : null}
-      <p>{STRINGS.signalsFound}</p>
-      <SignalList signals={reading.signals} />
       {reading.truncated ? <p className="panel__muted">{STRINGS.partialReading}</p> : null}
+      <details className="card fold">
+        <summary>{STRINGS.signalsFound}</summary>
+        {reading.shop ? <p>{STRINGS.shopifyShop(reading.shop)}</p> : null}
+        <SignalList signals={reading.signals} />
+      </details>
     </>
   );
 }
@@ -71,7 +159,8 @@ const timeOf = (at: number): string =>
 
 function TryAgain({ onRecheck }: { onRecheck(): void }) {
   return (
-    <button type="button" onClick={onRecheck}>
+    <button type="button" className="primary" onClick={onRecheck}>
+      <Icon name="refresh" />
       {STRINGS.storeTryAgain}
     </button>
   );
@@ -93,64 +182,36 @@ function Profile({
   return <ProfileCard profile={saved.profile} asOf={saved.lastSeenAt} headless={headless} />;
 }
 
-function CheckView({
-  check,
-  profile,
-  visit,
-  state,
-  onRecheck,
-}: {
-  check: StoreCheck;
-  profile: StoreProfile | null;
-  visit: VisitRecord;
-  state: StoreState;
-  onRecheck(): void;
-}) {
+/** What the store's answer came to, in the page's head. */
+function CheckView({ check, onRecheck }: { check: StoreCheck; onRecheck(): void }) {
   switch (check.state) {
     case 'online':
       return (
         <>
-          <h2 className="panel__heading">{STRINGS.storeOnline}</h2>
+          <StateHeading tone="good">{STRINGS.storeOnline}</StateHeading>
           {check.problem ? (
             <Message
               text={STRINGS.storeDetailsMissing[check.problem]}
               detail={STRINGS.storeDetailsFromPage}
             />
           ) : null}
-          <Profile profile={profile} saved={state.saved} />
-          <CatalogSection
-            storeKey={new URL(state.probe.origin).host}
-            origin={state.probe.origin}
-            viewingPrefix={viewingRoot(state.probe.path, state.probe.shopify?.routesRoot)}
-            reported={check.meta?.publishedProductsCount ?? null}
-            collectionsReported={check.meta?.publishedCollectionsCount ?? null}
-            viewingCurrency={profile?.viewingCurrency?.value ?? null}
-            visitCountry={profile?.marketCountry?.value ?? null}
-            visitLocale={profile?.locale?.value ?? null}
-          />
-          <AppsSection tabId={state.tabId} page={state.probe} visit={visit} />
-          <Evidence reading={state.reading} />
         </>
       );
     case 'headless':
       return (
         <>
-          <h2 className="panel__heading">
+          <StateHeading tone="plain">
             {STRINGS.storeHeadless[check.confirmed ? 'confirmed' : 'possible']}
-          </h2>
+          </StateHeading>
           <p className="panel__muted">{STRINGS.storeHeadlessDetail}</p>
-          <Profile profile={profile} saved={state.saved} headless />
-          <ThemeSection theme={undefined} headless />
-          <AppsSection tabId={state.tabId} page={state.probe} visit={visit} headless />
-          <Evidence reading={state.reading} />
         </>
       );
     case 'password':
-      return <h2 className="panel__heading">{STRINGS.storePassword}</h2>;
+      return <StateHeading tone="warn">{STRINGS.storePassword}</StateHeading>;
     case 'limited':
       return (
         <>
-          <h2 className="panel__heading">{STRINGS.storeLimited}</h2>
+          <StateHeading tone="warn">{STRINGS.storeLimited}</StateHeading>
           <Message
             text={STRINGS.storeLimitedReason[check.reason]}
             detail={
@@ -172,33 +233,109 @@ function CheckView({
   }
 }
 
-function StoreView({ state, onRecheck }: { state: StoreState; onRecheck(): void }) {
-  const status: StoreStatus = state.status;
-  if (status.kind === 'checking') {
-    return (
-      <>
-        <Message
-          text={STRINGS.checking}
-          detail={status.wait === null ? undefined : STRINGS.checkingWait[status.wait.reason]}
-        />
-        <Profile profile={null} saved={state.saved} />
-      </>
-    );
-  }
-  const { check, profile, visit } = status;
-  const answered = check.state === 'online' || check.state === 'headless';
+/** The tabs a store's view has: all of them while it is asked, then those it can fill. */
+function sectionsFor(status: StoreStatus, saved: SavedProfile | null): readonly SectionId[] {
+  if (status.kind === 'checking' || status.check.state === 'online') return SECTIONS;
+  if (status.check.state === 'headless') return ['overview', 'apps', 'images', 'screenshots'];
+  // S5, S6 and checks that couldn't finish: the saved profile still says what we knew.
+  return saved === null ? [] : ['overview', 'images', 'screenshots'];
+}
+
+function StoreView({
+  state,
+  chosen,
+  onChoose,
+  onRecheck,
+}: {
+  state: StoreState;
+  chosen: SectionId;
+  onChoose(id: SectionId): void;
+  onRecheck(): void;
+}) {
+  const { status, saved, probe, tabId } = state;
+  const storeKey = new URL(probe.origin).host;
+  const checking = status.kind === 'checking';
+  const profile = checking ? null : status.profile;
+  const online = !checking && status.check.state === 'online' ? status.check : null;
+  const headless = !checking && status.check.state === 'headless';
+  const ids = sectionsFor(status, saved);
   return (
     <>
-      <CheckView
-        check={check}
-        profile={profile}
-        visit={visit}
-        state={state}
-        onRecheck={onRecheck}
-      />
-      {/* S5, S6 and checks that couldn't finish: the saved profile still says what we knew. */}
-      {answered ? null : <Profile profile={null} saved={state.saved} />}
-      {status.saveFailed ? <p className="panel__muted">{STRINGS.profile.saveFailed}</p> : null}
+      <PageHead icon="overview" host={storeKey} name={(profile ?? saved?.profile)?.name}>
+        {checking ? (
+          <Message
+            text={STRINGS.checking}
+            detail={status.wait === null ? undefined : STRINGS.checkingWait[status.wait.reason]}
+          />
+        ) : (
+          <>
+            <CheckView check={status.check} onRecheck={onRecheck} />
+            {status.saveFailed ? (
+              <p className="panel__muted">{STRINGS.profile.saveFailed}</p>
+            ) : null}
+          </>
+        )}
+      </PageHead>
+      <Sections ids={ids} storeKey={storeKey} chosen={chosen} onChoose={onChoose}>
+        {ids.length === 0 ? null : (
+          <SectionPanel id="overview">
+            <Profile profile={profile} saved={saved} headless={headless} />
+            {headless ? (
+              <div className="card">
+                <ThemeSection theme={undefined} headless />
+              </div>
+            ) : null}
+            {checking || (online === null && !headless) ? null : (
+              <>
+                <VisitChanges storeKey={storeKey} visit={status.visit} />
+                <Evidence reading={state.reading} />
+              </>
+            )}
+            {checking && saved === null ? <NotYet /> : null}
+          </SectionPanel>
+        )}
+        {online === null ? null : (
+          <CatalogSection
+            storeKey={storeKey}
+            origin={probe.origin}
+            viewingPrefix={viewingRoot(probe.path, probe.shopify?.routesRoot)}
+            reported={online.meta?.publishedProductsCount ?? null}
+            collectionsReported={online.meta?.publishedCollectionsCount ?? null}
+            viewingCurrency={profile?.viewingCurrency?.value ?? null}
+            visitCountry={profile?.marketCountry?.value ?? null}
+            visitLocale={profile?.locale?.value ?? null}
+          />
+        )}
+        {checking
+          ? (['products', 'collections', 'apps'] as const).map((id) => (
+              <SectionPanel key={id} id={id}>
+                <NotYet />
+              </SectionPanel>
+            ))
+          : null}
+        {checking || (online === null && !headless) ? null : (
+          <SectionPanel id="apps">
+            <AppsSection tabId={tabId} page={probe} visit={status.visit} headless={headless} />
+          </SectionPanel>
+        )}
+        <PageTools tabId={tabId} origin={probe.origin} />
+      </Sections>
+    </>
+  );
+}
+
+const NotYet = () => <p className="card panel__muted">{STRINGS.sections.notYet}</p>;
+
+/** What works on any page Chrome lets us into, a store or not (F10, F12). */
+function PageTools({ tabId, origin }: { tabId: number; origin: string }) {
+  return (
+    <>
+      <SectionPanel id="images">
+        <PageImagesSection key={`images-${tabId}`} tabId={tabId} origin={origin} />
+      </SectionPanel>
+      <SectionPanel id="screenshots">
+        <ScreenshotSection key={`shots-${tabId}`} tabId={tabId} />
+      </SectionPanel>
     </>
   );
 }
@@ -212,34 +349,66 @@ export function PageView({
   onScanAnyway(): void;
   onRecheck(): void;
 }) {
+  // Kept from page to page: whoever looks at a store's products goes on doing so on its next page.
+  const [chosen, setChosen] = useState<SectionId>('overview');
   switch (state.kind) {
     case 'starting':
     case 'reading':
-      return <Message text={STRINGS.reading} />;
+      return (
+        <Empty icon="history">
+          <Message text={STRINGS.reading} />
+        </Empty>
+      );
     case 'waiting':
-      return state.canScanAnyway ? (
-        <>
-          <Message text={STRINGS.waiting} detail={STRINGS.waitingLong} />
-          <button type="button" onClick={onScanAnyway}>
-            {STRINGS.scanAnyway}
-          </button>
-        </>
-      ) : (
-        <Message text={STRINGS.waiting} />
+      return (
+        <Empty icon="history">
+          {state.canScanAnyway ? (
+            <>
+              <Message text={STRINGS.waiting} detail={STRINGS.waitingLong} />
+              <button type="button" className="primary" onClick={onScanAnyway}>
+                {STRINGS.scanAnyway}
+              </button>
+            </>
+          ) : (
+            <Message text={STRINGS.waiting} />
+          )}
+        </Empty>
       );
     case 'restricted':
       return (
-        <Message text={STRINGS.restricted} detail={state.pdf ? STRINGS.restrictedPdf : undefined} />
+        <Empty icon="closed">
+          <Message
+            text={STRINGS.restricted}
+            detail={state.pdf ? STRINGS.restrictedPdf : undefined}
+          />
+        </Empty>
       );
     case 'not-connected':
-      return <Message text={STRINGS.notConnected} />;
+      return (
+        <Empty icon="pointer">
+          <Message text={STRINGS.notConnected} />
+        </Empty>
+      );
     case 'no-answer':
-      return <Message text={STRINGS.noAnswer} detail={STRINGS.tryAgain} />;
+      return (
+        <Empty icon="refresh">
+          <Message text={STRINGS.noAnswer} detail={STRINGS.tryAgain} />
+        </Empty>
+      );
     case 'unreadable':
-      return <Message text={STRINGS.unreadable} detail={STRINGS.tryAgain} />;
+      return (
+        <Empty icon="refresh">
+          <Message text={STRINGS.unreadable} detail={STRINGS.tryAgain} />
+        </Empty>
+      );
     case 'read':
-      return <ReadingView reading={state.reading} />;
+      return (
+        <>
+          <ReadingView reading={state.reading} origin={state.origin} />
+          <PageTools tabId={state.tabId} origin={state.origin} />
+        </>
+      );
     case 'store':
-      return <StoreView state={state} onRecheck={onRecheck} />;
+      return <StoreView state={state} chosen={chosen} onChoose={setChosen} onRecheck={onRecheck} />;
   }
 }

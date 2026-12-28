@@ -146,8 +146,11 @@ const DATA_IMAGE = /^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/;
 /** The frame's own policy: images only from Shopify's CDN and inline, styles only inline. */
 export const FRAME_POLICY = `default-src 'none'; img-src https://${SHOPIFY_IMAGE_CDN} data:; style-src 'unsafe-inline'`;
 
-const FRAME_STYLE = `
-:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+/** Light, dark, or as the computer says (F14): the frame doesn't take it from the panel around it. */
+export type FrameColours = 'light dark' | 'light' | 'dark';
+
+const frameStyle = (colours: FrameColours): string => `
+:root { color-scheme: ${colours}; font: 14px/1.5 system-ui, sans-serif; }
 body { margin: 8px; overflow-wrap: anywhere; }
 img { max-width: 100%; height: auto; }
 table { border-collapse: collapse; max-width: 100%; }
@@ -162,6 +165,7 @@ export function describedDocument(
   clean: CleanDescription,
   images: readonly (string | null | undefined)[],
   labels: FrameLabels,
+  colours: FrameColours = 'light dark',
 ): FrameDocument {
   const doc = new DOMParser().parseFromString(
     `<!DOCTYPE html><html><head></head><body>${clean.html}</body></html>`,
@@ -203,7 +207,7 @@ export function describedDocument(
   referrer.setAttribute('name', 'referrer');
   referrer.setAttribute('content', 'no-referrer');
   const style = doc.createElement('style');
-  style.textContent = FRAME_STYLE;
+  style.textContent = frameStyle(colours);
   // The policy comes first, so it covers everything after it.
   doc.head.append(meta, charset, referrer, style);
   return { html: `<!DOCTYPE html>${doc.documentElement.outerHTML}`, brand: 'frame-document' };

@@ -119,6 +119,7 @@ test('speed and memory with 25,000 products (SRS B8)', async () => {
     // 2. Loading all 25,000, with the panel on screen.
     await panel.tasks();
     const loadStarted = Date.now();
+    await panel.click(STRINGS.sections.names.products);
     await panel.click(STRINGS.catalog.load);
     let peak = 0;
     let done = false;
@@ -140,6 +141,7 @@ test('speed and memory with 25,000 products (SRS B8)', async () => {
     );
 
     // 3. Which products each collection holds, for the collection filter.
+    await panel.click(STRINGS.sections.names.collections);
     await panel.click(STRINGS.collections.membership);
     await panel.shows('.jobs button', STRINGS.catalog.ask.continue, 10_000);
     await panel.click(STRINGS.catalog.ask.continue);
@@ -148,6 +150,8 @@ test('speed and memory with 25,000 products (SRS B8)', async () => {
     results['collections read, main-thread tasks'] = tasksOf(await panel.tasks());
 
     // 4. Inputs, from the event to the next frame and to the list showing the answer.
+    await panel.click(STRINGS.sections.names.products);
+    await panel.timing(500);
     await panel.focus(B.search);
     const typed: Timing[] = [];
     for (const letter of 'silk red') typed.push(await panel.timedKey(letter));
@@ -276,9 +280,9 @@ test('speed and memory with 25,000 products (SRS B8)', async () => {
   }
 });
 
-/** The sorts as the list offers them after "Store order", without a collection chosen. */
+/** The sorts as the list offers them after "Store order": no collection chosen, no bestsellers read. */
 const SORT_ORDER = (Object.keys(B.sorts) as (keyof typeof B.sorts)[]).filter(
-  (key) => key !== 'store' && key !== 'collection',
+  (key) => key !== 'store' && key !== 'collection' && key !== 'bestsellers',
 );
 
 /** Every collection's page is one of the store's own: each lists 250 products. */

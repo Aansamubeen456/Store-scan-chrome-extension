@@ -142,6 +142,19 @@ export interface CollectionListSnapshotRow {
   membership?: MembershipReport;
 }
 
+/**
+ * Lasting access to one site that a job asked for (SRS B10 HostGrant, F11; docs/DESIGN.md §12.2):
+ * removed once none of its jobs can still need it, unless it is remembered. Access the user gave on
+ * Chrome's own page has no row, and is never removed by us.
+ */
+export interface HostGrantRow {
+  origin: string;
+  grantedAt: number;
+  remember: boolean;
+  /** Ids of the jobs using it. */
+  jobs: string[];
+}
+
 /** A collection of a list snapshot (SRS B10 Collection), in the store's list order. */
 export interface CollectionRow {
   snapshotId: string;
@@ -227,11 +240,11 @@ export interface StoreScanDB extends DBSchema {
     value: LaterRow & { jobId: string; seq: number };
     indexes: { jobPart: [string, number]; jobStatus: [string, string] };
   };
-  hostGrants: { key: string; value: LaterRow & { origin: string } };
+  hostGrants: { key: string; value: HostGrantRow };
   // One row under the fixed key "active" (out-of-line key).
   fingerprints: { key: string; value: FingerprintRow };
   diagnostics: { key: string; value: DiagnosticEntry; indexes: { time: number } };
-  handles: { key: string; value: LaterRow & { name: string } };
+  handles: { key: string; value: { name: string; handle: FileSystemDirectoryHandle } };
 }
 
 export type StoreName =

@@ -139,6 +139,15 @@ describe('a description, formatted (SRS F7, DESIGN §11.3)', () => {
     }
   });
 
+  it('[F14] the frame is light or dark as the user chose, or as the computer says', () => {
+    const clean = cleanDescription('<p>Hi</p>', STORE);
+    const styleOf = (...colours: ['dark'] | []): string | null =>
+      parse(describedDocument(clean, [], LABELS, ...colours).html).querySelector('style')
+        ?.textContent ?? null;
+    expect(styleOf()).toContain('color-scheme: light dark;');
+    expect(styleOf('dark')).toContain('color-scheme: dark;');
+  });
+
   it('[D6] only a frame with no sandbox permissions is given the document', () => {
     const doc = describedDocument(cleanDescription('<p>Hi</p>', STORE), [], LABELS);
     const open = document.createElement('iframe');

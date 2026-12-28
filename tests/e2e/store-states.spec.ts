@@ -3,7 +3,7 @@
 // (tests/e2e/server.ts) and records what each request carried.
 import { expect } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, OTHER, test, unique } from './page-fixture';
+import { clickIcon, heading, openTab, OTHER, test, unique, showSection } from './page-fixture';
 import { STORES, type PageServer } from './server';
 
 const metaRequests = (server: PageServer, host: string) =>
@@ -28,7 +28,10 @@ test('[F1] [D20] S3: one /meta.json request, without cookies or referrer, reused
 
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByText(STRINGS.signalsFound).click();
   await expect(panel.getByText(STRINGS.shopifyShop('fixture-store.myshopify.com'))).toBeVisible();
+  await expect(panel.getByRole('tab')).toHaveCount(6);
+  await showSection(panel, 'products');
   await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toBeVisible();
   const asked = metaRequests(server, STORES.online).slice(before);
   expect(asked).toEqual([
@@ -67,6 +70,7 @@ test('[F1] S4: a headless store, named by its page or by Shopify’s own header'
   await openTab(context, headless);
   await clickIcon(context, extensionId, headless);
   await expect(heading(panel, STRINGS.storeHeadless.confirmed)).toBeVisible();
+  await panel.getByText(STRINGS.signalsFound).click();
   await expect(panel.getByText(STRINGS.signal.oxygen)).toBeVisible();
 
   // Only a myshopify.com link on the page — any site may have one. The 404's `powered-by` header
@@ -75,6 +79,7 @@ test('[F1] S4: a headless store, named by its page or by Shopify’s own header'
   await openTab(context, possible);
   await clickIcon(context, extensionId, possible);
   await expect(heading(panel, STRINGS.storeHeadless.confirmed)).toBeVisible();
+  await panel.getByText(STRINGS.signalsFound).click();
   await expect(panel.getByText(STRINGS.signal['myshopify-address'])).toBeVisible();
 
   // The same weak signal on a site whose 404 names nobody stays "possibly" (P1).

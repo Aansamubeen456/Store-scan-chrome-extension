@@ -1,7 +1,12 @@
 // What a visit's apps leave in history, and the "Unrecognised" file (SRS F4 "Change tracking" and
 // "Unknown", F13, F15; docs/DESIGN.md §4.4, §7.2, V364, D84).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveVisitApps, unsavedVisit, type VisitRecord } from '../../src/app/app-history';
+import {
+  saveVisitApps,
+  unsavedVisit,
+  visitRecord,
+  type VisitRecord,
+} from '../../src/app/app-history';
 import { saveUnrecognised } from '../../src/app/unrecognised-export';
 import type { AppPatterns } from '../../src/core/fingerprints/app-entry';
 import {
@@ -255,7 +260,7 @@ describe('a snapshot’s findings', () => {
     expect(add(before, [open('/', 110)], 100).changed).toBe(false);
   });
 
-  it('[F15] a newer app list never reads as a change in the store', () => {
+  it('[F15] [F15-acceptance] a newer app list never reads as a change in the store', () => {
     const shown = { scripts: [A, 'https://c.example/c.js'], globals: ['cApp'] };
     const before = add(undefined, [open('/', 10, { scripts: shown.scripts })], 5).findings;
     const newer = listOf(6, {
@@ -314,11 +319,14 @@ describe('saving a visit’s apps', () => {
 
   it('[F13] waits for the visit’s own snapshot, then goes on with the one it is kept in', async () => {
     let finish = (_: SavedVisit): void => undefined;
-    const visit: VisitRecord = { saved: new Promise((resolve) => (finish = resolve)) };
+    const visit = visitRecord(new Promise((resolve) => (finish = resolve)));
+    const told = vi.fn();
+    visit.onSaved.add(told);
     const [one, two] = [save(visit), save(visit)];
     expect(chrome.saveApps).not.toHaveBeenCalled();
     finish(saved);
     await Promise.all([one, two]);
+    expect(told).toHaveBeenCalledTimes(2);
     expect(chrome.saveApps.mock.calls.map(([, kept]) => kept)).toEqual([saved, next]);
     expect(chrome.saveApps.mock.calls[0]?.[3]).toEqual({
       origin: STORE,
@@ -330,7 +338,7 @@ describe('saving a visit’s apps', () => {
   it('[F13] with history off, or a visit that isn’t in it, nothing is saved', async () => {
     await save(unsavedVisit());
     chrome.keepHistory = false;
-    const visit: VisitRecord = { saved: Promise.resolve(saved) };
+    const visit = visitRecord(Promise.resolve(saved));
     await save(visit);
     expect(chrome.saveApps).not.toHaveBeenCalled();
     // Turned on again, the visit's snapshot is still the one.
@@ -340,7 +348,7 @@ describe('saving a visit’s apps', () => {
   });
 
   it('[F13] a save that fails is told, and the next one starts from where it was', async () => {
-    const visit: VisitRecord = { saved: Promise.resolve(saved) };
+    const visit = visitRecord(Promise.resolve(saved));
     chrome.saveApps.mockRejectedValueOnce(new Error('disk full'));
     await expect(save(visit)).rejects.toThrow('disk full');
     await save(visit);

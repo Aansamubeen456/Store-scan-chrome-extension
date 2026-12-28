@@ -17,37 +17,19 @@ import type { ProductsSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
 import { useExportView, type ExportView } from '../exportView';
+import { changeImagesView } from '../imagesView';
 import { useMembershipRun } from '../membership';
 import { useSetting } from '../settings';
+import { Icon } from './Icon';
 import { whenOf } from './JobRow';
-import { SeparatorSelect, SettingSelect } from './SettingSelect';
+import { Note } from './Message';
+import { SeparatorSelect, SettingSelect, TargetCurrency } from './SettingSelect';
 
 const E = STRINGS.export;
 const FORMATS: readonly ExportFormat[] = ['analysis-csv', 'json', 'shopify-csv'];
 const HEADER_SETS = ['legacy', 'current'] as const;
 const STATUSES = ['draft', 'active'] as const;
 const COLLECTION_RULES = ['none', 'firstFound', 'mostSpecific'] as const;
-
-/** The target store's currency: none until it is three letters (F8, F14). */
-function TargetCurrency({ value }: { value: string }) {
-  const [text, setText] = useState(value);
-  return (
-    <label className="browse__field">
-      {E.shopify.target}
-      <input
-        type="text"
-        value={text}
-        maxLength={3}
-        placeholder={E.shopify.targetHint}
-        onChange={(event) => {
-          const next = event.target.value.toUpperCase().replace(/[^A-Z]/g, '');
-          setText(next);
-          void writeSetting('targetCurrency', next.length === 3 ? next : '');
-        }}
-      />
-    </label>
-  );
-}
 
 /** Which run names the collections, or that one is needed first (F6 step 4). */
 function RunLine({ run }: { run: PlacingRun | null | undefined }) {
@@ -203,6 +185,15 @@ function ExportForm({
           />
           {placing ? <RunLine run={newestRun} /> : null}
           <TargetCurrency value={importSettings.targetCurrency} />
+          <p className="panel__muted">{STRINGS.images.beforeMoving}</p>
+          <button
+            type="button"
+            onClick={() =>
+              changeImagesView(snapshot.id, { open: true, kind: choice.kind, focus: true })
+            }
+          >
+            {STRINGS.images.openFromExport}
+          </button>
         </>
       ) : null}
       <h5 className="browse__subheading">{E.facts}</h5>
@@ -238,6 +229,7 @@ function ExportForm({
       ) : null}
       <button
         type="button"
+        className="primary wide"
         disabled={
           busy !== null ||
           starting ||
@@ -250,15 +242,18 @@ function ExportForm({
         {busy === 'exporting' ? E.starting : E.start}
       </button>
       {busy === 'loading' ? <p className="panel__muted">{E.busy}</p> : null}
-      {note === null ? null : <p className="panel__muted">{note}</p>}
+      <Note text={note} />
     </div>
   );
 }
 
 export function ExportBlock({
   label = E.open,
+  primary = false,
   ...form
 }: {
+  /** The one thing most people come for here. */
+  primary?: boolean;
   /** The button's text, where several exports are on the page. */
   label?: string;
   tools: CatalogTools;
@@ -270,7 +265,13 @@ export function ExportBlock({
   const [view, change] = useExportView(form.snapshot.id);
   return (
     <div className="export__block">
-      <button type="button" aria-expanded={view.open} onClick={() => change({ open: !view.open })}>
+      <button
+        type="button"
+        className={primary ? 'primary' : undefined}
+        aria-expanded={view.open}
+        onClick={() => change({ open: !view.open })}
+      >
+        <Icon name="download" />
         {label}
       </button>
       {view.open ? (

@@ -3,12 +3,7 @@
 // page by page, or the sitemap's products one `.js` at a time. Pure: the jobs in
 // `app/catalog-fallback.ts` make the requests, and this module decides what each answer adds, when
 // the user must be asked first (the fallback cost rule), and how the load ends.
-import {
-  FALLBACK_ASK_ABOVE,
-  GRAPHQL_COST_BUDGET,
-  GRAPHQL_FIRST_MAX,
-  GRAPHQL_FIRST_START,
-} from '../../shared/limits';
+import { GRAPHQL_COST_BUDGET, GRAPHQL_FIRST_MAX, GRAPHQL_FIRST_START } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import type { ConvertedProduct, ProductWarning, Warnings } from '../shopify/convert';
 import {
@@ -223,9 +218,14 @@ const addWarnings = (into: Warnings, from: Warnings): Warnings => {
 };
 
 /** Whether the next requests need the user's agreement first (F5-FB, the fallback cost rule). */
-export function mustAsk(cursor: FallbackCursor, more: number | null): boolean {
+export function mustAsk(
+  cursor: FallbackCursor,
+  more: number | null,
+  /** The user's own number (`askBeforeRequests`, F14): at most 50. */
+  askAbove: number,
+): boolean {
   if (cursor.approved) return false;
-  return more === null || cursor.requests + more > FALLBACK_ASK_ABOVE;
+  return more === null || cursor.requests + more > askAbove;
 }
 
 /** The question to ask, with the time `more` requests take at the pace so far. */

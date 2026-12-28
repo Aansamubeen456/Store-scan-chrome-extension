@@ -145,6 +145,7 @@ describe('productJs', () => {
         retryAfter: null,
         cfMitigated: null,
         poweredBy: null,
+        apiVersion: null,
       },
       body: JSON.stringify(rawJs()),
     };

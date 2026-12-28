@@ -14,9 +14,20 @@ import { readSettings } from './settings';
  */
 export interface VisitRecord {
   saved: Promise<SavedVisit | null>;
+  /** Called whenever more of the visit was saved. */
+  onSaved: Set<() => void>;
 }
 
-export const unsavedVisit = (): VisitRecord => ({ saved: Promise.resolve(null) });
+export const visitRecord = (saved: Promise<SavedVisit | null>): VisitRecord => ({
+  saved,
+  onSaved: new Set(),
+});
+export const unsavedVisit = (): VisitRecord => visitRecord(Promise.resolve(null));
+
+/** Tells those showing the visit that more of it is saved. */
+export function visitSaved({ onSaved }: VisitRecord): void {
+  for (const tell of onSaved) tell();
+}
 
 /** Saves wait for each other: each builds on the snapshot the last one left. */
 export async function saveVisitApps(
@@ -36,4 +47,5 @@ export async function saveVisitApps(
   });
   visit.saved = next.catch(() => earlier);
   await next;
+  visitSaved(visit);
 }

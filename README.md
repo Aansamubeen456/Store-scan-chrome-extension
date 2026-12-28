@@ -1,33 +1,67 @@
 # Store Scan
 
-A private, local-first Chrome extension for our team. It turns any Shopify store into clean,
-re-importable data (products, collections, theme, apps) and saves images or screenshots from any
-website.
+A private, local-first Chrome extension. It turns any Shopify store into clean data that can be
+imported again, and saves images and screenshots from any website. Everything stays in your browser.
 
-**Status: requirements signed off (SRS v1.0, 2026-12-10; v1.1 adds the agreed design choices).
-Technical design drafted in [docs/DESIGN.md](docs/DESIGN.md) (v0.1, in review). Next: the
-test-store matrix and the M0.5 spikes. There is no code yet.**
+**Status:** being built, for our own team first. Not released yet, and not in the Chrome Web Store.
 
-## How we are building it
+## What it does
 
-1. **Requirements first.** [docs/SRS.md](docs/SRS.md) describes every flow: what triggers it, the
-   steps, the edge cases, the fallback when something breaks, and how we know it works.
-2. **One flow at a time.** Each flow (F0 to F15) is reviewed and agreed in order. When a later
-   flow shows a problem in an earlier one, we go back, fix it, and record the change in the
-   Revision Log (SRS §B12).
-3. **Spikes before code.** Questions that only a real test can answer are listed as milestone
-   M0.5 and answered with small throwaway tests.
-4. **Code after sign-off.** Then `docs/DESIGN.md`, the test-store matrix, and milestone M1.
+- **Store profile:** the store's details, theme and apps, each with what it was recognised by.
+- **Products and collections:** all of them, with filters, statistics and the store's best-selling order.
+- **Exports:** a CSV that Shopify imports, a spreadsheet CSV, JSON and collection lists.
+- **Images:** a whole catalog's or a page's, converted and resized if you like, as a ZIP or single files.
+- **Screenshots:** what is shown, the whole page, one part or an area.
+- **History:** what changed between two visits or two loads, with backup and import.
 
-## Ground rules (from the SRS)
+## Ground rules
 
-- Never invent data. Unknown values stay blank.
-- Never export silently incomplete data. Every job ends with a completeness report.
-- Nothing leaves the browser: no telemetry, no store URLs sent anywhere.
-- Polite to stores: low concurrency, honour rate limits, stop when a store says stop.
-- No bypassing passwords, logins, CAPTCHAs or bot protection.
+- It never invents data. What a store doesn't say stays blank.
+- It never leaves something out silently. Every job ends with a report.
+- It sends nothing about you or the stores you open to anyone
+  ([privacy policy](docs/store/privacy-policy.md)).
+- It is polite to stores: few requests at once, and it stops when a store says stop.
+- It doesn't get around passwords, logins, CAPTCHAs or bot protection.
+- Product texts and photos are the store owner's. Use it for research, or for stores you own or have
+  permission to copy.
 
-## Related project
+Store Scan isn't made by or connected with Shopify.
 
-`D:\Personal projects\shopify-upload-tool` validates and imports the Shopify CSVs this extension
-exports. Both tools share the same CSV column catalog.
+## Installing
+
+[docs/install.md](docs/install.md)
+
+## Working on it
+
+Node 22 and npm. Then, in this folder:
+
+```powershell
+npm ci
+```
+
+```powershell
+npx playwright install chromium
+```
+
+| Command                                               | What it does                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run dev`                                         | Builds into `dist/` and again after each change. Load `dist/` in Chrome, and press Reload |
+| `npm test`                                            | Unit tests, and that every rule has a test                                                |
+| `npm run test:browser`                                | Tests of single parts in Chromium                                                         |
+| `npm run e2e`                                         | Tests of the whole extension                                                              |
+| `npm run typecheck`, `npm run lint`, `npm run format` | Types, code rules, formatting                                                             |
+| `npm run package`                                     | A release ZIP, in `release/` ([how to make a release](docs/qa/release.md))                |
+
+A build empties its folder, which breaks a panel that is open from it. To keep a copy in use while you
+build or test, send the build somewhere else with `STORESCAN_DIST=<folder>`.
+
+## Where things are written down
+
+| Document                                       | What is in it                                   |
+| ---------------------------------------------- | ----------------------------------------------- |
+| [docs/SRS.md](docs/SRS.md)                     | What Store Scan does and the rules it keeps     |
+| [docs/DESIGN.md](docs/DESIGN.md)               | How it is built, and why                        |
+| [docs/app-list.md](docs/app-list.md)           | Publishing a newer list of apps and themes      |
+| [docs/store/listing.md](docs/store/listing.md) | The texts and pictures for the Chrome Web Store |
+| [docs/qa](docs/qa)                             | Checks by hand, and what the live checks found  |
+| [CHANGELOG.md](CHANGELOG.md)                   | What changed in each version                    |

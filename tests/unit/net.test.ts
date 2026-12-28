@@ -18,7 +18,14 @@ const answer = (
   kind: 'answer',
   status,
   body,
-  headers: { contentType: '', retryAfter: null, cfMitigated: null, poweredBy: null, ...headers },
+  headers: {
+    contentType: '',
+    retryAfter: null,
+    cfMitigated: null,
+    poweredBy: null,
+    apiVersion: null,
+    ...headers,
+  },
 });
 
 const now0 = 0;
@@ -123,6 +130,19 @@ describe('request', () => {
     expect(sent).toBeLessThanOrEqual(12);
   });
 
+  it('[F10] [F14] stops at the caller’s own limit, which never raises the usual one', async () => {
+    const bytes = (length: number, maxBytes: number) =>
+      request('https://a.example/', {
+        expect: 'image-file',
+        maxBytes,
+        fetchFn: async () =>
+          new Response('x', { headers: { 'content-length': String(length), 'content-type': '' } }),
+      });
+    expect((await bytes(1_000_000, 1_000_000)).kind).toBe('answer');
+    expect(await bytes(1_000_001, 1_000_000)).toEqual({ kind: 'too-large' });
+    expect(await bytes(100_000_001, 900_000_000)).toEqual({ kind: 'too-large' });
+  });
+
   it('times out when nothing new arrives, not on total time', async () => {
     const stalled = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -138,11 +158,12 @@ describe('request', () => {
       kind: 'timeout',
     });
 
-    // Slow but steady: 6 pieces, 30 ms apart, with a 50 ms stall limit.
+    // Slow but steady: 6 pieces, 60 ms apart, with a 250 ms stall limit: longer in total, and room
+    // enough that a busy test machine's own pauses don't decide it.
     let pieces = 0;
     const trickle = new ReadableStream<Uint8Array>({
       async pull(controller) {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await new Promise((resolve) => setTimeout(resolve, 60));
         pieces += 1;
         if (pieces > 6) controller.close();
         else controller.enqueue(new TextEncoder().encode('a'));
@@ -151,7 +172,7 @@ describe('request', () => {
     const slow = await request('https://a.example/', {
       expect: 'json',
       fetchFn: async () => new Response(trickle),
-      stallMs: 50,
+      stallMs: 250,
     });
     expect(slow).toMatchObject({ kind: 'answer', body: 'aaaaaa' });
   });
@@ -221,6 +242,20 @@ describe('readAnswer', () => {
       contentType: 'image/webp',
     });
     expect(readAnswer(image, now, 'json')).toEqual({ kind: 'unexpected-answer' });
+    // An image to save (F9): its bytes decide later (D51), whatever it is called; a page never is.
+    const file = (contentType: string): RawAnswer =>
+      ({ ...answer(200, '', { contentType }), bytes }) as RawAnswer;
+    for (const contentType of ['image/webp', 'application/octet-stream', '']) {
+      expect(readAnswer(file(contentType), now, 'image-file')).toEqual({
+        kind: 'image-file',
+        bytes,
+        contentType,
+      });
+    }
+    const nothing = { ...file('image/png'), bytes: new Uint8Array(0) } as RawAnswer;
+    expect(readAnswer(nothing, now, 'image-file')).toEqual({ kind: 'unexpected-answer' });
+    const page = { ...answer(200, '<html></html>', { contentType: 'text/html' }), bytes };
+    expect(readAnswer(page as RawAnswer, now, 'image-file').kind).not.toBe('image-file');
     const empty = { ...answer(200, '', { contentType: 'image/png' }), bytes: new Uint8Array(0) };
     expect(readAnswer(empty as RawAnswer, now, 'image')).toEqual({ kind: 'unexpected-answer' });
     const text = { ...answer(200, 'x', { contentType: 'text/plain' }), bytes } as RawAnswer;
@@ -233,6 +268,13 @@ describe('readAnswer', () => {
       kind: 'json',
       value: { name: 'A' },
       poweredBy: null,
+    });
+    // The Storefront API says which version answered (§6.3).
+    expect(read(answer(200, '{}', { ...json, apiVersion: '2027-01' }))).toEqual({
+      kind: 'json',
+      value: {},
+      poweredBy: null,
+      apiVersion: '2027-01',
     });
     expect(read(answer(200, '{broken', json))).toEqual({ kind: 'unexpected-answer' });
     expect(read(answer(200, 'plain', { contentType: 'text/plain' }))).toEqual({

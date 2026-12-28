@@ -68,3 +68,11 @@ middle one.
   answers' travel time, and our polite pace.
 - Chrome's Task Manager wasn't read. The process figure is Windows' private memory of the largest page
   process, which should be the extension's.
+
+## After the new look (2026-12-28, DESIGN §12.5)
+
+The same script, twice, with the store's tabs. Loading took 17.5 s both times, no input took 100 ms or more
+(the slowest: back to the list, 71–90 ms; sorting by title, 79–84 ms), and no task ran over 100 ms.
+Scrolling stayed at 18 ms between frames. In the first run one gap was 439 ms long; in the second none was
+over 19 ms, and three more passes on their own had one of 71 ms and no long task. What the computer did
+then isn't known.

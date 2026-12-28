@@ -7,7 +7,9 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { resolve } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
+import { pngOf } from './png';
 
 const PAGES = resolve('tests/e2e/pages');
 
@@ -43,7 +45,7 @@ export const FIXTURE_META = {
 const two = (n: number): string => String(n).padStart(2, '0');
 
 /** A 1×1 PNG: the made-up store's product pictures. */
-const PNG = Buffer.from(
+export const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64',
 );
@@ -61,6 +63,42 @@ export const IMAGES = {
   /** On another host, where nothing answers (port 9): a placeholder. */
   elsewhere: 'http://img.test:9/missing.png',
 } as const;
+
+/** On `img.test`, for tests that put product 4's picture there (`moveElsewhere`). */
+export const ELSEWHERE = { picture: '/photo.png', page: '/page.png' } as const;
+
+/** Not a store: a page with every kind of image (F10). Every request to it is recorded. */
+export const GALLERY = 'gallery.test';
+
+/** A file that holds two icons, one with a script in it. */
+const ICONS =
+  '<svg xmlns="http://www.w3.org/2000/svg">' +
+  '<symbol id="heart" viewBox="0 0 8 8"><path d="M0 0h8v8z"/><script>alert(1)</script></symbol>' +
+  '<symbol id="moon" viewBox="0 0 8 8"><circle r="4"/></symbol></svg>';
+
+/** `/pic/300x200-name.png`: a picture of that size, its own for every address. */
+function pictureAt(path: string): Buffer | null {
+  const [, width, height] = /^\/pic\/(\d+)x(\d+)-([a-z-]+)\.png$/.exec(path) ?? [];
+  if (width === undefined || height === undefined) return null;
+  return pngOf(Number(width), Number(height), crc32(path) % 256);
+}
+
+/** A gallery page's own pictures: no CORS headers, one for members, one only from its own pages. */
+function answerGallery(
+  path: string,
+  referer: string | undefined,
+  response: ServerResponse,
+): boolean {
+  const picture = pictureAt(path);
+  if (picture !== null) send(response, 'image/png', picture);
+  else if (path === '/icons.svg') send(response, 'image/svg+xml', ICONS);
+  else if (path === '/private.png') send(response, 'text/plain', 'Sign in', 401);
+  else if (path === '/guarded.png') {
+    if (referer === undefined) send(response, 'text/plain', 'Hotlinking refused', 403);
+    else send(response, 'image/png', PNG);
+  } else return false;
+  return true;
+}
 
 /**
  * The made-up store's products, as `products.json` lists them: as many as `/meta.json` reports.
@@ -143,6 +181,8 @@ export const FIXTURE_COLLECTIONS = [
   listed: products,
 }));
 
+export type FixtureCollection = (typeof FIXTURE_COLLECTIONS)[number];
+
 const COLLECTION_PRODUCTS = /^\/collections\/([^/]+)\/products\.json$/;
 const PRODUCT_JS = /^\/products\/([^/]+)\.js$/;
 
@@ -176,6 +216,49 @@ function productJs(n: number) {
   };
 }
 
+/** Product numbers in the made-up store's best-selling order: 7, 3 and 1, then from the newest. */
+export const BEST_SELLING = [
+  7,
+  3,
+  1,
+  ...FIXTURE_PRODUCTS.map((_, n) => FIXTURE_PRODUCTS.length - n).filter(
+    (n) => ![7, 3, 1].includes(n),
+  ),
+];
+/** How many products a page of `/collections/all` shows. */
+export const LISTING_PAGE = 10;
+/** What names the products on that page: Shopify's data, only the links, or nothing. */
+export type ListingShows = 'data' | 'links' | 'nothing';
+
+/**
+ * `/collections/all`, sorted by best-selling (F7b), as a theme shows it: a menu with a product link
+ * of its own, two links a product, and Shopify's data about the page in a script. Page 1 also lists a
+ * product that `products.json` doesn't.
+ */
+function listingPage(page: number, shows: ListingShows): string {
+  const at = (Math.max(1, page) - 1) * LISTING_PAGE;
+  const listed = BEST_SELLING.slice(at, at + LISTING_PAGE).flatMap((n) => {
+    const product = FIXTURE_PRODUCTS[n - 1];
+    return product === undefined ? [] : [{ id: product.id, handle: product.handle }];
+  });
+  if (at === 0) listed.splice(1, 0, { id: 7_999_999_999_999, handle: 'only-here' });
+  const meta = JSON.stringify({
+    products: listed.map(({ id }) => ({ id, vendor: '</b>', variants: [] })),
+    page: { pageType: 'collection' },
+  }).replaceAll('/', '\\/');
+  const cards = listed.map(
+    ({ handle }) =>
+      `<li><a href="/collections/all/products/${handle}"><img alt=""></a>` +
+      `<a href="/products/${handle}">${handle}</a></li>`,
+  );
+  return (
+    '<!doctype html><title>Products</title>' +
+    '<header><nav><a href="/products/fixture-product-20">Our favourite</a></nav></header>' +
+    `<main><ul>${shows === 'nothing' ? '' : cards.join('')}</ul></main>` +
+    (shows === 'data' ? `<script>\nvar meta = ${meta};\n</script>` : '')
+  );
+}
+
 /** The paths of the made-up store's product list, cart and collections (F5, F6). */
 export function isCatalogPath(path: string): boolean {
   return (
@@ -197,6 +280,9 @@ function answerCatalog(
   page: number,
   response: ServerResponse,
   hidden: ReadonlySet<string>,
+  elsewhere: string | null,
+  listed: readonly unknown[],
+  collections: readonly FixtureCollection[],
 ): void {
   if (path === '/cart.js') {
     // As Shopify serves it: JSON with a JavaScript type (theme-dawn-demo, 2026-12-15).
@@ -217,18 +303,18 @@ function answerCatalog(
     return send(response, 'text/javascript; charset=utf-8', JSON.stringify(answer), 200, cors);
   }
   if (path === '/collections.json') {
-    const collections = page === 1 ? FIXTURE_COLLECTIONS.map(({ listed: _, ...c }) => c) : [];
+    const onPage = page === 1 ? collections.map(({ listed: _, ...c }) => c) : [];
     return send(
       response,
       'application/json; charset=utf-8',
-      JSON.stringify({ collections }),
+      JSON.stringify({ collections: onPage }),
       200,
       cors,
     );
   }
   const handle = COLLECTION_PRODUCTS.exec(path)?.[1];
   if (handle !== undefined) {
-    const collection = FIXTURE_COLLECTIONS.find((c) => c.handle === handle);
+    const collection = collections.find((c) => c.handle === handle);
     if (collection === undefined || hidden.has(handle)) {
       return send(response, 'text/html', 'Not found', 404);
     }
@@ -241,8 +327,9 @@ function answerCatalog(
       cors,
     );
   }
-  const products = page === 1 ? FIXTURE_PRODUCTS : [];
-  return send(response, 'application/json; charset=utf-8', JSON.stringify({ products }), 200, cors);
+  const list = JSON.stringify({ products: page === 1 ? listed : [] });
+  const body = elsewhere === null ? list : list.replace(IMAGES.elsewhere, elsewhere);
+  return send(response, 'application/json; charset=utf-8', body, 200, cors);
 }
 
 /**
@@ -390,12 +477,24 @@ export interface PageServer {
   url(host: string, path: string): string;
   /**
    * Requests for `/meta.json`, the home page, the address `moved.test` points to, the online
-   * store's `/products.json`, `/cart.js` and collections, and pictures, oldest first; and the
-   * apps store's other pages (F4): `isAppPage` tells them.
+   * store's `/products.json`, `/cart.js` and collections, and pictures, oldest first; the apps
+   * store's other pages (F4): `isAppPage` tells them; and everything asked of `gallery.test` (F10).
    */
   seen: SeenRequest[];
   /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
   hold(host: string, path?: string): () => void;
+  /** Where product 4's picture is from now on; null puts it back. */
+  moveElsewhere(address: string | null): void;
+  /** What the online store's product list holds from now on; null puts `FIXTURE_PRODUCTS` back. */
+  listProducts(products: readonly unknown[] | null): void;
+  /** The online store's collections from now on; null puts `FIXTURE_COLLECTIONS` back. */
+  listCollections(collections: readonly FixtureCollection[] | null): void;
+  /** Rewrites the online store's pages and its `/meta.json` from now on; null stops that. */
+  rewrite(change: ((text: string) => string) | null): void;
+  /** What the online store's sorted page of all products shows from now on (F7b). */
+  showListing(shows: ListingShows): void;
+  /** Pictures of the online store's that answer 404 while they are in it. */
+  missing: Set<string>;
   /** The online store stops publishing a collection: its products answer 404 from now on. */
   hideCollection(handle: string): void;
   close(): Promise<void>;
@@ -412,15 +511,23 @@ function send(
   response.end(body);
 }
 
-function answerMeta(host: string, port: number, response: ServerResponse): void {
+function answerMeta(
+  host: string,
+  port: number,
+  response: ServerResponse,
+  change: (text: string) => string,
+): void {
   switch (host) {
     case STORES.online:
     case STORES.apps:
-    case STORES.closed:
-      return send(response, 'application/json; charset=utf-8', JSON.stringify(FIXTURE_META), 200, {
+    case STORES.closed: {
+      const meta = JSON.stringify(FIXTURE_META);
+      const body = host === STORES.online ? change(meta) : meta;
+      return send(response, 'application/json; charset=utf-8', body, 200, {
         'powered-by': 'Shopify',
         'access-control-allow-origin': '*',
       });
+    }
     case STORES.hidden:
       return send(
         response,
@@ -468,19 +575,40 @@ export async function startPageServer(): Promise<PageServer> {
   const seen: SeenRequest[] = [];
   const held = new Map<string, Promise<void>>();
   const hiddenCollections = new Set<string>();
+  const missing = new Set<string>();
+  let elsewhere: string | null = null;
+  let listed: readonly unknown[] = FIXTURE_PRODUCTS;
+  let collections: readonly FixtureCollection[] = FIXTURE_COLLECTIONS;
+  let shows: ListingShows = 'data';
+  let change: ((text: string) => string) | null = null;
+  const changed = (text: string): string => change?.(text) ?? text;
   let port = 0;
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const address = new URL(request.url ?? '/', 'http://localhost');
     const path = address.pathname;
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
     const catalog = host === STORES.online && isCatalogPath(path);
+    if (host === STORES.online && path === '/collections/all') {
+      const { cookie, referer } = request.headers;
+      seen.push({ host, path: `${path}${address.search}`, cookie, referer });
+      const page = Number(address.searchParams.get('page') ?? 1);
+      return send(response, 'text/html; charset=utf-8', listingPage(page, shows));
+    }
     // Pictures, the store's and other hosts': recorded, to check what each request carried. The
     // store page's own theme files under `/cdn/shop/t/` are the page's, not ours: not recorded.
     const picture =
       path.startsWith('/cdn/shop/files/') || host === 'img.test' || host === 'tracker.test';
     if (picture) {
       seen.push({ host, path, cookie: request.headers.cookie, referer: request.headers.referer });
-      if (host !== STORES.online || !path.endsWith('.png')) {
+      const made = host === 'img.test' ? pictureAt(path) : null;
+      if (made !== null) return send(response, 'image/png', made);
+      if (host === 'img.test' && path === ELSEWHERE.picture) {
+        return send(response, 'image/png', PNG, 200, { 'access-control-allow-origin': '*' });
+      }
+      if (host === 'img.test' && path === ELSEWHERE.page) {
+        return send(response, 'text/html; charset=utf-8', '<h1>Sign in to see this</h1>');
+      }
+      if (host !== STORES.online || !path.endsWith('.png') || missing.has(path)) {
         return send(response, 'text/plain', 'Not found', 404);
       }
       // An `<img>` asks for images first; the panel's own read asks for anything. (Over plain
@@ -493,6 +621,11 @@ export async function startPageServer(): Promise<PageServer> {
           ? {}
           : { 'access-control-allow-origin': '*' };
       return send(response, 'image/png', PNG, 200, cors);
+    }
+    if (host === GALLERY) {
+      const { cookie, referer } = request.headers;
+      seen.push({ host, path, cookie, referer });
+      if (answerGallery(path, referer, response)) return;
     }
     const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
     const appPage = host === STORES.apps && isAppPage(path);
@@ -515,7 +648,7 @@ export async function startPageServer(): Promise<PageServer> {
     if (catalog) {
       const page = Number(address.searchParams.get('page'));
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
-        answerCatalog(path, page, response, hiddenCollections),
+        answerCatalog(path, page, response, hiddenCollections, elsewhere, listed, collections),
       );
       return;
     }
@@ -525,7 +658,7 @@ export async function startPageServer(): Promise<PageServer> {
     if (path === '/meta-target') return send(response, 'application/json', '{}');
     if (path === '/meta.json') {
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
-        answerMeta(host, port, response),
+        answerMeta(host, port, response, changed),
       );
       return;
     }
@@ -537,6 +670,8 @@ export async function startPageServer(): Promise<PageServer> {
       '/admin/products': 'admin.html',
       '/password': 'password.html',
       ...(host === STORES.apps ? { '/products/tee': 'product.html' } : {}),
+      // Apps are held against those of the same page only where a store has such a page (R344).
+      ...(host === STORES.online ? { '/products/with-apps': 'apps.html' } : {}),
     };
     // Password pages other than a theme's: Shopify's generic one, and one without Shopify's marks.
     const ownPassword: Record<string, string> = {
@@ -546,13 +681,18 @@ export async function startPageServer(): Promise<PageServer> {
     const name =
       (path === '/password' ? ownPassword[host] : undefined) ?? named[path] ?? path.slice(1);
     if (!/^[a-z-]+\.html$/.test(name)) return send(response, 'text/plain', 'Not found', 404);
-    let body: Buffer;
+    let body: Buffer | string;
     try {
       body = readFileSync(resolve(PAGES, name));
+      if (host === STORES.online && change !== null) body = change(body.toString('utf8'));
     } catch {
       return send(response, 'text/plain', 'Not found', 404);
     }
-    send(response, 'text/html; charset=utf-8', body);
+    const strict = {
+      'content-security-policy':
+        "default-src 'none'; img-src 'self'; require-trusted-types-for 'script'; trusted-types 'none'",
+    };
+    send(response, 'text/html; charset=utf-8', body, 200, name === 'strict.html' ? strict : {});
   });
   server.on('connection', (socket) => {
     sockets.add(socket);
@@ -563,6 +703,22 @@ export async function startPageServer(): Promise<PageServer> {
   return {
     url: (host, path) => `http://${host}:${port}${path}`,
     seen,
+    missing,
+    moveElsewhere: (address) => {
+      elsewhere = address;
+    },
+    listProducts: (products) => {
+      listed = products ?? FIXTURE_PRODUCTS;
+    },
+    showListing: (now) => {
+      shows = now;
+    },
+    listCollections: (now) => {
+      collections = now ?? FIXTURE_COLLECTIONS;
+    },
+    rewrite: (now) => {
+      change = now;
+    },
     hideCollection: (handle) => {
       hiddenCollections.add(handle);
     },

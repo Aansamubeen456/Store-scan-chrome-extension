@@ -45,8 +45,10 @@ import {
   sitemapIndexUrl,
   type SitemapProduct,
 } from '../core/shopify/sitemap';
+import { STOREFRONT_API_VERSION } from '../core/shopify/versions';
 import { sitemapItemsFrom, type SitemapItemRow } from '../db/catalog';
-import { FALLBACK_ASK_ABOVE, STORE_REQUESTS_MAX } from '../shared/limits';
+import { logDiagnostic } from '../platform/diagnostics';
+import { STORE_REQUESTS_MAX } from '../shared/limits';
 import type { JobContext, JobOutcome } from './jobs';
 import {
   PAUSED,
@@ -66,6 +68,11 @@ type Halt = { outcome: JobOutcome } | null;
 
 /** Shared by both fallbacks: the cost rule's pause, the header flag, the report. */
 abstract class FallbackLoad<C extends GraphqlCursor | SitemapCursor> extends SnapshotLoad<C> {
+  /** How many requests the job may make before it asks (F14), as it was when the job started. */
+  protected get askAbove(): number {
+    return this.ctx.job.settings.askBeforeRequests;
+  }
+
   protected report(cursor: C): CatalogReport {
     return fallbackReport(this.scope, cursor);
   }
@@ -126,6 +133,7 @@ type MoreVariants =
 /** F5-FB (a): the tokenless Storefront API, by cursor (§6.3). */
 export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
   protected readonly sources: ProductSource[] = ['storefront-graphql'];
+  private versionNoted = false;
 
   constructor(
     deps: CatalogDeps,
@@ -141,6 +149,34 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
     return this.scope.market ?? DEFAULT_MARKET;
   }
 
+  /** One query. */
+  private async query(jsonBody: string): Promise<Step> {
+    const step = await this.timed(() =>
+      this.ask(graphqlUrl(this.scope.origin), {
+        expect: 'json',
+        accept: acceptGraphql,
+        throttled: isThrottled,
+        jsonBody,
+      }),
+    );
+    if (step.kind === 'json') this.noteVersion(step.apiVersion);
+    return step;
+  }
+
+  /**
+   * Shopify answers a version it no longer offers with a newer one, without an error (§6.3). The load
+   * goes on, guarded by the shape checks (§6.7); the log says so, once a load.
+   */
+  private noteVersion(answered: string | undefined): void {
+    if (this.versionNoted || answered === undefined || answered === STOREFRONT_API_VERSION) return;
+    this.versionNoted = true;
+    logDiagnostic({
+      area: 'catalog',
+      code: 'graphql.other-version',
+      storeDomain: new URL(this.scope.origin).hostname,
+    });
+  }
+
   protected async load(): Promise<JobOutcome> {
     if (this.ctx.job.cursor !== null) {
       const cursor = readFallbackCursor(this.ctx.job.cursor, 'storefront-graphql');
@@ -154,23 +190,17 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
   }
 
   private async readPages(): Promise<JobOutcome> {
-    const url = graphqlUrl(this.scope.origin);
     while (this.cursor.stop === null) {
       // The fallback cost rule, from the first page's answer on: its cost sizes the estimate.
-      if (this.cursor.pages > 0 || this.cursor.requests >= FALLBACK_ASK_ABOVE) {
+      if (this.cursor.pages > 0 || this.cursor.requests >= Math.max(1, this.askAbove)) {
         const left = graphqlPagesLeft(this.cursor, this.scope.reported);
-        if (mustAsk(this.cursor, left)) {
+        if (mustAsk(this.cursor, left, this.askAbove)) {
           return this.askFirst(askFor(this.cursor, 'pages', left, this.cursor.first));
         }
       }
       const page = this.cursor.pages + 1;
-      const step = await this.timed(() =>
-        this.ask(url, {
-          expect: 'json',
-          accept: acceptGraphql,
-          throttled: isThrottled,
-          jsonBody: productsQueryBody(this.cursor.first, this.cursor.after, this.market),
-        }),
+      const step = await this.query(
+        productsQueryBody(this.cursor.first, this.cursor.after, this.market),
       );
       const halted = await this.halt(step, `page ${page}`);
       if (halted !== null) return halted.outcome;
@@ -255,15 +285,8 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
     const currencies: string[] = [];
     let after = product.moreVariants;
     while (after !== null) {
-      if (mustAsk(this.cursor, 1)) return { kind: 'ask' };
-      const step = await this.timed(() =>
-        this.ask(graphqlUrl(this.scope.origin), {
-          expect: 'json',
-          accept: acceptGraphql,
-          throttled: isThrottled,
-          jsonBody: variantsQueryBody(product.record.id, after ?? '', this.market),
-        }),
-      );
+      if (mustAsk(this.cursor, 1, this.askAbove)) return { kind: 'ask' };
+      const step = await this.query(variantsQueryBody(product.record.id, after ?? '', this.market));
       const halted = await this.halt(step, `product ${product.record.handle}`);
       if (halted !== null) return { kind: 'halt', outcome: halted.outcome };
       if (step.kind !== 'json' || graphqlProblem(step.value) !== null) {
@@ -355,7 +378,7 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
 
   /** Every product file, then the products they name, written once as the job's items. */
   private async readFiles(): Promise<JobOutcome | null> {
-    if (mustAsk(this.cursor, this.cursor.files.length)) {
+    if (mustAsk(this.cursor, this.cursor.files.length, this.askAbove)) {
       return this.askFirst(askFor(this.cursor, 'sitemap-files', this.cursor.files.length, null));
     }
     const seen = new Set<string>();
@@ -403,7 +426,7 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
   private async readProducts(): Promise<JobOutcome> {
     if (this.cursor.stop !== null) return this.outcome();
     const left = this.cursor.listed - this.cursor.nextItem;
-    if (mustAsk(this.cursor, left))
+    if (mustAsk(this.cursor, left, this.askAbove))
       return this.askFirst(askFor(this.cursor, 'products', left, null));
 
     const items = new Map(

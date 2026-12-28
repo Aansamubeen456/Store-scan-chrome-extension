@@ -146,13 +146,11 @@ describe('heavy jobs and their locks (DESIGN §5.1, §5.2)', () => {
     expect(heavy).toEqual([
       'catalog',
       'collection',
-      'compare',
       'enrich',
       'export',
       'membership',
       'page-images',
       'product-images',
-      'screenshot',
     ]);
   });
 

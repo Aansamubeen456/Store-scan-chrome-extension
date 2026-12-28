@@ -6,12 +6,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { readProduct } from '../../app/browse';
 import type { ImageRecord } from '../../core/catalog/record';
 import type { SavedProduct } from '../../db/browse';
-import type { StoreScanDb } from '../../db/open';
+import type { ProductsSnapshotRow } from '../../db/schema';
 import { productAvailability, productPrice } from '../../core/model/definitions';
 import { GALLERY_WIDTH } from '../../core/shopify/images';
 import { STRINGS } from '../../shared/strings';
+import type { CatalogTools } from '../catalog';
 import { htmlToText } from '../dom/text';
+import { useSetting } from '../settings';
 import { FormattedDescription } from './FormattedDescription';
+import { ImagesBlock, type ImagesBusy, type ImagesChoice } from './ImagesBlock';
+import { Icon } from './Icon';
 import { timeOf } from './JobRow';
 import { amountText, priceText } from './money';
 import { RemoteImage } from './RemoteImage';
@@ -128,24 +132,31 @@ function Variants({ saved, currency }: { saved: SavedProduct; currency: string |
 }
 
 export function ProductDetail({
-  db,
-  snapshotId,
+  tools,
+  snapshot,
   productId,
-  origin,
-  currency,
+  imagesBusy,
   onBack,
 }: {
-  db: StoreScanDb;
-  snapshotId: string;
+  tools: CatalogTools;
+  /** Its origin is the connected address: images are judged against it (§9.8, §11.3). */
+  snapshot: ProductsSnapshotRow;
   productId: string;
-  /** The store's, from the connected address: images are judged against it (§9.8, §11.3). */
-  origin: string;
-  currency: string | null;
+  imagesBusy: ImagesBusy;
   onBack(): void;
 }) {
+  const { db } = tools;
+  const { id: snapshotId, origin, currency } = snapshot;
   const [saved, setSaved] = useState<SavedProduct | null | 'reading' | 'failed'>('reading');
-  const [formatted, setFormatted] = useState(false);
+  /** Null until the user says so: then the setting decides (F14). */
+  const [chosen, setFormatted] = useState<boolean | null>(null);
+  const view = useSetting('descriptionView');
+  const formatted = chosen ?? view === 'formatted';
   const back = useRef<HTMLButtonElement>(null);
+  const imageChoices = useMemo<ImagesChoice[]>(
+    () => [{ kind: 'product', count: 1, productIds: [productId] }],
+    [productId],
+  );
 
   useEffect(() => {
     // The view is made afresh for each product it opens, so it starts as "reading".
@@ -178,16 +189,27 @@ export function ProductDetail({
   const title = product?.title ? product.title : STRINGS.browse.untitled;
   return (
     <article className="browse__detail" aria-label={product === null ? undefined : title}>
-      <button ref={back} type="button" onClick={onBack}>
+      <button ref={back} type="button" className="quiet" onClick={onBack}>
+        <Icon name="back" />
         {D.back}
       </button>
       {saved === 'reading' ? <p className="panel__muted">{STRINGS.browse.reading}</p> : null}
       {saved === 'failed' || saved === null ? <p>{D.readFailed}</p> : null}
       {product !== null && typeof saved === 'object' && saved !== null ? (
         <>
-          <h3 className="profile__subheading">{title}</h3>
+          <h3 className="browse__title">{title}</h3>
           <Facts saved={saved} currency={currency} />
           <Gallery images={product.images} origin={origin} title={title} />
+          {product.images.length > 0 ? (
+            <ImagesBlock
+              label={STRINGS.images.openProduct}
+              tools={tools}
+              snapshot={snapshot}
+              choices={imageChoices}
+              busy={imagesBusy}
+              handle={product.handle}
+            />
+          ) : null}
           <Variants saved={saved} currency={currency} />
           <h4 className="browse__subheading">{D.tags}</h4>
           {product.tags.length === 0 ? (
@@ -207,7 +229,7 @@ export function ProductDetail({
               <button
                 type="button"
                 aria-pressed={formatted}
-                onClick={() => setFormatted((on) => !on)}
+                onClick={() => setFormatted(!formatted)}
               >
                 {D.formatted}
               </button>

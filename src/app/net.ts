@@ -7,7 +7,7 @@
 import { readAnswer } from '../core/net/answer';
 import { HostLimiter, limitedRequest, withRequestSlot, type Outcome } from '../core/net/limiter';
 import { request, type Expect } from '../core/net/request';
-import { storeConcurrency } from '../core/settings/schema';
+import { storeConcurrency, type Settings } from '../core/settings/schema';
 import { SHOPIFY_IMAGE_CDN } from '../core/shopify/images';
 import { followHostLimits, readHostLimits, shareHostLimits } from '../platform/limits';
 import { isOnline } from '../platform/online';
@@ -15,24 +15,38 @@ import { followSettings, readSettings } from './settings';
 
 const limiters = new Map<string, Promise<HostLimiter>>();
 let followingOthers = false;
-/** The current setting, once read; followed while the panel is open. */
-let setting: Promise<number> | null = null;
+/** The current settings, once read; followed while the panel is open. */
+let setting: Promise<Settings> | null = null;
 /** The settings pinned by running jobs, per host. */
 const pins = new Map<string, number[]>();
 
-function currentSetting(): Promise<number> {
+function currentSetting(): Promise<Settings> {
   if (setting === null) {
-    setting = readSettings().then(storeConcurrency);
+    setting = readSettings();
     followSettings((settings) => {
-      setting = Promise.resolve(storeConcurrency(settings));
+      setting = Promise.resolve(settings);
       for (const host of limiters.keys()) void applyCeiling(host);
     });
   }
   return setting;
 }
 
+/** Hosts of images on other sites (F11): each its own limiter, gentler than a store's. */
+const otherSites = new Set<string>();
+
+/** From now on this host is asked as "another site" (§5.4), unless it already is a store here. */
+export function asOtherSite(host: string): void {
+  if (!limiters.has(host)) otherSites.add(host);
+}
+
+/** What a host's setting allows (F14): Shopify's image CDN and other sites have their own. */
+export function concurrencyFor(host: string, settings: Settings): number {
+  if (host === SHOPIFY_IMAGE_CDN) return settings.cdnConcurrency;
+  return otherSites.has(host) ? settings.otherSiteConcurrency : storeConcurrency(settings);
+}
+
 async function ceilingOf(host: string): Promise<number> {
-  return Math.min(await currentSetting(), ...(pins.get(host) ?? []));
+  return Math.min(concurrencyFor(host, await currentSetting()), ...(pins.get(host) ?? []));
 }
 
 async function applyCeiling(host: string): Promise<void> {
@@ -41,10 +55,10 @@ async function applyCeiling(host: string): Promise<void> {
 }
 
 /**
- * A running job pins the setting it started with on its store's host, until the returned function
- * is called (V220).
+ * A running job pins the setting it started with on a host it asks, until the returned function is
+ * called (V220).
  */
-export function pinStoreCeiling(host: string, ceiling: number): () => void {
+export function pinCeiling(host: string, ceiling: number): () => void {
   pins.set(host, [...(pins.get(host) ?? []), ceiling]);
   void applyCeiling(host);
   let released = false;
@@ -59,11 +73,17 @@ export function pinStoreCeiling(host: string, ceiling: number): () => void {
   };
 }
 
-function storeLimiter(host: string): Promise<HostLimiter> {
+/**
+ * A host's limiter (§5.4, §9.8): Shopify's image CDN has its own, up to 6 at once (SRS F9); so has
+ * another site an image job asks (F11). Any other host — the store, its own `/cdn/shop/` address
+ * included — is the store's kind.
+ */
+export function limiterOf(host: string): Promise<HostLimiter> {
   let limiter = limiters.get(host);
   if (limiter === undefined) {
     limiter = (async () => {
-      const created = new HostLimiter('store', await ceilingOf(host));
+      const kind = host === SHOPIFY_IMAGE_CDN ? 'cdn' : otherSites.has(host) ? 'other' : 'store';
+      const created = new HostLimiter(kind, await ceilingOf(host));
       const shared = await readHostLimits(host);
       if (shared !== null) created.merge(shared);
       return created;
@@ -75,20 +95,6 @@ function storeLimiter(host: string): Promise<HostLimiter> {
     followHostLimits((other, limits) => void limiters.get(other)?.then((l) => l.merge(limits)));
   }
   return limiter;
-}
-
-let cdnLimiter: HostLimiter | null = null;
-
-/**
- * The limiter an image host's loads follow (§5.4, §9.8): Shopify's image CDN has its own, up to 6
- * at once (SRS F9); any other host — the store's own `/cdn/shop/` address — the store's.
- */
-export function imageLimiter(host: string): Promise<HostLimiter> {
-  if (host === SHOPIFY_IMAGE_CDN) {
-    cdnLimiter ??= new HostLimiter('cdn');
-    return Promise.resolve(cdnLimiter);
-  }
-  return storeLimiter(host);
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
@@ -111,6 +117,8 @@ export interface StoreRequestOptions {
   /** A Storefront GraphQL query, sent with POST (§6.3). */
   jsonBody?: string;
   signal?: AbortSignal;
+  /** Fewer bytes than the usual limit (F14 "Ask before a file larger than"). */
+  maxBytes?: number;
   /** The reader's shape check (§6.7). */
   accept?(value: unknown): boolean;
   /** GraphQL's `THROTTLED` inside a 200: treated like a 429 (§6.3). */
@@ -120,11 +128,14 @@ export interface StoreRequestOptions {
   accessEnded?(): boolean;
 }
 
-/** A request to the connected store's own host. Never throws. */
+/**
+ * A request to the connected store's own host, or for a product's image to Shopify's CDN: each
+ * through its host's limiter. Never throws.
+ */
 export async function storeRequest(url: string, options: StoreRequestOptions): Promise<Outcome> {
   const { signal } = options;
   const host = new URL(url).host;
-  const limiter = await storeLimiter(host);
+  const limiter = await limiterOf(host);
   return limitedRequest({
     limiter,
     attempt: async () => {
@@ -135,7 +146,12 @@ export async function storeRequest(url: string, options: StoreRequestOptions): P
           limiter.target,
           async () =>
             readAnswer(
-              await request(url, { expect: options.expect, jsonBody: options.jsonBody, signal }),
+              await request(url, {
+                expect: options.expect,
+                jsonBody: options.jsonBody,
+                maxBytes: options.maxBytes,
+                signal,
+              }),
               Date.now(),
               options.expect,
             ),

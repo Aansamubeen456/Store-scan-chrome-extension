@@ -4,7 +4,7 @@
 // collection filter and order from the membership run (F6 step 4, D77).
 import { expect, type Page, type Request } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique } from './page-fixture';
+import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
 import { FIXTURE_PRODUCTS, IMAGES, STORES } from './server';
 
 const B = STRINGS.browse;
@@ -20,6 +20,7 @@ async function loaded(
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
   const list = panel.locator('.browse');
@@ -139,6 +140,7 @@ test('[F7] [F7-acceptance] [D76] the selection survives a rescan of the same sto
   await list.getByRole('checkbox', { name: B.select('Fixture product 2') }).check();
   await expect(list.getByText(B.selected(1))).toBeVisible();
 
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.locator('.jobs > li')).toHaveCount(2);
   await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toBeEnabled();
@@ -231,6 +233,7 @@ test('[F7] [F7-acceptance] a load still running shows what it covers so far, and
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   const list = panel.locator('.browse');
+  await showSection(panel, 'products');
   await expect(list.getByText(B.partial(2, 42))).toBeVisible();
   await expect(list.getByText(B.shown(2, 2), { exact: false })).toBeVisible();
   await list.getByRole('searchbox', { name: B.search }).fill('nothing like this');
@@ -350,6 +353,7 @@ test('[F7] [F7-acceptance] [D77] the collection filter and collection order, fro
 
   const section = panel.getByRole('region', { name: STRINGS.collections.heading });
   const before = server.seen.length;
+  await showSection(panel, 'collections');
   await section.getByRole('button', { name: STRINGS.collections.membership }).click();
   await expect(
     section.getByText(`${STRINGS.jobs.membership} — ${STRINGS.jobs.state.completed}`),
@@ -367,6 +371,7 @@ test('[F7] [F7-acceptance] [D77] the collection filter and collection order, fro
     ].map((path) => ({ host: STORES.online, path, cookie: undefined, referer: undefined })),
   );
 
+  await showSection(panel, 'products');
   const choice = list.getByRole('combobox', { name: B.collection, exact: true });
   await choice.selectOption({ label: 'Shirts (5)' });
   await expect(list.getByText(B.shown(5, TOTAL), { exact: false })).toBeVisible();

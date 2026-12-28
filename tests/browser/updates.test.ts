@@ -43,7 +43,7 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('what is sent', () => {
-  it('[F15] nothing while updates are off, not even for "Check now"', async () => {
+  it('[F15] [F15-acceptance] nothing while updates are off, not even for "Check now"', async () => {
     await writeSetting('appListUpdates', false);
     expect(await check()).toBe('off');
     expect(await check(true)).toBe('off');

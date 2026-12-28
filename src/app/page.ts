@@ -27,7 +27,7 @@ import {
   STORE_CHECKS_KEPT,
 } from '../shared/limits';
 import type { ClickAccess } from './access';
-import { unsavedVisit, type VisitRecord } from './app-history';
+import { unsavedVisit, visitSaved, type VisitRecord } from './app-history';
 import { readHomeShopify } from './home';
 import { storeRequest } from './net';
 import { readSettings } from './settings';
@@ -72,7 +72,13 @@ export type PageState =
   /** The probe answered with something that isn't a reading. */
   | { kind: 'unreadable'; tabId: number }
   /** S2, or a special case (admin, theme editor, Buy Button): no request is made. */
-  | { kind: 'read'; tabId: number; reading: Exclude<PageReading, ShopifyReading> }
+  | {
+      kind: 'read';
+      tabId: number;
+      reading: Exclude<PageReading, ShopifyReading>;
+      /** The page's; its images can be listed whatever the page is (F10). */
+      origin: string;
+    }
   /** A page with a Shopify signal: S3–S6 once its check is done. */
   | {
       kind: 'store';
@@ -98,6 +104,8 @@ export interface PageDeps {
   fingerprintVersion: number;
   /** The panel's record of the click's store access (§12.3); jobs read it. */
   access?: ClickAccess;
+  /** A visit was saved: History shows it if it is open (F13). */
+  onSaved?: () => void;
 }
 
 export interface PageWatch {
@@ -279,6 +287,8 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
       // Set before the first look for apps can end, so what it finds waits for this snapshot.
       visit.saved = saving.catch(() => null);
       await saving;
+      visitSaved(visit);
+      deps.onSaved?.();
     } catch (error) {
       logDiagnostic({
         area: 'store',
@@ -328,7 +338,7 @@ export function watchPage(onState: (state: PageState) => void, deps: PageDeps): 
         saved: null,
       };
     }
-    return { kind: 'read', tabId, reading };
+    return { kind: 'read', tabId, reading, origin: probe.origin };
   };
 
   /**

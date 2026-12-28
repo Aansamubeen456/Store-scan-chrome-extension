@@ -2,13 +2,19 @@
 // tab in the same window as the test pages, so it follows them as the side panel would; the toolbar
 // icon is clicked for real through the DevTools protocol. Every `.test` name is the local server.
 import { readFile } from 'node:fs/promises';
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { launchExtension, pageUrl, test as base } from './extension';
 import { startPageServer, type PageServer } from './server';
 
 export const SHOP = 'shop.test';
 export const OTHER = 'other.test';
+
+export const PAGE_SWITCHES = [
+  '--host-resolver-rules=MAP *.test 127.0.0.1',
+  // Lets the DevTools protocol click the toolbar icon (Extensions.triggerAction), §13.2.
+  '--enable-unsafe-extension-debugging',
+];
 
 export const test = base.extend<{ panel: Page }, { server: PageServer }>({
   server: [
@@ -22,35 +28,35 @@ export const test = base.extend<{ panel: Page }, { server: PageServer }>({
   ],
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
   context: async ({}, use) => {
-    const context = await launchExtension([
-      '--host-resolver-rules=MAP *.test 127.0.0.1',
-      // Lets the DevTools protocol click the toolbar icon (Extensions.triggerAction), §13.2.
-      '--enable-unsafe-extension-debugging',
-    ]);
+    const context = await launchExtension(PAGE_SWITCHES);
     await use(context);
     await context.close();
   },
   panel: async ({ context, extensionId }, use) => {
-    // The welcome tab opens on install (F0). Wait for it, then close every tab, so no tab opens or
-    // takes the front behind a test's back, and the only blank tab is one a test makes.
-    await expect
-      .poll(() => context.pages().some((page) => page.url().endsWith('/welcome/index.html')))
-      .toBe(true);
-    for (const page of context.pages()) await page.close();
-    const panel = await context.newPage();
-    await panel.goto(pageUrl(extensionId, 'panel/index.html'));
-    await expect(panel.getByRole('heading', { name: STRINGS.appName })).toBeVisible();
-    // This tab stands in for the side panel. A click still opens Chrome's real one beside it
-    // (measured 2026-12-11), and two panels would each check the store, so the real one is turned
-    // off: the service worker's open is refused and its hand-off still goes out.
-    await panel.evaluate(() => chrome.sidePanel.setOptions({ enabled: false }));
-    await use(panel);
+    await use(await openPanelTab(context, extensionId));
   },
 });
 
 let serial = 0;
 /** Each tab gets its own address, so the click finds the right one. */
 export const unique = (url: string): string => `${url}?n=${++serial}`;
+
+export async function openPanelTab(context: BrowserContext, extensionId: string): Promise<Page> {
+  // The welcome tab opens on install (F0). Wait for it, then close every tab, so no tab opens or
+  // takes the front behind a test's back, and the only blank tab is one a test makes.
+  await expect
+    .poll(() => context.pages().some((page) => page.url().endsWith('/welcome/index.html')))
+    .toBe(true);
+  for (const page of context.pages()) await page.close();
+  const panel = await context.newPage();
+  await panel.goto(pageUrl(extensionId, 'panel/index.html'));
+  await expect(panel.getByRole('heading', { name: STRINGS.appName })).toBeVisible();
+  // This tab stands in for the side panel. A click still opens Chrome's real one beside it
+  // (measured 2026-12-11), and two panels would each check the store, so the real one is turned
+  // off: the service worker's open is refused and its hand-off still goes out.
+  await panel.evaluate(() => chrome.sidePanel.setOptions({ enabled: false }));
+  return panel;
+}
 
 export async function openTab(
   context: BrowserContext,
@@ -83,6 +89,32 @@ export async function clickIcon(
   }
 }
 
+/** Opens one of the tabs of a store's view; the others are hidden until then (DESIGN §12.5). */
+export const showSection = (
+  panel: Page,
+  section: keyof typeof STRINGS.sections.names,
+): Promise<void> =>
+  panel.getByRole('tab', { name: new RegExp(`^${STRINGS.sections.names[section]}\\b`) }).click();
+
+/** Opens Settings (F14), if it isn't open, and this group of it. */
+export async function openSettings(panel: Page, group: string): Promise<Locator> {
+  const open = panel.getByRole('button', { name: STRINGS.settings.open, exact: true });
+  // The button is there once the panel has started.
+  await expect(open.or(panel.getByRole('button', { name: STRINGS.settings.close }))).toBeVisible();
+  if (await open.isVisible()) await open.click();
+  const found = panel.locator('details.settings__group').filter({
+    has: panel.locator('summary', { hasText: new RegExp(`^${group}$`) }),
+  });
+  await expect(found).toHaveCount(1);
+  if ((await found.getAttribute('open')) === null) {
+    await found.locator('summary').first().click();
+  }
+  return found;
+}
+
+export const closeSettings = (panel: Page): Promise<void> =>
+  panel.getByRole('button', { name: STRINGS.settings.close }).click();
+
 export const heading = (panel: Page, name: string) =>
   panel.getByRole('heading', { name, exact: true });
 
@@ -103,14 +135,21 @@ export async function noteNames(panel: Page): Promise<() => Promise<string[]>> {
   return () => panel.evaluate(() => (window as unknown as { exportNames: string[] }).exportNames);
 }
 
-/** The saved files' contents, oldest first. */
-export async function savedFiles(panel: Page): Promise<string[]> {
-  const paths = await panel.evaluate(async () =>
+const savedPaths = (panel: Page): Promise<string[]> =>
+  panel.evaluate(async () =>
     (await chrome.downloads.search({ orderBy: ['startTime'], state: 'complete' })).map(
       (item) => item.filename,
     ),
   );
-  return Promise.all(paths.map((path) => readFile(path, 'utf8')));
+
+/** The saved files' contents, oldest first. */
+export async function savedFiles(panel: Page): Promise<string[]> {
+  return Promise.all((await savedPaths(panel)).map((path) => readFile(path, 'utf8')));
+}
+
+/** The same as bytes, for ZIPs. */
+export async function savedBytes(panel: Page): Promise<Uint8Array[]> {
+  return Promise.all((await savedPaths(panel)).map((path) => readFile(path)));
 }
 
 /** One row of the extension's database (all rows when `key` is null), read from the panel page. */

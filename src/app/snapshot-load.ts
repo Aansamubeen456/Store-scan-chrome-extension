@@ -74,7 +74,7 @@ export function turnReaderOff(source: ReaderName, origin: string, code: Diagnost
 
 /** One answer, as a load sees it. */
 export type Step =
-  | { kind: 'json'; value: unknown }
+  | { kind: 'json'; value: unknown; apiVersion?: string }
   | { kind: 'xml'; text: string }
   | { kind: 'pause'; reason: JobReason; until: number | null }
   | { kind: 'stopped-by-store' }
@@ -84,7 +84,9 @@ export type Step =
 export function stepOf(outcome: Outcome, now: number): Step {
   switch (outcome.kind) {
     case 'json':
-      return { kind: 'json', value: outcome.value };
+      return outcome.apiVersion === undefined
+        ? { kind: 'json', value: outcome.value }
+        : { kind: 'json', value: outcome.value, apiVersion: outcome.apiVersion };
     case 'xml':
       return { kind: 'xml', text: outcome.text };
     case 'paused':
@@ -114,11 +116,12 @@ export function stepOf(outcome: Outcome, now: number): Step {
       return { kind: 'failed', reason: outcome.kind };
     case 'not-available':
       return { kind: 'failed', reason: 'not-available' };
-    // A load never asks for an image: `image` can't answer it.
+    // A load never asks for an image: neither kind can answer it.
     case 'unexpected-answer':
     case 'unexpected-page':
     case 'html':
     case 'image':
+    case 'image-file':
       return { kind: 'failed', reason: 'unexpected-answer' };
   }
 }

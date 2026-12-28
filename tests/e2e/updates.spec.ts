@@ -12,6 +12,7 @@ import { tampered, testList, testSigner, type TestSigner } from '../unit/signing
 import { violations } from './axe';
 import { launchExtension, pageUrl, serviceWorkerOf } from './extension';
 import { networkAddresses, QUIET_CHROMIUM, quietProfile } from './netlog';
+import { openSettings } from './page-fixture';
 
 const W = STRINGS.appList;
 const BUNDLED = (JSON.parse(readFileSync('data/fingerprints.json', 'utf8')) as { version: number })
@@ -67,20 +68,22 @@ async function publish(context: BrowserContext, version: number, file: string): 
   return sent;
 }
 
-const section = (panel: Page) => panel.locator('details.app-list');
+const section = (panel: Page) =>
+  panel.locator('details.settings__group', { hasText: W.heading }).first();
+const openSection = (panel: Page) => openSettings(panel, STRINGS.settings.groups.appList);
 const status = (panel: Page) => section(panel).getByRole('status');
 
 async function openPanel(context: BrowserContext, extensionId: string): Promise<Page> {
   const panel = await context.newPage();
   await panel.goto(pageUrl(extensionId, 'panel/index.html'));
   await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
-  await section(panel).locator('summary').click();
+  await openSection(panel);
   return panel;
 }
 
 const PATHS = ['/app-list/version.json', '/app-list/fingerprints.json'];
 
-test('[F0] [F15] [D7] [D21] the welcome page asks; nothing is sent until the answer is yes; then a signed list is taken', async ({
+test('[F0] [F15] [F15-acceptance] [D7] [D21] [D82] the welcome page asks; nothing is sent until the answer is yes; then a signed list is taken', async ({
   built,
 }) => {
   const context = await launchExtension([], built.folder);
@@ -121,10 +124,10 @@ test('[F0] [F15] [D7] [D21] the welcome page asks; nothing is sent until the ans
     }
 
     // Its check ends before the panel is opened again: one cut off waits a week (R330).
-    await section(second).locator('summary').click();
+    await openSection(second);
     await expect(status(second)).toContainText(W.result.updated);
     await second.reload();
-    await section(second).locator('summary').click();
+    await openSection(second);
     await expect(section(second)).toContainText('Version 900 of');
     // In use since that reload, and not asked for again within the week.
     await expect(section(second)).not.toContainText(W.nextTime(BUNDLED));
@@ -136,7 +139,7 @@ test('[F0] [F15] [D7] [D21] the welcome page asks; nothing is sent until the ans
   }
 });
 
-test('[F15] [D7] "Check now": a tampered list is rejected with its reason, a good one waits for the next opening', async ({
+test('[F15] [F15-acceptance] [D7] [D82] "Check now": a tampered list is rejected with its reason, a good one waits for the next opening', async ({
   built,
 }) => {
   const context = await launchExtension([], built.folder);
@@ -181,7 +184,7 @@ test('[F15] the net-log: with updates on, a panel opening asks the update host a
     await section(panel).getByLabel(W.allow).check();
     await expect(async () => {
       await panel.reload();
-      await section(panel).locator('summary').click();
+      await openSection(panel);
       // Long enough for the check to end: reloading while it runs would cut it off for good.
       await expect(status(panel)).toContainText(W.result.unreachable, { timeout: 8_000 });
     }).toPass();

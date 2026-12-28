@@ -12,14 +12,22 @@ import { parseJson } from './json';
 import type { Expect, RawAnswer } from './request';
 
 export type Answer =
-  /** 200 with a JSON body, parsed; its shape is the reader's to check (§6.7). */
-  | { kind: 'json'; value: unknown; poweredBy: string | null }
+  /**
+   * 200 with a JSON body, parsed; its shape is the reader's to check (§6.7). `apiVersion`: the
+   * Storefront API version that answered, on its answers only (§6.3).
+   */
+  | { kind: 'json'; value: unknown; poweredBy: string | null; apiVersion?: string }
   /** 200 HTML when a page was asked for (§6.1 `pageHtml`), and it isn't a password page. */
   | { kind: 'html'; text: string; poweredBy: string | null }
   /** 200 XML when a sitemap was asked for (§6.6, V240); parsed by the panel (§6.5). */
   | { kind: 'xml'; text: string }
   /** 200 with an image type, when an image was asked for (§9.8, §11.3): its bytes, never parsed. */
   | { kind: 'image'; bytes: Uint8Array; contentType: string }
+  /**
+   * 200 when an image to save was asked for (F9): its bytes, and what the server calls them, if
+   * anything. Whether it is an image is `core/images/type.ts`'s to say (D51).
+   */
+  | { kind: 'image-file'; bytes: Uint8Array<ArrayBuffer>; contentType: string }
   /** 200 that isn't JSON or HTML, or JSON that doesn't parse. */
   | { kind: 'unexpected-answer' }
   /** 200 HTML, when JSON was asked for, that is neither a password page nor a challenge. */
@@ -93,6 +101,11 @@ export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json')
   if (expect === 'xml') {
     return isXml(headers.contentType) ? { kind: 'xml', text: body } : { kind: 'unexpected-answer' };
   }
+  if (expect === 'image-file') {
+    return raw.bytes !== undefined && raw.bytes.byteLength > 0
+      ? { kind: 'image-file', bytes: raw.bytes, contentType: headers.contentType }
+      : { kind: 'unexpected-answer' };
+  }
   if (expect === 'image') {
     const type = headers.contentType.split(';')[0]?.trim() ?? '';
     return /^image\/[\w.+-]+$/.test(type) && raw.bytes !== undefined && raw.bytes.byteLength > 0
@@ -104,7 +117,8 @@ export function readAnswer(raw: RawAnswer, now: number, expect: Expect = 'json')
   if (expect === 'html' || !readable) return { kind: 'unexpected-answer' };
   try {
     // Ids past 2^53 stay exact (§6.2).
-    return { kind: 'json', value: parseJson(body), poweredBy: headers.poweredBy };
+    const answer = { kind: 'json' as const, value: parseJson(body), poweredBy: headers.poweredBy };
+    return headers.apiVersion === null ? answer : { ...answer, apiVersion: headers.apiVersion };
   } catch {
     return { kind: 'unexpected-answer' };
   }

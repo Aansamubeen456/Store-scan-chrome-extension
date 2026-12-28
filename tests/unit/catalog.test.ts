@@ -100,6 +100,7 @@ describe('exact ids (DESIGN §6.2)', () => {
           retryAfter: null,
           cfMitigated: null,
           poweredBy: null,
+          apiVersion: null,
         },
       },
       0,

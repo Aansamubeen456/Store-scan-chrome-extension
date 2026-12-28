@@ -30,7 +30,7 @@ import { MEMBERS_PAGE_STORES, memberIdsOf, writeMembersPage } from '../db/member
 import type { CollectionListSnapshotRow, MembershipRow } from '../db/schema';
 import { ListLoad } from './collections';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
-import { pinStoreCeiling } from './net';
+import { pinCeiling } from './net';
 import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './snapshot-load';
 
 export function membershipRun(deps: CatalogDeps): JobRun {
@@ -41,7 +41,7 @@ export function membershipRun(deps: CatalogDeps): JobRun {
       return { state: 'failed', reason: 'nothing-saved' };
     }
     const host = new URL(scope.origin).host;
-    const unpin = (deps.pinCeiling ?? pinStoreCeiling)(host, storeConcurrency(ctx.job.settings));
+    const unpin = (deps.pinCeiling ?? pinCeiling)(host, storeConcurrency(ctx.job.settings));
     const own = new AbortController();
     try {
       return await new MembershipLoad(deps, ctx, scope, snapshotId, own.signal).run();
@@ -134,7 +134,8 @@ class MembershipLoad extends ListLoad {
 
     while (this.members.stop === null && this.members.at < this.collections.length) {
       const collection = this.collections[this.members.at] as MemberCollection;
-      if (mustAskMembers(this.members, membershipRequestsLeft(this.members, this.collections))) {
+      const left = membershipRequestsLeft(this.members, this.collections);
+      if (mustAskMembers(this.members, left, this.ctx.job.settings.askBeforeRequests)) {
         return this.askFirst();
       }
       const page = this.members.page;

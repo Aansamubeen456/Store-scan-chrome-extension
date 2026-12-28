@@ -8,7 +8,7 @@ import { JobEngine } from '../../src/app/jobs';
 import { askOf } from '../../src/core/catalog/fallback';
 import type { JobRecord, JobState } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
-import { clampSettings } from '../../src/core/settings/schema';
+import { clampSettings, type Settings } from '../../src/core/settings/schema';
 import { getCatalogSnapshot, sitemapItemsFrom, snapshotRowsInOrder } from '../../src/db/catalog';
 import { getJob } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
@@ -234,10 +234,11 @@ async function stopped(jobId: string): Promise<JobRecord> {
 async function start(
   catalog: CatalogJobs,
   input: Omit<CatalogStart, 'storeKey' | 'origin' | 'prefix'> & { prefix?: string },
+  settings: Partial<Settings> = {},
 ): Promise<JobRecord> {
   const result = await catalog.start(
     { storeKey: STORE_KEY, origin: ORIGIN, prefix: '/', ...input },
-    clampSettings({ keepHistory: true }),
+    clampSettings({ keepHistory: true, ...settings }),
   );
   expect(result.kind).toBe('running');
   const [job] = await db
@@ -308,6 +309,23 @@ describe('Storefront GraphQL load (SRS F5-FB (a))', () => {
       status: 'complete',
       report: { received: 600 },
     });
+  });
+
+  it('[F5] [F14] asks at the user’s own number of requests, as it was when the job started', async () => {
+    const store = fakeStore(40);
+    store.cost = (first) => first * 90;
+    const catalog = setup(store);
+    const input: Parameters<typeof start>[1] = { reported: 40, reader: 'storefront-graphql' };
+    // 4 pages of 10: within 4, one too many for 3, and 0 always asks once the number is known.
+    const within = await start(catalog, input, { askBeforeRequests: 4 });
+    expect((await stopped(within.id)).state).toBe('completed');
+    for (const askBeforeRequests of [3, 0]) {
+      store.asked.length = 0;
+      const job = await start(catalog, input, { askBeforeRequests });
+      expect((await stopped(job.id)).stateReason).toBe('needs-approval');
+      expect(store.asked).toHaveLength(1);
+      await catalog.cancel(job.id);
+    }
   });
 
   it('[F5] reads a product’s variants past 100 by its own cursor, and leaves out another currency', async () => {

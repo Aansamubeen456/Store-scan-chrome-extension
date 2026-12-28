@@ -9,7 +9,7 @@ import { JobEngine } from '../../src/app/jobs';
 import { askOf } from '../../src/core/catalog/fallback';
 import type { JobRecord, JobState } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
-import { clampSettings } from '../../src/core/settings/schema';
+import { clampSettings, type Settings } from '../../src/core/settings/schema';
 import { collectionsOf, getListSnapshot } from '../../src/db/collections';
 import { getJob } from '../../src/db/jobs';
 import { membershipsOf, newestMembership } from '../../src/db/membership';
@@ -166,10 +166,10 @@ async function stopped(jobId: string): Promise<JobRecord> {
   );
 }
 
-async function start(catalog: CatalogJobs): Promise<JobRecord> {
+async function start(catalog: CatalogJobs, settings: Partial<Settings> = {}): Promise<JobRecord> {
   const result = await catalog.startMembership(
     { storeKey: STORE_KEY, origin: ORIGIN, prefix: '/', reported: null },
-    clampSettings({ keepHistory: true }),
+    clampSettings({ keepHistory: true, ...settings }),
   );
   expect(result.kind).toBe('running');
   const jobs = await db.getAllFromIndex('jobs', 'storeKey', STORE_KEY);
@@ -238,6 +238,17 @@ describe('the membership run (SRS F6 step 4, D77)', () => {
     expect(saved?.collections.map((one) => one.title)).toEqual(['SHIRTS', 'BIG', 'HIDDEN']);
     expect(saved?.membership.get('500001')?.get('1299')).toBe(299);
     expect(saved?.membership.get('500002')?.size).toBe(0);
+  });
+
+  it('[D77] [F14] asks at the user’s own number of requests', async () => {
+    const store = fakeStore(range(1, 5).map((n) => ({ handle: `c${n}`, members: [n] })));
+    const catalog = setup(store);
+    // The list and one request for each of the 5.
+    expect((await stopped((await start(catalog, { askBeforeRequests: 6 })).id)).state).toBe(
+      'completed',
+    );
+    const asked = await stopped((await start(catalog, { askBeforeRequests: 5 })).id);
+    expect(asked.stateReason).toBe('needs-approval');
   });
 
   it('[D77] past 50 requests it pauses to ask first; Continue goes on and asks no more', async () => {

@@ -4,7 +4,6 @@
 // than 50 requests. Store-supplied text is shown as plain text only (F2).
 import { use, useCallback, useEffect, useState } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
-import { isCollectionsExport } from '../../app/export';
 import { readSettings } from '../../app/settings';
 import { visitMarket } from '../../core/catalog/fallback';
 import type { EnrichmentReport } from '../../core/catalog/enrich';
@@ -17,9 +16,17 @@ import type { CatalogSnapshotRow } from '../../db/schema';
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { CatalogContext, type CatalogTools } from '../catalog';
+import { sectionOfJob } from '../job-sections';
+import { useSetting } from '../settings';
 import { CollectionsBlock } from './CollectionsSection';
-import { JobRow, readerOf, timeOf } from './JobRow';
+import { CompareBlock } from './CompareBlock';
+import { Icon } from './Icon';
+import { JobList, readerOf, timeOf } from './JobRow';
+import { Note } from './Message';
+import { OlderLoads } from './OlderLoads';
 import { ProductBrowser } from './ProductBrowser';
+import { SaveSize } from './SaveSize';
+import { SectionPanel } from './Sections';
 
 const JOBS_SHOWN = 5;
 
@@ -33,13 +40,8 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
       (all) =>
         setJobs(
           all
-            // Loads, their enrichments and their exports: all belong to this store's product list.
-            .filter(
-              (job) =>
-                job.type === 'catalog' ||
-                job.type === 'enrich' ||
-                (job.type === 'export' && !isCollectionsExport(job)),
-            )
+            // Loads, their enrichments, exports and images: all of this store's product list.
+            .filter((job) => sectionOfJob(job) === 'products')
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, JOBS_SHOWN),
         ),
@@ -88,6 +90,7 @@ function Fallbacks({
       hint: STRINGS.catalog.fallback.sitemapHint,
     },
   ];
+  const askAbove = useSetting('askBeforeRequests');
   return (
     <div className="catalog__fallbacks">
       <h3 className="profile__subheading">{STRINGS.catalog.fallback.heading}</h3>
@@ -106,7 +109,9 @@ function Fallbacks({
           </li>
         ))}
       </ul>
-      <p className="panel__muted">{STRINGS.catalog.fallback.askRule}</p>
+      {askAbove === null ? null : (
+        <p className="panel__muted">{STRINGS.catalog.fallback.askRule(askAbove)}</p>
+      )}
     </div>
   );
 }
@@ -125,6 +130,13 @@ function EnrichmentLines({ report }: { report: EnrichmentReport }) {
   );
 }
 
+const Sources = ({ snapshot }: { snapshot: CatalogSnapshotRow }) =>
+  snapshot.source.map((source) => (
+    <p key={source} className="panel__muted">
+      {STRINGS.catalog.source[source]}
+    </p>
+  ));
+
 function LatestLoad({
   snapshot,
   viewingCurrency,
@@ -133,6 +145,8 @@ function LatestLoad({
   viewingCurrency: string | null;
 }) {
   const { report } = snapshot;
+  // Shopify's own list at the store's default address is what a load usually is: said on request.
+  const usual = snapshot.source.every((source) => source === 'products.json');
   const status =
     snapshot.status === 'complete'
       ? STRINGS.catalog.complete
@@ -143,7 +157,9 @@ function LatestLoad({
     <div className="catalog__latest">
       <h3 className="profile__subheading">{STRINGS.catalog.latest}</h3>
       <p>{STRINGS.catalog.count(report.received, report.reported)}</p>
-      <p>{status}</p>
+      <p className="state" data-tone={snapshot.status === 'complete' ? 'good' : 'warn'}>
+        {status}
+      </p>
       <p>
         {snapshot.currency === null
           ? STRINGS.catalog.currencyUnconfirmed
@@ -156,18 +172,23 @@ function LatestLoad({
           {STRINGS.catalog.browsingIn(viewingCurrency, snapshot.currency)}
         </p>
       ) : null}
-      <p className="panel__muted">{STRINGS.catalog.market(snapshot.market)}</p>
-      {snapshot.source.map((source) => (
-        <p key={source} className="panel__muted">
-          {STRINGS.catalog.source[source]}
-        </p>
-      ))}
+      {snapshot.market === '/' ? null : (
+        <p className="panel__muted">{STRINGS.catalog.market(snapshot.market)}</p>
+      )}
+      {usual ? null : <Sources snapshot={snapshot} />}
       <ReportLines report={report} currency={snapshot.currency} />
       {snapshot.enrichment !== undefined ? <EnrichmentLines report={snapshot.enrichment} /> : null}
-      <p className="panel__muted">
-        {STRINGS.catalog.times(timeOf(snapshot.startedAt), timeOf(snapshot.finishedAt))}
-      </p>
-      <p className="panel__muted">{STRINGS.catalog.requestMode}</p>
+      <details className="more">
+        <summary>{STRINGS.catalog.about}</summary>
+        {snapshot.market === '/' ? (
+          <p className="panel__muted">{STRINGS.catalog.market(snapshot.market)}</p>
+        ) : null}
+        {usual ? <Sources snapshot={snapshot} /> : null}
+        <p className="panel__muted">
+          {STRINGS.catalog.times(timeOf(snapshot.startedAt), timeOf(snapshot.finishedAt))}
+        </p>
+        <p className="panel__muted">{STRINGS.catalog.requestMode}</p>
+      </details>
     </div>
   );
 }
@@ -267,6 +288,9 @@ function CatalogPanel({
   const exporting = jobs.some(
     (job) => job.type === 'export' && (job.state === 'running' || job.state === 'queued'),
   );
+  const savingImages = jobs.some(
+    (job) => job.type === 'product-images' && (job.state === 'running' || job.state === 'queued'),
+  );
   const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
 
   const offerFallbacks = !busy && productsFailed(jobs, snapshots);
@@ -301,74 +325,86 @@ function CatalogPanel({
 
   return (
     <>
-      <section className="catalog" aria-label={STRINGS.catalog.heading}>
-        <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
-        {viewingPrefix !== '/' ? (
-          <fieldset className="catalog__prefix">
-            <legend>{STRINGS.catalog.prefixLegend}</legend>
-            <label>
-              <input
-                type="radio"
-                name="catalog-prefix"
-                checked={!useRoot}
-                onChange={() => setUseRoot(false)}
-              />{' '}
-              {STRINGS.catalog.prefixViewing(viewingPrefix)}
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="catalog-prefix"
-                checked={useRoot}
-                onChange={() => setUseRoot(true)}
-              />{' '}
-              {STRINGS.catalog.prefixRoot}
-            </label>
-            <p className="panel__muted">{STRINGS.catalog.prefixRootHint}</p>
-          </fieldset>
-        ) : null}
-        {overCap ? <p className="panel__muted">{STRINGS.catalog.overCap}</p> : null}
-        {readerOff ? (
-          <p>{STRINGS.catalog.readerOff}</p>
-        ) : (
-          <button type="button" disabled={busy || starting} onClick={() => start()}>
-            {busy ? STRINGS.catalog.loading : STRINGS.catalog.load}
-          </button>
-        )}
-        {offerFallbacks ? (
-          <Fallbacks disabled={starting} onStart={(reader) => start(reader)} />
-        ) : null}
-        {note ? <p className="panel__muted">{note}</p> : null}
-        {jobs.length > 0 ? (
-          <>
-            <h3 className="profile__subheading">{STRINGS.jobs.heading}</h3>
-            <ul className="jobs">
-              {jobs.map((job) => (
-                <JobRow key={job.id} job={job} tools={tools} />
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {latest !== null ? (
-          <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
-        ) : null}
-        {latest !== null ? (
-          <ProductBrowser
-            key={latest.id}
-            tools={tools}
-            snapshot={latest}
-            enrichBusy={enrichBusy || busy}
-            exportBusy={busy ? 'loading' : exporting ? 'exporting' : null}
-          />
-        ) : null}
-      </section>
-      <CollectionsBlock
-        tools={tools}
-        storeKey={storeKey}
-        origin={origin}
-        prefix={prefix}
-        reported={collectionsReported}
-      />
+      <SectionPanel id="products">
+        <section className="catalog stack" aria-label={STRINGS.catalog.heading}>
+          <div className="card">
+            <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
+            {viewingPrefix !== '/' ? (
+              <fieldset className="catalog__prefix">
+                <legend>{STRINGS.catalog.prefixLegend}</legend>
+                <label>
+                  <input
+                    type="radio"
+                    name="catalog-prefix"
+                    checked={!useRoot}
+                    onChange={() => setUseRoot(false)}
+                  />{' '}
+                  {STRINGS.catalog.prefixViewing(viewingPrefix)}
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="catalog-prefix"
+                    checked={useRoot}
+                    onChange={() => setUseRoot(true)}
+                  />{' '}
+                  {STRINGS.catalog.prefixRoot}
+                </label>
+                <p className="panel__muted">{STRINGS.catalog.prefixRootHint}</p>
+              </fieldset>
+            ) : null}
+            {overCap ? <p className="panel__muted">{STRINGS.catalog.overCap}</p> : null}
+            {readerOff ? (
+              <p>{STRINGS.catalog.readerOff}</p>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={latest === null ? 'primary wide' : 'wide'}
+                  disabled={busy || starting}
+                  onClick={() => start()}
+                >
+                  <Icon name={latest === null ? 'products' : 'refresh'} />
+                  {busy ? STRINGS.catalog.loading : STRINGS.catalog.load}
+                </button>
+                {busy ? null : (
+                  <SaveSize tools={tools} latestId={latest?.id ?? null} reported={reported} />
+                )}
+              </>
+            )}
+            {offerFallbacks ? (
+              <Fallbacks disabled={starting} onStart={(reader) => start(reader)} />
+            ) : null}
+            <Note text={note} />
+            <JobList jobs={jobs} tools={tools} />
+            {latest !== null ? (
+              <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
+            ) : null}
+            <OlderLoads tools={tools} loads={snapshots} />
+          </div>
+          {latest !== null ? (
+            <ProductBrowser
+              key={latest.id}
+              tools={tools}
+              snapshot={latest}
+              viewingPrefix={viewingPrefix}
+              enrichBusy={enrichBusy || busy}
+              exportBusy={busy ? 'loading' : exporting ? 'exporting' : null}
+              imagesBusy={busy ? 'loading' : savingImages ? 'saving' : null}
+            />
+          ) : null}
+          <CompareBlock db={tools.db} loads={snapshots} hint />
+        </section>
+      </SectionPanel>
+      <SectionPanel id="collections">
+        <CollectionsBlock
+          tools={tools}
+          storeKey={storeKey}
+          origin={origin}
+          prefix={prefix}
+          reported={collectionsReported}
+        />
+      </SectionPanel>
     </>
   );
 }

@@ -1,29 +1,56 @@
-/* One set of custom properties drives light and dark (D17). */
+/* One set of custom properties drives light and dark (D17): each colour is its light and its dark one.
+   The computer decides which, or the user (F14 "Appearance"). */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --text: #1a1d23;
-  --text-muted: #565d6b;
-  --focus: #000000;
+  /* The page behind, the cards on it, and what is sunk into a card. */
+  --page: light-dark(#f7f4f1, #161412);
+  --bg: light-dark(#ffffff, #211e1b);
+  --sunk: light-dark(#f5f1ed, #2c2824);
+  --text: light-dark(#1f1b18, #f1ece7);
+  --text-muted: light-dark(#625951, #b9afa6);
+  /* Lines that only part things, and the edges of what can be used: those stand out 3:1. */
+  --line: light-dark(#e7e0d9, #3b3530);
+  --edge: light-dark(#8d8379, #8a7f75);
+  /* The icon's orange: as words and lines, as a button's fill with its words, and as a tint. */
+  --accent: light-dark(#b23c0c, #ffa274);
+  --fill: light-dark(#c2410c, #f58d57);
+  --fill-over: light-dark(#9f3409, #ffa577);
+  --on-fill: light-dark(#ffffff, #27120a);
+  --tint: light-dark(#fdeee6, #3a271d);
+  --good: light-dark(#1b6b3c, #8ad8a8);
+  --good-tint: light-dark(#e5f4ea, #1d3426);
+  --warn: light-dark(#875000, #f4c777);
+  --warn-tint: light-dark(#fdf1d9, #3b2e16);
+  --focus: light-dark(#000000, #ffffff);
+  /* A chart's columns: more than 3:1 against the background, in light and in dark. */
+  --chart: light-dark(#257de0, #338ced);
   --space: 12px;
+  --round: 12px;
   font-family: system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
+  /* What the keyboard goes to comes to rest below the tabs, not under them. */
+  scroll-padding-top: 84px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #17191e;
-    --text: #e8eaee;
-    --text-muted: #a3aab8;
-    --focus: #ffffff;
-  }
+:root[data-appearance='light'] {
+  color-scheme: light;
+}
+
+:root[data-appearance='dark'] {
+  color-scheme: dark;
 }
 
 body {
   margin: 0;
-  background: var(--bg);
+  /* Chrome's own style for an extension's pages makes this 75%. */
+  font-size: 1rem;
+  background: var(--page);
   color: var(--text);
+}
+
+[hidden] {
+  display: none !important;
 }
 
 /* Focus is always visible (SRS B8): a thick ring in the text's own black or white, with a gap, so it
@@ -34,18 +61,535 @@ body {
   outline-offset: 3px;
 }
 
-/* Room for that ring between buttons that stand next to each other or wrap. */
-button {
-  margin: 4px 4px 4px 0;
+a {
+  color: var(--accent);
 }
 
+.icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Read out, not seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Buttons: outlined, the one that matters most filled, and one that is only words. */
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 36px;
+  /* Room for the ring between buttons that stand next to each other or wrap. */
+  margin: 4px 4px 4px 0;
+  padding: 6px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.93rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+button.primary {
+  border-color: var(--fill);
+  background: var(--fill);
+  color: var(--on-fill);
+}
+
+button.primary:hover {
+  border-color: var(--fill-over);
+  background: var(--fill-over);
+}
+
+button.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--accent);
+}
+
+button.quiet:hover {
+  background: var(--tint);
+}
+
+button.wide {
+  width: 100%;
+  margin-right: 0;
+}
+
+/* What it opened stands below it. */
+button[aria-expanded='true'],
+button[aria-pressed='true'],
+button.primary[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+}
+
+button:disabled,
+button[aria-disabled='true'],
+button.primary:disabled,
+button.primary[aria-disabled='true'] {
+  border-color: var(--line);
+  background: var(--sunk);
+  color: var(--text-muted);
+  cursor: default;
+}
+
+input:not([type='checkbox'], [type='radio'], [type='color'], [type='file'], [type='range']),
+select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+select {
+  padding-right: 6px;
+  cursor: pointer;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--fill);
+  vertical-align: -3px;
+}
+
+/* A tick box and its words: more lines of them stay beside it. */
+label:has(> input:is([type='checkbox'], [type='radio'])) {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+label > input:is([type='checkbox'], [type='radio']) {
+  flex: none;
+  margin: 3px 0 0 3px;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0 0 var(--space);
+  padding: 8px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+/* Something folded away: an arrow that turns, and its words. */
+summary {
+  position: relative;
+  padding-left: 18px;
+  list-style: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: '';
+  position: absolute;
+  top: 0.45em;
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(-45deg);
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+summary:hover {
+  color: var(--accent);
+}
+
+/* More about what is above it: quieter. */
+.more {
+  margin: calc(var(--space) / 2) 0 0;
+}
+
+.more + .export__block {
+  margin-top: var(--space);
+}
+
+.more > summary {
+  width: fit-content;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.more[open] > summary,
+.fold[open] > summary,
+.stats[open] > summary {
+  margin-bottom: calc(var(--space) / 2);
+}
+
+/* The panel: its bar, then cards one below the other. */
 .panel {
   padding: var(--space);
 }
 
+.panel__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+  margin: 0 0 8px;
+}
+
+.panel__logo {
+  width: 28px;
+  height: 28px;
+}
+
 .panel__title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.panel__top button {
+  margin: 0;
+  padding: 6px 10px;
+}
+
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space);
+}
+
+.card,
+.stack > .compare {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  background: var(--bg);
+}
+
+.stack > .panel__muted {
+  margin: 0;
+  padding: 0 14px;
+}
+
+.stack > .card.panel__muted {
+  padding: 14px;
+}
+
+/* A quiet button's words, not its unseen edge, line up with what is above. */
+.browse__detail > button.quiet:first-child,
+.browse__enrich > button.quiet {
+  margin-left: -8px;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.card > :last-child {
+  margin-bottom: 0;
+}
+
+/* A small square with an icon in it. */
+.tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.tile--large {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.tile--large > .icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* What kind of page it is. */
+.head {
+  display: flex;
+  gap: var(--space);
+}
+
+.head__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel__state .head__name {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.panel__state .head__host {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.head__text > .panel__heading {
+  margin: 6px 0;
+}
+
+.head__text > :last-child {
+  margin-bottom: 0;
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 28px 20px;
+  text-align: center;
+}
+
+/* How something stands, in its own words on a tint of green, amber or grey. */
+.state[data-tone] {
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: var(--sunk);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.state[data-tone='good'] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.state[data-tone='warn'] {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.state[data-tone='busy'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+/* The tabs of a store's view: always at hand, however far down one has read. */
+.tabs {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2px;
+  margin: 0 calc(var(--space) * -1);
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
+
+.tabs__tab {
+  position: relative;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 48px;
+  margin: 0;
+  padding: 6px 3px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.786rem;
+  font-weight: 500;
+  /* The next tab is close: its ring stands inside. */
+  outline-offset: -3px;
+}
+
+.tabs__tab .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.tabs__tab:hover {
+  background: var(--tint);
+  color: var(--text);
+}
+
+.tabs__tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.tabs__badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  box-sizing: border-box;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+
+.tabs__badge[data-mark='waiting'] {
+  background: var(--warn);
+  color: var(--bg);
+}
+
+@media (forced-colors: active) {
+  .tabs__tab {
+    border-bottom-color: Canvas;
+  }
+
+  .tabs__tab[aria-selected='true'] {
+    border-bottom-color: Highlight;
+  }
+
+  .tabs__badge {
+    border: 1px solid;
+  }
+}
+
+/* Buttons side by side, as wide as there is room for. What one opens comes below it, in the order the
+   keyboard goes through them. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.actions > button,
+.actions > .export__block > button {
+  flex: 1 1 40%;
+  margin-right: 0;
+}
+
+.actions > .export__block {
+  display: contents;
+}
+
+.actions > .export__block > section {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+/* The settings (F14), in the place of the page's own view while they are open. */
+.settings__top {
+  padding: 0 2px;
+}
+
+.settings__top > .panel__muted {
+  margin: 0;
+}
+
+/* The whole line of a card that folds opens it. */
+.card.fold {
+  padding: 0;
+}
+
+.card.fold > summary {
+  padding: 12px 14px 12px 34px;
+  border-radius: var(--round);
+}
+
+.card.fold > summary::before {
+  top: calc(12px + 0.45em);
+  left: 17px;
+}
+
+.card.fold > :not(summary) {
+  margin-right: 14px;
+  margin-left: 14px;
+}
+
+.card.fold[open] {
+  padding-bottom: 14px;
+}
+
+.card.fold[open] > summary {
+  margin-bottom: 0;
+}
+
+.settings__check {
+  display: block;
   margin: 0 0 var(--space);
-  font-size: 1.25rem;
+}
+
+.settings__check + .panel__muted,
+.settings__risk {
+  margin-top: 0;
+}
+
+/* The log's entries and the licences: long lines wrap, and long texts scroll by themselves. */
+.settings__log,
+.settings__licences {
+  max-height: 320px;
+  margin: 0 0 var(--space);
+  overflow: auto;
+}
+
+.settings__licences {
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.settings__log td {
+  overflow-wrap: anywhere;
 }
 
 .panel__state p {
@@ -54,11 +598,12 @@ button {
 
 .panel__muted {
   color: var(--text-muted);
+  font-size: 0.9rem;
 }
 
 .panel__heading {
   margin: 0 0 calc(var(--space) / 2);
-  font-size: 1rem;
+  font-size: 1.1rem;
 }
 
 .panel__list {
@@ -66,22 +611,21 @@ button {
   padding-left: calc(var(--space) * 1.5);
 }
 
-/* The store profile (F2): label above value, the source after it in muted text. */
-.profile {
-  margin: 0 0 var(--space);
-}
-
+/* The store profile (F2): label above value, the source after it in muted text, two to a line. */
 .profile__heading {
-  margin: 0 0 calc(var(--space) / 2);
-  font-size: 0.95rem;
+  margin: 0 0 var(--space);
+  font-size: 1.1rem;
 }
 
 .profile__list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px var(--space);
   margin: 0;
 }
 
-.profile__row {
-  margin: 0 0 calc(var(--space) / 2);
+.profile__row--wide {
+  grid-column: 1 / -1;
 }
 
 .profile__row dt {
@@ -94,18 +638,24 @@ button {
   overflow-wrap: anywhere;
 }
 
+.profile__value {
+  font-weight: 600;
+}
+
 .profile__source {
   color: var(--text-muted);
   font-size: 0.85rem;
 }
 
-.profile__theme {
-  margin-top: var(--space);
+.profile__list + .profile__theme {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .profile__subheading {
   margin: 0 0 calc(var(--space) / 2);
-  font-size: 0.9rem;
+  font-size: 1rem;
 }
 
 .profile__labels {
@@ -124,16 +674,36 @@ button {
   font-size: 0.85rem;
 }
 
-/* Apps and services (F4): each app with its evidence below it, long addresses wrapped. */
+/* Apps and services (F4): each app with what it is for as its picture, two to a line where there is
+   room, its evidence folded below it, long addresses wrapped. */
 .apps__list {
-  margin: var(--space) 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 14px;
+  margin: var(--space) 0;
   padding: 0;
   list-style: none;
 }
 
 .apps__app {
-  margin: 0 0 var(--space);
+  display: flex;
+  gap: 10px;
+}
+
+.apps__about,
+.apps__unknown {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.apps__name {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.apps__app .state {
+  padding: 1px 7px;
+  font-size: 0.8rem;
 }
 
 .apps__evidence {
@@ -145,61 +715,105 @@ button {
 }
 
 .apps__unrecognised {
-  margin: var(--space) 0 0;
+  margin: var(--space) 0;
 }
 
-.history,
-.app-list {
-  margin-top: calc(var(--space) * 2);
-  border-top: 1px solid var(--text-muted);
-  padding-top: var(--space);
-}
-
-.history summary,
-.app-list summary {
-  cursor: pointer;
-  font-weight: 600;
+.history {
+  margin-top: var(--space);
 }
 
 .history p,
-.history__keep,
-.app-list p,
 .updates p,
 .updates label {
   display: block;
   margin: calc(var(--space) / 2) 0;
 }
 
-/* The product list (F5) and the collections (F6): their jobs and latest loads. */
-.catalog,
-.collections {
+/* Something to act on before going on: little room on the disk (B7). */
+.notice {
+  padding: 8px 12px;
+  border-left: 4px solid var(--warn);
+  border-radius: 6px;
+  background: var(--warn-tint);
+}
+
+/* The saved stores (F13): each opens to its visits and loads. */
+.saved-stores,
+.saved-store__loads {
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.saved-store {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.saved-store summary,
+.saved-store li {
+  overflow-wrap: anywhere;
+}
+
+.saved-store__about {
+  display: block;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.saved-store__loads > li {
+  margin-bottom: var(--space);
+}
+
+/* What changed between two loads (F13): the counts are buttons that narrow the list below. */
+.saved-store .compare {
   margin: var(--space) 0;
 }
 
-.catalog__prefix {
-  margin: 0 0 var(--space);
-  border: 1px solid var(--text-muted);
-  border-radius: 4px;
+/* Only as high as its rows: a few changes leave no empty box. */
+.compare .browse__scroll {
+  height: auto;
+  max-height: min(60vh, 480px);
 }
 
+.changes__groups,
+.changes__variants {
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.changes__groups li {
+  margin-bottom: calc(var(--space) / 2);
+}
+
+.changes__groups button {
+  text-align: left;
+}
+
+.changes__variants > li {
+  margin-bottom: calc(var(--space) / 2);
+  overflow-wrap: anywhere;
+}
+
+/* The product list (F5) and the collections (F6): their jobs and latest loads. */
 .catalog__prefix label {
   display: block;
 }
 
 .catalog__latest,
-.catalog__enrichment {
-  margin-top: var(--space);
+.catalog__enrichment,
+.catalog__fallbacks {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 /* F6: the collection list, its filter and one Load button per collection. */
-.collections__latest,
-.collections__list {
-  margin-top: var(--space);
-}
-
-.collections__filter input {
-  width: 100%;
-  max-width: 24rem;
+.collections__latest {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .collections__items {
@@ -209,7 +823,8 @@ button {
 }
 
 .collections__item {
-  margin: 0 0 var(--space);
+  padding: var(--space) 0;
+  border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 
@@ -223,8 +838,38 @@ button {
   list-style: none;
 }
 
+/* One job: its card sunk into the section's, with how far it is as a bar. */
 .jobs__row {
-  margin: 0 0 calc(var(--space) / 2);
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--sunk);
+  overflow-wrap: anywhere;
+}
+
+.jobs__row > :last-child,
+.jobs__row > :last-child > p {
+  margin-bottom: 0;
+}
+
+.jobs__row .state[data-tone='plain'] {
+  background: var(--bg);
+}
+
+.jobs__bar {
+  height: 6px;
+  margin: 0 0 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.jobs__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--fill);
+  forced-color-adjust: none;
 }
 
 .jobs__actions {
@@ -234,15 +879,23 @@ button {
 }
 
 /* The product list (F7): one fixed row height, only rows on screen drawn. */
-.browse {
-  margin: var(--space) 0;
+.browse__title {
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
 }
 
 .browse__field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 0 0 calc(var(--space) / 2);
+  /* Room for the focus ring, which stands 6 px out, between the label and its field. */
+  gap: 6px;
+  margin: 0 0 var(--space);
+  font-weight: 600;
+}
+
+.browse__field > :is(input, select) {
+  font-weight: 400;
 }
 
 .browse__check {
@@ -259,28 +912,146 @@ button {
   margin: 0 0 var(--space);
 }
 
-.browse__filters summary {
-  cursor: pointer;
-  margin: 0 0 calc(var(--space) / 2);
+.browse__filters[open] > summary {
+  margin: 0 0 var(--space);
 }
 
 .browse__banner {
-  padding: calc(var(--space) / 2);
-  border: 1px solid var(--text-muted);
-  border-radius: 4px;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warn);
+  border-radius: 6px;
+  background: var(--warn-tint);
 }
 
 .browse__selection {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: calc(var(--space) / 2);
+  gap: 0 8px;
   margin: 0 0 var(--space);
+}
+
+.browse__selection > span:first-child {
+  flex: 1 0 100%;
+}
+
+.browse__selection > button {
+  min-height: 32px;
+  margin-right: 0;
+  padding: 4px 12px;
 }
 
 /* F5 enrichment: one request per chosen product, said before it starts. */
 .browse__enrich {
   margin: 0 0 var(--space);
+}
+
+.browse__scroll ~ .browse__enrich {
+  margin-top: var(--space);
+  padding-top: var(--space);
+  border-top: 1px solid var(--line);
+}
+
+/* The statistics (F7): figures first, then the commonest values, then the months. */
+.stats__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: calc(var(--space) / 2) var(--space);
+  margin: 0 0 calc(var(--space) / 2);
+}
+
+.stats__figures dt {
+  color: var(--text-muted);
+}
+
+.stats__figures dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.stats__table {
+  width: 100%;
+  margin: 0 0 calc(var(--space) / 2);
+  border-collapse: collapse;
+}
+
+.stats__table th {
+  padding: 2px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.stats__table th[scope='row'] {
+  font-weight: 400;
+}
+
+.stats__table td,
+.stats__table thead th:last-child {
+  padding-left: var(--space);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats__chart {
+  margin: 0 0 4px;
+}
+
+.stats__top,
+.stats__ends {
+  color: var(--text-muted);
+}
+
+/* One column a month: a gap of 2 px while there is room, less the more months there are. */
+.stats__columns {
+  --gap: 2px;
+  display: flex;
+  height: 120px;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-bottom: 1px solid var(--text-muted);
+}
+
+.stats__columns[data-many='more'] {
+  --gap: 1px;
+}
+
+.stats__columns[data-many='most'] {
+  --gap: 0px;
+}
+
+.stats__columns > span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.stats__columns > span > span {
+  width: calc(100% - var(--gap));
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--chart);
+  /* Windows' high contrast would paint the columns away. */
+  forced-color-adjust: none;
+}
+
+.stats__columns > span[data-over] > span {
+  background: var(--text);
+}
+
+.stats__columns[data-many] > span > span {
+  border-radius: 1px 1px 0 0;
+}
+
+.stats__ends {
+  display: flex;
+  justify-content: space-between;
+}
+
+.stats__say {
+  margin: 0 0 calc(var(--space) / 2);
 }
 
 .jobs__problems {
@@ -293,18 +1064,17 @@ button {
 }
 
 .export {
-  margin-top: calc(var(--space) / 2);
-}
-
-.export label:not(.browse__field) {
-  display: block;
+  margin: calc(var(--space) / 2) 0 var(--space);
+  padding: var(--space);
+  border: 1px solid var(--line);
+  border-radius: 9px;
 }
 
 .browse__scroll {
   height: min(60vh, 480px);
   overflow-y: auto;
-  border: 1px solid var(--text-muted);
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
 }
 
 .browse__rows {
@@ -322,9 +1092,25 @@ button {
   box-sizing: border-box;
   display: flex;
   align-items: flex-start;
-  gap: calc(var(--space) / 2);
+  gap: 8px;
   padding: 6px calc(var(--space) / 2);
   overflow: hidden;
+}
+
+.browse__row + .browse__row {
+  border-top: 1px solid var(--line);
+}
+
+.browse__row > input {
+  flex: none;
+}
+
+.browse__scroll + * {
+  margin-top: var(--space);
+}
+
+.browse__row:hover {
+  background: var(--sunk);
 }
 
 .browse__text {
@@ -335,26 +1121,40 @@ button {
 
 /* A product's title: its ring's gap is inside the button, or it would cover the line below. */
 .browse__open {
+  display: block;
+  min-height: 0;
   margin: 0 -3px;
   padding: 0 3px;
   outline-offset: 0;
   border: 0;
+  border-radius: 4px;
   background: none;
-  color: inherit;
-  font: inherit;
+  line-height: 1.5;
   text-align: left;
-  text-decoration: underline;
-  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: calc(100% + 6px);
 }
 
+.browse__open:hover {
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .browse__facts {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.browse__facts strong {
+  color: var(--text);
+}
+
+.browse__stock[data-stock='available'] {
+  color: var(--good);
 }
 
 .browse__subheading {
@@ -374,7 +1174,7 @@ button {
 .browse__table th,
 .browse__table td {
   padding: 2px 6px;
-  border-bottom: 1px solid var(--text-muted);
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -382,10 +1182,17 @@ button {
 .browse__tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.browse__tags > li {
+  padding: 1px 9px;
+  border-radius: 8px;
+  background: var(--sunk);
+  overflow-wrap: anywhere;
 }
 
 /* Thumbnails and the gallery (§9.8): a placeholder holds the place until the picture comes. */
@@ -402,7 +1209,7 @@ button {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  border: 1px solid var(--text-muted);
+  border: 1px solid var(--line);
   color: var(--text-muted);
   font-size: 0.75rem;
   text-align: center;
@@ -432,8 +1239,8 @@ button {
   width: 100%;
   height: 320px;
   margin: calc(var(--space) / 2) 0 0;
-  border: 1px solid var(--text-muted);
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--bg);
 }
 
@@ -441,4 +1248,58 @@ button {
   max-height: 320px;
   overflow-y: auto;
   white-space: pre-line;
+}
+
+/* The images found on a page (F10): the rows are the product list's. */
+.found__name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.found__page {
+  overflow-wrap: anywhere;
+}
+
+/* The user's URL rules, and the form to write one (F10). */
+.rules {
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.rules__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.rules__form {
+  margin: 0 0 var(--space);
+  padding: var(--space);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+/* The five ways to take a picture, and their options, two by two (F12). */
+.shots__ways {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 8px;
+  margin: 8px 0;
+}
+
+.shots__ways > button {
+  justify-content: flex-start;
+  gap: 6px;
+  margin-right: 0;
+  padding: 8px;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+/* F12: a file's name has no space to break at. */
+.shots__file {
+  overflow-wrap: anywhere;
 }

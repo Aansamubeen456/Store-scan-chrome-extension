@@ -201,6 +201,8 @@ export const SORTS = [
   'store',
   /** The chosen collection's own order (F6 step 2): offered only when a collection is chosen. */
   'collection',
+  /** The store's own best-selling sort (F7b): offered only once it was read. */
+  'bestsellers',
   'created-new',
   'created-old',
   'published-new',
@@ -213,7 +215,8 @@ export const SORTS = [
 ] as const;
 export type BrowseSort = (typeof SORTS)[number];
 
-const TITLES = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+/** Names in the browser's language order, ignoring case and accents, numbers in order (F7). */
+export const TITLES = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** Orders two values, a missing one always last; equal values keep store order. */
 function byValue<T>(a: T | null, b: T | null, compare: (x: T, y: T) => number): number | null {
@@ -232,17 +235,20 @@ function compareItems(
   b: BrowseItem,
   sort: BrowseSort,
   positions: ReadonlyMap<string, number> | null,
+  ranks: ReadonlyMap<string, number> | null,
 ): number {
+  const byPlace = (places: ReadonlyMap<string, number> | null) =>
+    // Without a chosen collection, or a best-selling order read, there is none: store order.
+    places === null ? null : byValue(places.get(a.id) ?? null, places.get(b.id) ?? null, up);
   let order: number | null = null;
   switch (sort) {
     case 'store':
       break;
     case 'collection':
-      // Without a chosen collection there is no collection order: store order.
-      order =
-        positions === null
-          ? null
-          : byValue(positions.get(a.id) ?? null, positions.get(b.id) ?? null, up);
+      order = byPlace(positions);
+      break;
+    case 'bestsellers':
+      order = byPlace(ranks);
       break;
     case 'created-new':
       order = byValue(a.createdAt, b.createdAt, down);
@@ -277,13 +283,14 @@ function compareItems(
   return order ?? a.fetchIndex - b.fetchIndex;
 }
 
-/** The rows the list shows: searched, filtered, then sorted. */
+/** The rows the list shows: searched, filtered, then sorted. `ranks`: places from F7b, by product id. */
 export function browse(
   items: readonly BrowseItem[],
   query: string,
   filters: BrowseFilters,
   sort: BrowseSort,
   membership: Membership | null = null,
+  ranks: ReadonlyMap<string, number> | null = null,
 ): BrowseItem[] {
   const words = queryWords(query);
   const shown = items.filter(
@@ -293,7 +300,7 @@ export function browse(
     filters.collection === null ? null : (membership?.get(filters.collection) ?? null);
   return sort === 'store'
     ? shown.sort((a, b) => a.fetchIndex - b.fetchIndex)
-    : shown.sort((a, b) => compareItems(a, b, sort, positions));
+    : shown.sort((a, b) => compareItems(a, b, sort, positions, ranks));
 }
 
 /**
@@ -326,18 +333,37 @@ export interface Facets {
   tags: [string, number][];
 }
 
+/** How many products have each value, and how many have none. */
+export interface Tally {
+  counts: Map<string, number>;
+  without: number;
+}
+
+export function tallyOf(items: readonly BrowseItem[]): Record<keyof Facets, Tally> {
+  const tally = (valuesOf: (item: BrowseItem) => Iterable<string>): Tally => {
+    const counts = new Map<string, number>();
+    let without = 0;
+    for (const item of items) {
+      let any = false;
+      for (const value of valuesOf(item)) {
+        any = true;
+        counts.set(value, (counts.get(value) ?? 0) + 1);
+      }
+      if (!any) without += 1;
+    }
+    return { counts, without };
+  };
+  const one = (value: string | null): string[] => (value === null ? [] : [value]);
+  return {
+    vendors: tally(({ vendor }) => one(vendor)),
+    productTypes: tally(({ productType }) => one(productType)),
+    tags: tally(({ tags }) => new Set(tags)),
+  };
+}
+
 export function facetsOf(items: readonly BrowseItem[]): Facets {
-  const vendors = new Map<string, number>();
-  const productTypes = new Map<string, number>();
-  const tags = new Map<string, number>();
-  const add = (map: Map<string, number>, value: string) =>
-    map.set(value, (map.get(value) ?? 0) + 1);
-  for (const item of items) {
-    if (item.vendor !== null) add(vendors, item.vendor);
-    if (item.productType !== null) add(productTypes, item.productType);
-    for (const tag of new Set(item.tags)) add(tags, tag);
-  }
-  const sorted = (map: Map<string, number>) =>
-    [...map].sort(([a], [b]) => TITLES.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0));
+  const sorted = ({ counts }: Tally) =>
+    [...counts].sort(([a], [b]) => TITLES.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0));
+  const { vendors, productTypes, tags } = tallyOf(items);
   return { vendors: sorted(vendors), productTypes: sorted(productTypes), tags: sorted(tags) };
 }

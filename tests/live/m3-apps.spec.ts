@@ -150,6 +150,7 @@ async function record(kind: PageRecord['page'], store: Page, asked: Asked): Prom
   const { origin, host } = new URL(store.url());
   const section = panel.getByRole('region', { name: WORDS.heading });
   const state = await panel.locator('.panel__state h2').first().innerText();
+  await panel.getByRole('tab', { name: STRINGS.sections.names.apps }).click();
   // The second look, or a page we never got.
   await expect(section).toContainText(/found on this page/, { timeout: 30_000 });
   await expect(section).not.toContainText(WORDS.secondLook, { timeout: 30_000 });

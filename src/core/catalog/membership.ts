@@ -10,7 +10,7 @@
 // page adding no new id means paging was ignored, page 100 is the cap, two failed pages in a row
 // end it. A 404 on its first page means "not published to the online store": no members, no gap.
 // Two collections in a row whose first page fails stop the run: the store isn't serving them.
-import { FALLBACK_ASK_ABOVE, PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
+import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import {
   firstListCursor,
@@ -281,8 +281,13 @@ export function membershipRequestsLeft(
 }
 
 /** Whether the next request needs the user's OK first (the fallback cost rule, SRS F6). */
-export function mustAskMembers(cursor: MembershipCursor, left: number): boolean {
-  return !cursor.approved && cursor.requests + Math.max(1, left) > FALLBACK_ASK_ABOVE;
+export function mustAskMembers(
+  cursor: MembershipCursor,
+  left: number,
+  /** The user's own number (`askBeforeRequests`, F14): at most 50. */
+  askAbove: number,
+): boolean {
+  return !cursor.approved && cursor.requests + Math.max(1, left) > askAbove;
 }
 
 /** The question to ask: requests and collections left, and the time at the pace so far. */

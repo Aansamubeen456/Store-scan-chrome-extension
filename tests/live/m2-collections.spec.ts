@@ -516,6 +516,7 @@ for (const site of CHOSEN) {
       // 1. The list (F6 step 1).
       const section = panel.getByRole('region', { name: STRINGS.collections.heading });
       const listStarted = Date.now();
+      await panel.getByRole('tab', { name: STRINGS.sections.names.collections }).click();
       await section.getByRole('button', { name: STRINGS.collections.load }).click();
       await ended(storeKey, 'collections-list', null);
       result.list.ms = Date.now() - listStarted;

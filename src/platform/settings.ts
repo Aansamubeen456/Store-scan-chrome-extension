@@ -30,6 +30,55 @@ export async function writeStoredSetting(
   });
 }
 
+/** Back to nothing stored: the defaults apply (D30). */
+export async function forgetStoredSettings(keys: readonly string[]): Promise<void> {
+  await chrome.storage.local.remove(keys.map((key) => `${PREFIX}${key}`));
+}
+
+const LIST_PREFIX = 'list:';
+
+/** A list kept beside the settings, as it was stored; undefined when there is none yet. */
+export async function readStoredList(name: string): Promise<unknown> {
+  const key = `${LIST_PREFIX}${name}`;
+  return (await chrome.storage.local.get(key))[key];
+}
+
+export async function writeStoredList(
+  name: string,
+  value: readonly unknown[],
+  schemaVersion: number,
+): Promise<void> {
+  await chrome.storage.local.set({
+    [`${LIST_PREFIX}${name}`]: value,
+    [SETTINGS_VERSION_KEY]: schemaVersion,
+  });
+}
+
+/** Writes settings and lists together: all of them, or none if Chrome can't. */
+export async function writeStoredTogether(
+  settings: Readonly<Record<string, unknown>>,
+  lists: Readonly<Record<string, readonly unknown[]>>,
+  schemaVersion: number,
+): Promise<void> {
+  const named = (prefix: string, values: Readonly<Record<string, unknown>>): [string, unknown][] =>
+    Object.entries(values).map(([key, value]) => [`${prefix}${key}`, value]);
+  await chrome.storage.local.set({
+    ...Object.fromEntries([...named(PREFIX, settings), ...named(LIST_PREFIX, lists)]),
+    [SETTINGS_VERSION_KEY]: schemaVersion,
+  });
+}
+
+/** Calls `onChange` with the list whenever any window changes it. */
+export function followStoredList(name: string, onChange: (value: unknown) => void): () => void {
+  const key = `${LIST_PREFIX}${name}`;
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
+    const change = changes[key];
+    if (area === 'local' && change !== undefined) onChange(change.newValue);
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
+}
+
 export async function readStoredSettingsVersion(): Promise<number | null> {
   const value: unknown = (await chrome.storage.local.get(SETTINGS_VERSION_KEY))[
     SETTINGS_VERSION_KEY

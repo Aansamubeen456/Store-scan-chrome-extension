@@ -12,12 +12,9 @@ export type JobType =
   | 'collection'
   /** Which products each collection holds (F6 step 4; D77). */
   | 'membership'
-  | 'bestsellers'
   | 'export'
   | 'product-images'
   | 'page-images'
-  | 'screenshot'
-  | 'compare'
   | 'update-check';
 
 /** §5.1: how a job carries on after a pause. */
@@ -48,12 +45,9 @@ export const JOB_KINDS: Readonly<Record<JobType, JobKind>> = {
   'collections-list': { heavy: false, resume: 'window', needsTab: 'no' },
   collection: { heavy: true, resume: 'window', needsTab: 'no' },
   membership: { heavy: true, resume: 'window', needsTab: 'no' },
-  bestsellers: { heavy: false, resume: 're-run', needsTab: 'no' },
   export: { heavy: true, resume: 'restart', needsTab: 'no' },
   'product-images': { heavy: true, resume: 'by-part', needsTab: 'no' },
   'page-images': { heavy: true, resume: 'by-part', needsTab: 'partly' },
-  screenshot: { heavy: true, resume: 'never', needsTab: 'yes' },
-  compare: { heavy: true, resume: 'restart', needsTab: 'no' },
   'update-check': { heavy: false, resume: 'never', needsTab: 'no' },
 };
 
@@ -69,12 +63,9 @@ export const CURSOR_VERSIONS: Readonly<Record<JobType, number>> = {
   'collections-list': 1,
   collection: 1,
   membership: 1,
-  bestsellers: 1,
   export: 1,
   'product-images': 1,
   'page-images': 1,
-  screenshot: 1,
-  compare: 1,
   'update-check': 1,
 };
 
@@ -101,6 +92,10 @@ export type JobReason =
   | 'tab-hidden'
   | 'tab-closed'
   | 'access-ended'
+  /** Access to another site its images are on was taken away (F11, §12.2). */
+  | 'site-access-removed'
+  /** The chosen folder is gone, or Chrome wants the user's OK for it again (F11, §9.4). */
+  | 'folder-unavailable'
   | 'stopped-by-store'
   | 'not-resumed-in-time'
   | 'older-version'
@@ -127,7 +122,9 @@ export type JobReason =
   /** The import check found problems: the export waits for "Save anyway" (F8, §8.5). */
   | 'import-errors'
   /** Chrome didn't finish saving an export's file, or the user cancelled the download (F8). */
-  | 'download-failed';
+  | 'download-failed'
+  /** Several images in a row got no answer (F9): Resume tries them again. */
+  | 'images-unreachable';
 
 /** §5.6 (D37): the moves a job may make. A job is created queued or running. */
 const MOVES: Readonly<Record<JobState, readonly JobState[]>> = {

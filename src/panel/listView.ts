@@ -11,6 +11,8 @@ export interface ListView {
   sort: BrowseSort;
   /** Whether the filters are unfolded. */
   filtersOpen: boolean;
+  /** Whether the statistics are: they are worked out only then. */
+  statsOpen: boolean;
   /** The product whose details are shown, or null for the list. */
   open: string | null;
 }
@@ -20,6 +22,7 @@ const START: ListView = {
   filters: NO_FILTERS,
   sort: 'store',
   filtersOpen: false,
+  statsOpen: false,
   open: null,
 };
 const views = new Map<string, ListView>();

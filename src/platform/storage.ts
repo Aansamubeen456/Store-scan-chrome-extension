@@ -29,6 +29,21 @@ export async function readDataMadeBy(): Promise<string | null> {
     : null;
 }
 
+/**
+ * What Chrome says Store Scan's data takes, and what the disk has left: with `unlimitedStorage` the
+ * limit is both together (docs/DESIGN.md §7.4, V325). Null if it doesn't say.
+ */
+export async function diskSpace(): Promise<{ used: number; free: number } | null> {
+  try {
+    const { usage, quota } = await navigator.storage.estimate();
+    return usage === undefined || quota === undefined
+      ? null
+      : { used: usage, free: Math.max(0, quota - usage) };
+  } catch {
+    return null;
+  }
+}
+
 /** A number kept in memory for this browser session only (`chrome.storage.session`). */
 export async function readSessionNumber(key: string): Promise<number | null> {
   const value: unknown = (await chrome.storage.session.get(key))[key];

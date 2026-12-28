@@ -8,10 +8,13 @@ import type { CatalogReport, FallbackReader } from '../../src/core/catalog/load'
 import type { JobRecord } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
 import { clampSettings } from '../../src/core/settings/schema';
+import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 import { readSavedProduct } from '../../src/db/browse';
 import { getCatalogSnapshot, sitemapItemsFrom } from '../../src/db/catalog';
 import { markDeleting } from '../../src/db/history';
 import { getJob } from '../../src/db/jobs';
+import { attachDiagnosticsWriter } from '../../src/platform/diagnostics';
+import type { DiagnosticEntry } from '../../src/shared/diagnostics';
 import { madeUpStore, productJs, type MadeUpStore } from './made-up-store';
 import {
   catalogJobs,
@@ -96,6 +99,34 @@ describe('Storefront GraphQL (SRS F5-FB (a); DESIGN §6.3)', () => {
     const { job } = await begin(some, 'storefront-graphql');
     expect(job.state).toBe('completed_with_gaps');
     expect(await reportOf(job)).toMatchObject({ received: 10, stop: 'product-too-large' });
+  });
+
+  it('[D40] an answer of another API version is noted once a load; the load goes on', async () => {
+    const noted: DiagnosticEntry[] = [];
+    attachDiagnosticsWriter((entry) => Promise.resolve(void noted.push(entry)), true);
+    const answeredBy = async (apiVersion: string): Promise<string> => {
+      const store = madeUpStore({ products: 12, variants: 120 });
+      const { request } = store;
+      store.request = async (url, options) => {
+        const outcome = await request(url, options);
+        return outcome.kind === 'json' ? { ...outcome, apiVersion } : outcome;
+      };
+      const { job } = await begin(store, 'storefront-graphql');
+      return job.state;
+    };
+    expect(await answeredBy(STOREFRONT_API_VERSION)).toBe('completed');
+    expect(noted).toEqual([]);
+    expect(await answeredBy('2099-01')).toBe('completed');
+    // Our own code and the store's name: never the header's text.
+    expect(noted).toEqual([
+      {
+        id: expect.any(String),
+        time: expect.any(Number),
+        area: 'catalog',
+        code: 'graphql.other-version',
+        storeDomain: new URL(ORIGIN).hostname,
+      },
+    ]);
   });
 
   it('[F5] a product whose further variants can’t be read is kept, and named as cut', async () => {

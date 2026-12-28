@@ -1,7 +1,13 @@
 // Deleting history and the start-up clean-up of saved data (docs/DESIGN.md §4.6 step 4, §7.2,
 // §7.4; SRS F13; D44, D46, V179). Each snapshot is deleted under its exclusive `snapshot:<id>`
 // lock, so a delete waits for an export reading it or a scan writing it, in any window.
-import { finishedJobExpired, snapshotLockName } from '../core/jobs/job';
+import {
+  FINAL_STATES,
+  finishedJobExpired,
+  snapshotLockName,
+  type JobRecord,
+} from '../core/jobs/job';
+import { forgetStoresInLog } from '../db/diagnostics';
 import {
   allSnapshotKeys,
   allStoreKeys,
@@ -11,7 +17,7 @@ import {
   snapshotsBeingDeleted,
   type SnapshotKey,
 } from '../db/history';
-import { allJobs, deleteJob, moveJob } from '../db/jobs';
+import { allJobs, deleteJob, jobsOfStore, moveJob } from '../db/jobs';
 import type { StoreScanDb } from '../db/open';
 import { heldLockNames, hold, tryHold } from './locks';
 
@@ -22,29 +28,95 @@ export interface DeleteProgress {
   total: number;
 }
 
+type OnProgress = (progress: DeleteProgress) => void;
+
 /**
  * "Delete all history" (F13): every saved store and everything saved for it — what existed when
- * the user confirmed. Paused or queued jobs that wrote those snapshots are cancelled ("its data
- * was deleted"); a running one finishes first, because the delete waits for its lock.
+ * the user confirmed. Its paused and queued jobs are cancelled first, and every job that is over goes
+ * with it (R421); a running one finishes, because the delete waits for its lock.
  */
 export async function deleteAllHistory(
   db: StoreScanDb,
   now: () => number,
-  onProgress: (progress: DeleteProgress) => void = () => undefined,
+  onProgress: OnProgress = () => undefined,
   locks: LockManager = navigator.locks,
 ): Promise<void> {
   const snapshots = await allSnapshotKeys(db);
   const storeKeys = await allStoreKeys(db);
+  const gone = new Set([...storeKeys, ...snapshots.map(({ storeKey }) => storeKey)]);
+  await deleteOf(db, gone, snapshots, now, onProgress, locks);
+  await forgetStoresInLog(db, null);
+}
+
+/** One store with all that is kept of it (F13), in the same way. */
+export async function deleteStoreHistory(
+  db: StoreScanDb,
+  storeKey: string,
+  now: () => number,
+  onProgress: OnProgress = () => undefined,
+  locks: LockManager = navigator.locks,
+): Promise<void> {
+  const snapshots = (await allSnapshotKeys(db)).filter((one) => one.storeKey === storeKey);
+  await deleteOf(db, new Set([storeKey]), snapshots, now, onProgress, locks);
+  await forgetStoresInLog(db, new Set([storeKey]));
+}
+
+async function deleteOf(
+  db: StoreScanDb,
+  storeKeys: ReadonlySet<string>,
+  snapshots: readonly SnapshotKey[],
+  now: () => number,
+  onProgress: OnProgress,
+  locks: LockManager,
+): Promise<void> {
+  const asked = now();
+  // First, so that no window starts one of them while the delete is under way.
+  for (const storeKey of storeKeys) await cancelWaitingJobsOf(db, storeKey, asked, now());
+  await deleteSnapshots(db, snapshots, onProgress, locks);
+  await deleteStores(db, [...storeKeys]);
+  for (const storeKey of storeKeys) await forgetJobsOf(db, storeKey, asked, now());
+}
+
+/**
+ * Some of a store's loads (F13). The store stays, and so do its jobs that are over: only those still
+ * waiting to read or write this data are cancelled ("its data was deleted").
+ */
+export async function deleteLoads(
+  db: StoreScanDb,
+  loads: readonly SnapshotKey[],
+  now: () => number,
+  onProgress: OnProgress = () => undefined,
+  locks: LockManager = navigator.locks,
+): Promise<void> {
+  await deleteSnapshots(db, loads, onProgress, locks);
+  const deleted = new Set(loads.map(({ id }) => id));
+  for (const job of await allJobs(db)) {
+    if (job.snapshotId !== undefined && deleted.has(job.snapshotId))
+      await cancelIfWaiting(db, job, now());
+  }
+}
+
+/** Deletes left behind, and what an import that ended early had written (§7.5), without waiting for a clean-up. */
+export async function finishDeletes(
+  db: StoreScanDb,
+  locks: LockManager = navigator.locks,
+): Promise<void> {
+  await deleteSnapshots(db, await snapshotsBeingDeleted(db), () => undefined, locks);
+}
+
+async function deleteSnapshots(
+  db: StoreScanDb,
+  snapshots: readonly SnapshotKey[],
+  onProgress: OnProgress,
+  locks: LockManager,
+): Promise<void> {
+  const total = snapshots.length;
   let done = 0;
   for (const snapshot of snapshots) {
-    await deleteUnderLock(db, snapshot, locks, (waiting) =>
-      onProgress({ waiting, done, total: snapshots.length }),
-    );
+    await deleteUnderLock(db, snapshot, locks, (waiting) => onProgress({ waiting, done, total }));
     done += 1;
-    onProgress({ waiting: false, done, total: snapshots.length });
+    onProgress({ waiting: false, done, total });
   }
-  await deleteStores(db, storeKeys);
-  await cancelJobsOf(db, new Set(snapshots.map((snapshot) => snapshot.id)), now());
 }
 
 async function deleteUnderLock(
@@ -67,12 +139,35 @@ async function deleteUnderLock(
   }
 }
 
-async function cancelJobsOf(db: StoreScanDb, deleted: Set<string>, now: number): Promise<void> {
-  for (const job of await allJobs(db)) {
-    if (job.snapshotId === undefined || !deleted.has(job.snapshotId)) continue;
-    if (job.state === 'paused' || job.state === 'queued') {
-      await moveJob(db, job.id, 'cancelled', 'data-deleted', now, { onlyFrom: job.state });
-    }
+async function cancelIfWaiting(db: StoreScanDb, job: JobRecord, now: number): Promise<void> {
+  if (job.state !== 'paused' && job.state !== 'queued') return;
+  await moveJob(db, job.id, 'cancelled', 'data-deleted', now, { onlyFrom: job.state });
+}
+
+async function cancelWaitingJobsOf(
+  db: StoreScanDb,
+  storeKey: string,
+  asked: number,
+  now: number,
+): Promise<void> {
+  for (const job of await jobsOfStore(db, storeKey)) {
+    if (job.createdAt <= asked) await cancelIfWaiting(db, job, now);
+  }
+}
+
+/**
+ * The records of a deleted store's jobs, from before the user asked: they name its products and its
+ * files. One that paused while the delete waited for it is cancelled here.
+ */
+async function forgetJobsOf(
+  db: StoreScanDb,
+  storeKey: string,
+  asked: number,
+  now: number,
+): Promise<void> {
+  await cancelWaitingJobsOf(db, storeKey, asked, now);
+  for (const { id, state, createdAt } of await jobsOfStore(db, storeKey)) {
+    if (createdAt <= asked && FINAL_STATES.has(state)) await deleteJob(db, id);
   }
 }
 

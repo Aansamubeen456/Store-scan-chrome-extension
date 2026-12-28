@@ -22,6 +22,11 @@ export async function tabStatus(tabId: number): Promise<TabStatus> {
   }
 }
 
+/** Calls `onClose` for every tab that closes, in any window. */
+export function followClosedTabs(onClose: (tabId: number) => void): void {
+  chrome.tabs.onRemoved.addListener((tabId) => onClose(tabId));
+}
+
 export interface TabEvents {
   /** Another tab became active in this window. */
   activated(tabId: number): void;
@@ -59,5 +64,28 @@ export function followTabs(windowId: number, events: TabEvents): () => void {
     chrome.tabs.onUpdated.removeListener(onUpdated);
     chrome.tabs.onRemoved.removeListener(onRemoved);
     chrome.tabs.onDetached.removeListener(onDetached);
+  };
+}
+
+/** How wide a tab's page is laid out, in the page's own pixels; null when Chrome can't say. */
+export async function pageWidth(tabId: number): Promise<number | null> {
+  try {
+    const [{ width }, zoom] = await Promise.all([
+      chrome.tabs.get(tabId),
+      chrome.tabs.getZoom(tabId),
+    ]);
+    return width === undefined || width <= 0 ? null : Math.floor(width / zoom);
+  } catch {
+    return null;
+  }
+}
+
+/** Calls `onChange` when a page may have got another width: its window was resized, or it zoomed. */
+export function followPageWidths(onChange: () => void): () => void {
+  chrome.windows.onBoundsChanged.addListener(onChange);
+  chrome.tabs.onZoomChange.addListener(onChange);
+  return () => {
+    chrome.windows.onBoundsChanged.removeListener(onChange);
+    chrome.tabs.onZoomChange.removeListener(onChange);
   };
 }

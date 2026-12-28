@@ -1,0 +1,125 @@
+<!doctype html>
+<!--
+  Bands of 100 pixels, each in a colour of its own, and whatever makes a page hard to photograph:
+  ?with=fixed,sticky,… (see below) &bands=40
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Long</title>
+    <style>
+      body {
+        margin: 0;
+      }
+      .band {
+        height: 100px;
+        text-align: center;
+      }
+      .fixed header {
+        position: fixed;
+        top: 0;
+        width: 100%;
+        height: 40px;
+        background: rgb(1, 1, 1);
+      }
+      .fixed .chat {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        width: 50px;
+        height: 50px;
+        background: rgb(2, 2, 2);
+      }
+      .sticky .bar {
+        position: sticky;
+        top: 0;
+        height: 30px;
+        background: rgb(3, 3, 3);
+      }
+      .snap,
+      .snap body {
+        scroll-behavior: smooth;
+        scroll-snap-type: y mandatory;
+      }
+      .snap .band {
+        scroll-snap-align: start;
+      }
+      .inner,
+      .inner body {
+        height: 100%;
+        overflow: hidden;
+      }
+      .inner body {
+        display: flex;
+        flex-direction: column;
+      }
+      .inner header {
+        flex: 0 0 60px;
+        background: rgb(1, 1, 1);
+      }
+      .inner main {
+        flex: 1 1 0;
+        overflow-y: scroll;
+      }
+      .late .late-block,
+      .restless .late-block {
+        height: 70px;
+        background: rgb(4, 4, 4);
+      }
+      .turns .band:first-child {
+        animation: turn 0.3s linear infinite alternate;
+      }
+      @keyframes turn {
+        to {
+          background: rgb(255, 255, 255);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header></header>
+    <main></main>
+    <div class="chat"></div>
+    <script>
+      const query = new URLSearchParams(location.search);
+      const has = Object.fromEntries(
+        (query.get('with') ?? '').split(',').map((one) => [one, true]),
+      );
+      document.documentElement.className = Object.keys(has).join(' ');
+      const main = document.querySelector('main');
+      let bands = 0;
+      const more = (count) => {
+        for (let i = 0; i < count; i += 1, bands += 1) {
+          const n = bands % 40;
+          const band = document.createElement('div');
+          band.className = 'band';
+          band.textContent = `Band ${bands}`;
+          band.style.background = `rgb(${n * 6}, ${255 - n * 6}, ${(n * 37) % 256})`;
+          main.append(band);
+        }
+      };
+      more(Number(query.get('bands') ?? 40));
+      if (has.sticky) {
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        main.children[2].after(bar);
+      }
+      const insert = () => {
+        const block = document.createElement('div');
+        block.className = 'late-block';
+        main.children[1].after(block);
+      };
+      let inserted = 0;
+      let grown = 0;
+      addEventListener('scroll', () => {
+        // Something above comes in once the reader is further down: once, or again and again.
+        if (has.late && scrollY > 900 && inserted === 0) inserted = (insert(), 1);
+        if (has.restless && scrollY > 900 * (inserted + 1) && inserted < 3)
+          inserted += (insert(), 1);
+        const end = scrollY + innerHeight > document.documentElement.scrollHeight - 50;
+        if (has.grows && end && grown < 40) grown += (more(5), 1);
+        if (has.stays && scrollY > 0) scrollTo(0, 0);
+      });
+    </script>
+  </body>
+</html>

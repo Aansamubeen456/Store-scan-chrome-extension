@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- A page with every kind of image the page scan looks for (SRS F10); it isn't a store. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Autumn gallery</title>
+    <link rel="icon" href="/pic/32x32-tab.png" sizes="32x32" />
+    <meta property="og:image" content="/pic/1200x630-share.png" />
+    <meta property="og:image:width" content="1200" />
+    <style>
+      body {
+        margin: 8px;
+      }
+      .hero {
+        width: 200px;
+        height: 60px;
+        background: url('/pic/300x90-hero.png') center / cover;
+      }
+      .badge::before {
+        content: '';
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        background-image: url('/pic/20x20-badge.png');
+      }
+      .carousel {
+        width: 120px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .carousel img {
+        display: inline-block;
+        width: 120px;
+        height: 40px;
+      }
+      .gone {
+        display: none;
+      }
+      .cart {
+        color: rgb(200, 0, 0);
+        fill: currentcolor;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Autumn gallery</h1>
+    <img
+      id="responsive"
+      alt="A red coat"
+      width="100"
+      height="50"
+      src="/pic/200x100-coat.png"
+      srcset="/pic/200x100-coat.png 200w, /pic/800x400-coat-large.png 800w"
+      sizes="100px"
+    />
+    <div class="carousel">
+      <img alt="First slide" src="/pic/240x80-slide-one.png" /><img
+        alt="Second slide"
+        src="/pic/240x80-slide-two.png"
+      />
+    </div>
+    <img class="gone" alt="Not shown" src="/pic/60x60-unseen.png" />
+    <img alt="Later" data-src="/pic/640x480-later.png" width="10" height="10" />
+    <div class="hero"></div>
+    <p class="badge">New</p>
+    <video poster="/pic/320x180-poster.png" width="160" height="90"></video>
+    <svg class="cart" viewBox="0 0 10 10" width="24" height="24" aria-label="Cart" onclick="evil()">
+      <script>
+        globalThis.evil = () => undefined;
+      </script>
+      <circle cx="5" cy="5" r="4" />
+      <image id="pixel" width="1" height="1" />
+    </svg>
+    <svg style="display: none">
+      <symbol id="star" viewBox="0 0 10 10"><path d="M0 0h10v10z" /></symbol>
+    </svg>
+    <svg width="16" height="16" aria-label="Star"><use href="#star" /></svg>
+    <svg width="16" height="16" aria-label="Heart"><use href="/icons.svg#heart" /></svg>
+    <a id="zoom" href="/pic/1000x1000-zoom.png">Zoom</a>
+    <img id="inline" alt="Dot" width="8" height="8" />
+    <img id="blob" alt="Made here" width="8" height="8" />
+    <img alt="Members only" src="/private.png" width="10" height="10" />
+    <img alt="Only here" src="/guarded.png" width="10" height="10" />
+    <img id="elsewhere" alt="On another site" width="30" height="20" />
+    <canvas width="10" height="10"></canvas>
+    <iframe title="Inside" srcdoc="<img src='/pic/9x9-inside.png'>" width="50" height="20"></iframe>
+    <div id="open"></div>
+    <closed-box></closed-box>
+    <script>
+      const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      document.querySelector('#inline').src = `data:image/png;base64,${png}`;
+      const bytes = Uint8Array.from(atob(png), (letter) => letter.charCodeAt(0));
+      document.querySelector('#blob').src = URL.createObjectURL(
+        new Blob([bytes], { type: 'image/png' }),
+      );
+      document.querySelector('#elsewhere').src =
+        `http://img.test:${location.port}/pic/300x200-abroad.png`;
+      document
+        .querySelector('#pixel')
+        .setAttribute('href', `http://tracker.test:${location.port}/pixel.gif`);
+      const open = document.querySelector('#open').attachShadow({ mode: 'open' });
+      const inside = document.createElement('img');
+      inside.src = '/pic/70x50-shadow.png';
+      open.append(inside);
+      customElements.define(
+        'closed-box',
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const hidden = document.createElement('img');
+            hidden.src = '/pic/71x50-closed.png';
+            this.attachShadow({ mode: 'closed' }).append(hidden);
+          }
+        },
+      );
+    </script>
+  </body>
+</html>

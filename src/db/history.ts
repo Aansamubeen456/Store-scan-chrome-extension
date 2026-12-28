@@ -38,32 +38,33 @@ export async function deleteSnapshotChunk(
     ['snapshotProducts', 'productRecords', 'memberships', 'collections'],
     'readwrite',
   );
-  let budget = max;
-  const hashes = new Set<string>();
+  // Asked for together, not row by row: a store of 25,000 products goes in seconds (V462).
   const products = tx.objectStore('snapshotProducts');
-  let cursor = await products.openCursor(rowsOf(snapshotId));
-  while (cursor !== null && budget > 0) {
-    hashes.add(cursor.value.hash);
-    await cursor.delete();
-    budget -= 1;
-    cursor = await cursor.continue();
-  }
-  // Requests run in order, so these counts already see the rows deleted above.
-  for (const hash of hashes) {
-    if ((await products.index('hash').count(hash)) === 0) {
-      await tx.objectStore('productRecords').delete(hash);
-    }
+  const rows = await products.getAll(rowsOf(snapshotId), max);
+  let removed = rows.length;
+  const [first, last] = [rows[0], rows.at(-1)];
+  if (first !== undefined && last !== undefined) {
+    await products.delete(
+      IDBKeyRange.bound([snapshotId, first.productId], [snapshotId, last.productId]),
+    );
+    // Requests run in order, so these counts already see the rows deleted above.
+    await Promise.all(
+      [...new Set(rows.map(({ hash }) => hash))].map(async (hash) => {
+        if ((await products.index('hash').count(hash)) === 0) {
+          await tx.objectStore('productRecords').delete(hash);
+        }
+      }),
+    );
   }
   for (const table of ['memberships', 'collections'] as const) {
-    let rows = budget > 0 ? await tx.objectStore(table).openCursor(rowsOf(snapshotId)) : null;
-    while (rows !== null && budget > 0) {
-      await rows.delete();
-      budget -= 1;
-      rows = await rows.continue();
-    }
+    if (removed === max) break;
+    const store = tx.objectStore(table);
+    const keys = await store.getAllKeys(rowsOf(snapshotId), max - removed);
+    await Promise.all(keys.map((key) => store.delete(key)));
+    removed += keys.length;
   }
   await tx.done;
-  return max - budget;
+  return removed;
 }
 
 /** Step 3: the header goes last, and only once no row of the snapshot is left. */
@@ -125,11 +126,38 @@ export async function expiredSnapshots(db: StoreScanDb, now: number): Promise<Sn
     .map((row) => ({ id: row.id, storeKey: row.storeKey }));
 }
 
-/** The saved stores, once their snapshots are gone. */
+/**
+ * The saved stores, once their snapshots are gone. One that was visited or loaded meanwhile stays in
+ * the list, or what was saved then would belong to no store in it.
+ */
 export async function deleteStores(db: StoreScanDb, storeKeys: readonly string[]): Promise<void> {
-  const tx = db.transaction('stores', 'readwrite');
-  for (const key of storeKeys) await tx.store.delete(key);
+  const tx = db.transaction(['stores', 'snapshots'], 'readwrite');
+  const snapshots = tx.objectStore('snapshots').index('storeKindFinished');
+  for (const key of storeKeys) {
+    if ((await snapshots.count(IDBKeyRange.bound([key], [key, []]))) === 0) {
+      await tx.objectStore('stores').delete(key);
+    }
+  }
   await tx.done;
+}
+
+/** Keeps a load out of clean-up, or no longer (F13 "Pin"). False if it isn't there any more. */
+export async function setPinned(
+  db: StoreScanDb,
+  snapshotId: string,
+  pinned: boolean,
+): Promise<boolean> {
+  const tx = db.transaction('snapshots', 'readwrite');
+  const row = await tx.store.get(snapshotId);
+  // What is kept while history is off goes after a day, whatever is pinned (D44).
+  const can =
+    row !== undefined &&
+    row.kind !== 'profile' &&
+    row.status !== 'deleting' &&
+    row.deleteAfter === undefined;
+  if (can) await tx.store.put({ ...row, pinned: pinned ? 1 : 0 });
+  await tx.done;
+  return can;
 }
 
 export async function allStoreKeys(db: StoreScanDb): Promise<string[]> {

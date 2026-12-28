@@ -176,7 +176,7 @@ describe('our theme list', () => {
     ]);
   });
 
-  it('[F15] a link to any host but themes.shopify.com is dropped; the entry stays', () => {
+  it('[F15] [F15-acceptance] a link to any host but themes.shopify.com is dropped; the entry stays', () => {
     const withUrl = (url: unknown) => readFingerprintList({ ...LIST, themes: [{ ...DAWN, url }] });
     for (const url of [
       'https://evil.example/themes/dawn',

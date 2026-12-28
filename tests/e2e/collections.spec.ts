@@ -3,7 +3,7 @@
 // products in its own order, all without cookies or referrer (P9).
 import { expect } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique } from './page-fixture';
+import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
 import { FIXTURE_COLLECTIONS, STORES } from './server';
 
 test('[F6] lists the collections, finds one, and loads its products in its own order', async ({
@@ -23,6 +23,7 @@ test('[F6] lists the collections, finds one, and loads its products in its own o
   const section = panel.getByRole('region', { name: STRINGS.collections.heading });
   const before = server.seen.length;
 
+  await showSection(panel, 'collections');
   await section.getByRole('button', { name: STRINGS.collections.load }).click();
   const total = FIXTURE_COLLECTIONS.length;
   await expect(section.getByText(STRINGS.collections.count(total, total))).toBeVisible();
@@ -69,6 +70,7 @@ test('[F6] a collection the store doesn’t publish says so, and saves nothing',
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   const section = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await showSection(panel, 'collections');
   await section.getByRole('button', { name: STRINGS.collections.load }).click();
   await expect(section.getByText(STRINGS.catalog.complete)).toBeVisible();
 

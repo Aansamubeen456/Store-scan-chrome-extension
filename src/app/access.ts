@@ -30,6 +30,16 @@ export class ClickAccess {
     await this.lose(origin);
   }
 
+  /** Lasting access to this site was given (§12.2): jobs that missed it can go on. */
+  given(origin: string): void {
+    if (this.ended.delete(origin)) this.notify();
+  }
+
+  /** Lasting access was taken away: only a tab still on the site keeps its click's access. */
+  takenAway(origin: string): Promise<void> {
+    return this.lose(origin);
+  }
+
   /** Tabs whose loads are worth reading again in the background, to notice a store left. */
   watches(tabId: number): boolean {
     return this.tabs.has(tabId);

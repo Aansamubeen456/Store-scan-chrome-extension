@@ -13,8 +13,10 @@ export async function launchExtension(
   extraArgs: readonly string[] = [],
   folder: string = dist,
   profile = '',
+  options: Parameters<typeof chromium.launchPersistentContext>[1] = {},
 ): Promise<BrowserContext> {
   return chromium.launchPersistentContext(profile, {
+    ...options,
     channel: 'chromium',
     args: [`--disable-extensions-except=${folder}`, `--load-extension=${folder}`, ...extraArgs],
   });

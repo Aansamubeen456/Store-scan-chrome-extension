@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tryHold, type HeldLock } from '../../src/app/locks';
 import type * as Net from '../../src/app/net';
-import { writeSetting } from '../../src/app/settings';
+import { readSettings, writeSetting } from '../../src/app/settings';
 import { fakeChrome, json, type FakeChrome } from './support';
 
 let chrome: FakeChrome;
@@ -100,12 +100,12 @@ describe('a request to the store', () => {
 
 describe('how many requests at once (SRS F14, R254)', () => {
   it('[F14] the setting, or the lowest a running job started with', async () => {
-    const { imageLimiter, pinStoreCeiling } = await openWindow();
-    const limiter = await imageLimiter(HOST);
+    const { limiterOf, pinCeiling } = await openWindow();
+    const limiter = await limiterOf(HOST);
     const ceiling = (expected: number) => vi.waitFor(() => expect(limiter.ceiling).toBe(expected));
     await ceiling(4);
-    const first = pinStoreCeiling(HOST, 3);
-    const second = pinStoreCeiling(HOST, 1);
+    const first = pinCeiling(HOST, 3);
+    const second = pinCeiling(HOST, 1);
     await ceiling(1);
     second();
     await ceiling(3);
@@ -117,22 +117,35 @@ describe('how many requests at once (SRS F14, R254)', () => {
     await ceiling(3);
     first();
     await ceiling(4);
-    pinStoreCeiling('unread.example', 1)();
+    pinCeiling('unread.example', 1)();
   });
 
   it('[F9] Shopify’s image host has a limiter of its own; a store’s own address uses the store’s', async () => {
-    const { imageLimiter } = await openWindow();
-    const cdn = await imageLimiter('cdn.shopify.com');
-    expect(await imageLimiter('cdn.shopify.com')).toBe(cdn);
+    const { limiterOf, asOtherSite, concurrencyFor } = await openWindow();
+    const cdn = await limiterOf('cdn.shopify.com');
+    expect(await limiterOf('cdn.shopify.com')).toBe(cdn);
     expect(cdn.ceiling).toBe(6);
-    const store = await imageLimiter(HOST);
+    const store = await limiterOf(HOST);
     expect(store).not.toBe(cdn);
-    expect(await imageLimiter(HOST)).toBe(store);
+    expect(await limiterOf(HOST)).toBe(store);
+    // Each follows its own setting (F14).
+    // Another site images are read from has a setting, and a limit, of its own (F11).
+    asOtherSite('img.example');
+    const other = await limiterOf('img.example');
+    expect(other.ceiling).toBe(4);
+    await writeSetting('otherSiteConcurrency', 1);
+    await vi.waitFor(() => expect(other.ceiling).toBe(1));
+    // A store stays one, whatever a job says of it.
+    asOtherSite(HOST);
+    expect(concurrencyFor(HOST, await readSettings())).toBe(store.ceiling);
+    await writeSetting('cdnConcurrency', 2);
+    await vi.waitFor(() => expect(cdn.ceiling).toBe(2));
+    expect(store.ceiling).toBe(4);
   });
 
   it('[D36] slowed down in one window, every window slows down', async () => {
     const [one, two] = [await openWindow(), await openWindow()];
-    const other = await two.imageLimiter(HOST);
+    const other = await two.limiterOf(HOST);
     const before = other.target;
     fetched.mockResolvedValueOnce(answer(429, { 'retry-after': '900' }));
     await one.storeRequest(URL, { expect: 'json' });
@@ -140,7 +153,7 @@ describe('how many requests at once (SRS F14, R254)', () => {
     expect(other.target).toBeLessThan(before);
     // A window opened later reads it from the session's memory.
     expect(chrome.session.has(`limits:${HOST}`)).toBe(true);
-    const later = await (await openWindow()).imageLimiter(HOST);
+    const later = await (await openWindow()).limiterOf(HOST);
     expect(later.waitUntil).toBe(other.waitUntil);
   });
 });

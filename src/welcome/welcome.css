@@ -1,20 +1,67 @@
-/* The welcome page uses the panel's custom properties (D17), on a page-width layout. */
+/* The welcome page uses the panel's custom properties and cards (D17), on a page-width layout. */
 .welcome {
   max-width: 40rem;
   margin: 0 auto;
   padding: calc(var(--space) * 3) var(--space);
+  font-size: 1.1rem;
+}
+
+.welcome__top {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.welcome__top img {
+  width: 48px;
+  height: 48px;
 }
 
 .welcome h1 {
-  font-size: 1.5rem;
-  margin: 0 0 calc(var(--space) * 2);
+  margin: 0;
+  font-size: 1.7rem;
+  line-height: 1.2;
 }
 
 .welcome h2 {
-  font-size: 1.1rem;
-  margin: calc(var(--space) * 2) 0 calc(var(--space) / 2);
+  margin: 0 0 calc(var(--space) / 2);
+  font-size: 1.2rem;
 }
 
-.welcome li + li {
-  margin-top: calc(var(--space) / 2);
+.welcome .card {
+  padding: 20px;
+}
+
+/* The steps, each with its number in a circle. */
+.welcome__steps {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.welcome__steps li {
+  position: relative;
+  min-height: 28px;
+  padding-left: 42px;
+  counter-increment: step;
+}
+
+.welcome__steps li + li {
+  margin-top: 14px;
+}
+
+.welcome__steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
 }

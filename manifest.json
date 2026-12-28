@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Store Scan",
   "version": "0.0.0",
+  "description": "Save a website’s content: Shopify product data, images and screenshots. What it reads stays on your computer.",
   "minimum_chrome_version": "142",
   "incognito": "not_allowed",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqlKgJBkC6+VtFcgd1IqieuD0SD/NS8jpmygfD+cbsA7L7qtJr1mMdV+9DVCAa1z7X3P0jgp711YwCq+hDwvVRS17OoHCuk4DVQsSiPEvm55rVqMpDLzr7llt8CG7a3v1qBcTgkI/qnfGR52Ypq0KKY2n3Xoz/3+4JNm5NfCEnKUCWyNTvEL9zOPY0KmJhz145AwCBBsEH0akTbQlbkAGQLqynWcvzI7Q2X22wuGFdUYYbzNcEFSqMmbbnNOIUbt35C3sLBHEapU3U/jApr9r2mMl3xpcxkxI1yNXHnIqGkbFbY/nCGAPkIIDuZ144eCQvKYHHhbL++Enxu35XxUInwIDAQAB",
@@ -27,7 +28,8 @@
     "contextMenus",
     "storage",
     "unlimitedStorage",
-    "downloads"
+    "downloads",
+    "offscreen"
   ],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "externally_connectable": { "ids": [], "matches": [] },

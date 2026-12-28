@@ -42,6 +42,7 @@ describe('[D61] shipped permissions equal SRS B9 exactly', () => {
       'storage',
       'unlimitedStorage',
       'downloads',
+      'offscreen',
     ]);
   });
 

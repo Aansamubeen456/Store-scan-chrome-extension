@@ -2,6 +2,8 @@
 // owning flow come from here only, so the Settings screen, imports and jobs can't disagree.
 // Lists (URL rules, CSS selector history) are separate keys with their own checks (F10).
 
+import { IMAGE_SIDE_MAX } from '../../shared/limits';
+
 /** Bumped when a stored setting changes meaning; each bump adds an upgrade step (D45). */
 export const SETTINGS_SCHEMA_VERSION = 1;
 
@@ -82,8 +84,15 @@ export const SETTINGS = {
   delivery: choice('zip', ['zip', 'individual'] as const, 'F11'),
   saveLocation: choice('downloads', ['downloads', 'folder'] as const, 'F11'),
   fileNames: choice('original', ['original', 'template'] as const, 'F11'),
+  nameTemplate: text('{position}', /^[^\p{Cc}]{1,200}$/u, 'F11'),
+  /** For images of a page: they have no position in a product. */
+  pageNameTemplate: text('{page}-{index}', /^[^\p{Cc}]{1,200}$/u, 'F11'),
+  imageFolders: choice('perProduct', ['perProduct', 'flat'] as const, 'F9'),
   duplicateImages: choice('everyFolder', ['everyFolder', 'storeOnce'] as const, 'F9'),
   imageManifest: bool(true, 'F9'),
+  imageFormat: choice('original', ['original', 'jpeg', 'png', 'webp'] as const, 'F11'),
+  /** 0: any size. */
+  imageMaxSide: int(0, 0, IMAGE_SIDE_MAX, 'F11'),
   imageQuality: int(90, 50, 100, 'F11'),
   jpegBackground: text('#ffffff', /^#[0-9a-f]{6}$/, 'F11'),
   // Screenshots
@@ -105,6 +114,10 @@ export const SETTINGS = {
 
 type Schema = typeof SETTINGS;
 export type SettingKey = keyof Schema;
+/** The settings that offer a list of choices, and so need a name for each. */
+export type ChoiceKey = {
+  [K in SettingKey]: Schema[K] extends ChoiceSetting<string> ? K : never;
+}[SettingKey];
 
 type ValueOf<S> =
   S extends ChoiceSetting<infer T>
@@ -123,33 +136,127 @@ export function isSettingKey(key: string): key is SettingKey {
   return Object.hasOwn(SETTINGS, key);
 }
 
+/** F14's table as the Settings screen shows it: every setting in one group, in this order. */
+export const SETTING_GROUPS = {
+  general: ['appearance'],
+  requests: [
+    'politeness',
+    'storeConcurrency',
+    'cdnConcurrency',
+    'otherSiteConcurrency',
+    'askBeforeRequests',
+    'askBeforeEnrichment',
+    'askBeforeImages',
+    'askBeforeFileMb',
+  ],
+  products: ['descriptionView'],
+  export: ['csvHeaders', 'csvStatus', 'collectionColumn', 'targetCurrency', 'analysisSeparator'],
+  images: [
+    'delivery',
+    'saveLocation',
+    'imageFolders',
+    'duplicateImages',
+    'imageManifest',
+    'fileNames',
+    'nameTemplate',
+    'pageNameTemplate',
+    'imageFormat',
+    'imageMaxSide',
+    'imageQuality',
+    'jpegBackground',
+  ],
+  screenshots: [
+    'screenshotFormat',
+    'screenshotLengthCap',
+    'oneXSize',
+    'captionStrip',
+    'hideFixedEveryFrame',
+  ],
+  siteAccess: ['removeAccessAfterJob'],
+  history: ['keepHistory', 'snapshotsPerStore'],
+  appList: ['appListUpdates'],
+  diagnostics: ['diagnosticsLog'],
+} as const satisfies Record<string, readonly SettingKey[]>;
+export type SettingGroup = keyof typeof SETTING_GROUPS;
+
+/** A setting's new value beside the one in use. */
+export type SettingChange = {
+  [K in SettingKey]: { key: K; from: Settings[K]; to: Settings[K]; riskier: boolean };
+}[SettingKey];
+
 /**
- * One value held to its setting's range (F14): a number outside it is brought within it, never
- * above the hard limit; anything of the wrong type or not among the options takes the default.
+ * Whether a change makes Store Scan less careful than it is now (F14): more requests at once, a
+ * question asked later, products that go live, access or records that stay, a request of its own.
  */
-export function clampSetting<K extends SettingKey>(key: K, value: unknown): Settings[K] {
+function isRiskier<K extends SettingKey>(key: K, from: Settings[K], to: Settings[K]): boolean {
+  switch (key) {
+    case 'storeConcurrency':
+    case 'cdnConcurrency':
+    case 'otherSiteConcurrency':
+    case 'askBeforeRequests':
+    case 'askBeforeEnrichment':
+    case 'askBeforeImages':
+    case 'askBeforeFileMb':
+      return to > from;
+    case 'politeness':
+      return to === 'normal';
+    case 'csvStatus':
+      return to === 'active';
+    case 'removeAccessAfterJob':
+      return to === false;
+    case 'appListUpdates':
+    case 'keepHistory':
+    case 'diagnosticsLog':
+      return to === true;
+    default:
+      return false;
+  }
+}
+
+/** What `values` would change, the riskier changes first, else in the Settings screen's order. */
+export function settingChanges(
+  current: Settings,
+  values: Readonly<Partial<Settings>>,
+): SettingChange[] {
+  const changes = Object.values(SETTING_GROUPS)
+    .flat()
+    .flatMap((key) => {
+      const [from, to] = [current[key], values[key]];
+      if (to === undefined || to === from) return [];
+      return [{ key, from, to, riskier: isRiskier(key, from, to) } as SettingChange];
+    });
+  return [...changes.filter((one) => one.riskier), ...changes.filter((one) => !one.riskier)];
+}
+
+/** The defaults of these settings (F14 "Reset"). */
+export const defaultsOf = (keys: readonly SettingKey[]): Partial<Settings> =>
+  Object.fromEntries(keys.map((key) => [key, SETTINGS[key].default]));
+
+/** One value held to its setting's range; null for one that can't be read as this setting's. */
+export function settingFrom<K extends SettingKey>(key: K, value: unknown): Settings[K] | null {
   const setting = SETTINGS[key] as IntSetting | ChoiceSetting<string> | BoolSetting | TextSetting;
-  let result: unknown;
+  let usable: boolean;
   switch (setting.kind) {
     case 'int':
-      result =
-        typeof value === 'number' && Number.isFinite(value)
-          ? Math.min(setting.max, Math.max(setting.min, Math.round(value)))
-          : setting.default;
-      break;
+      return typeof value === 'number' && Number.isFinite(value)
+        ? (Math.min(setting.max, Math.max(setting.min, Math.round(value))) as Settings[K])
+        : null;
     case 'choice':
-      result =
-        typeof value === 'string' && setting.options.includes(value) ? value : setting.default;
+      usable = typeof value === 'string' && setting.options.includes(value);
       break;
     case 'bool':
-      result = typeof value === 'boolean' ? value : setting.default;
+      usable = typeof value === 'boolean';
       break;
     case 'text':
-      result = typeof value === 'string' && setting.pattern.test(value) ? value : setting.default;
+      usable = typeof value === 'string' && setting.pattern.test(value);
       break;
   }
-  return result as Settings[K];
+  return usable ? (value as Settings[K]) : null;
 }
+
+/** The same, with the setting's default for a value that can't be read. */
+export const clampSetting = <K extends SettingKey>(key: K, value: unknown): Settings[K] =>
+  settingFrom(key, value) ?? (SETTINGS[key].default as Settings[K]);
 
 /** Every setting from whatever was stored or imported: missing values take their defaults. */
 export function clampSettings(stored: Readonly<Record<string, unknown>>): Settings {

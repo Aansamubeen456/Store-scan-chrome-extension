@@ -8,9 +8,20 @@
 // the test. axe can't see the focus ring, so one test here goes through the panel with Tab. The rest
 // of keyboard-only use, and what a screen reader announces, is for `docs/qa/keyboard.md`.
 import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { SECTIONS } from '../../src/panel/sections';
 import { STRINGS } from '../../src/shared/strings';
 import { pageUrl } from './extension';
-import { clickIcon, heading, openTab, OTHER, test, unique } from './page-fixture';
+import {
+  clickIcon,
+  heading,
+  openSettings,
+  openTab,
+  OTHER,
+  SHOP,
+  test,
+  unique,
+  showSection,
+} from './page-fixture';
 import { IMAGES, STORES } from './server';
 import { violations } from './axe';
 
@@ -76,8 +87,31 @@ async function loadedStore(
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+}
+
+// The colours are the panel's own (§12.5), so both schemes are gone through.
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`[D60] [D90] every tab of a store as it opens, in ${colorScheme} colours: no WCAG 2.1 A or AA violations`, async ({
+    context,
+    extensionId,
+    panel,
+    server,
+  }) => {
+    const url = unique(server.url(SHOP, '/apps.html'));
+    await panel.emulateMedia({ colorScheme });
+    await openTab(context, url);
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+    for (const section of SECTIONS) {
+      await showSection(panel, section);
+      await expect(panel.getByRole('tabpanel')).toHaveCount(1);
+      if (section === 'apps') await panel.getByText(STRINGS.apps.why(2)).click();
+      expect(await violations(panel)).toEqual([]);
+    }
+  });
 }
 
 test('[D60] S3 with its profile and theme, then a loaded product list, its filters and one product: no WCAG 2.1 A or AA violations', async ({
@@ -94,6 +128,7 @@ test('[D60] S3 with its profile and theme, then a loaded product list, its filte
   await expect(heading(panel, STRINGS.theme.heading)).toBeVisible();
   expect(await violations(panel)).toEqual([]);
 
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
   expect(await violations(panel)).toEqual([]);
@@ -190,12 +225,21 @@ test('[D60] every control reached with Tab shows a thick ring, black on light an
     }
   };
 
-  // The list with its filters and the export dialog open, collections and history below it.
+  // The list with its filters, the export and the image dialogs open, and history below.
   await list.locator('summary', { hasText: STRINGS.browse.filters(0) }).click();
   await list.getByRole('button', { name: STRINGS.export.open }).click();
+  await list.getByRole('button', { name: STRINGS.images.open, exact: true }).click();
+  await expect(list.getByText(STRINGS.images.count(4))).toBeVisible();
   await panel.locator('summary', { hasText: STRINGS.history.heading }).click();
-  await panel.locator('summary', { hasText: STRINGS.appList.heading }).click();
-  await check(50);
+  await panel.locator('.saved-store summary').click();
+  await expect(panel.getByText(STRINGS.history.visitProducts(42))).toBeVisible();
+  await check(45);
+  // The other tabs, each with the panel's own buttons and history.
+  for (const section of ['overview', 'collections', 'apps', 'images', 'screenshots'] as const) {
+    await showSection(panel, section);
+    await check(10);
+  }
+  await showSection(panel, 'products');
 
   // One product's details. Tab scrolled the list, and only the rows on screen are drawn.
   await list.locator('.browse__scroll').evaluate((rows) => rows.scrollTo(0, 0));
@@ -206,6 +250,28 @@ test('[D60] every control reached with Tab shows a thick ring, black on light an
   await check(8);
   // The formatted description's ring goes when focus moves on.
   await expect(panel.locator('iframe.browse__frame')).toHaveCSS('outline-style', 'none');
+});
+
+test('[D60] [F14] every control in Settings shows that ring too', async ({ panel }) => {
+  await panel.setViewportSize({ width: 360, height: 700 });
+  const { settings } = STRINGS;
+  for (const { heading: name } of [settings.about, settings.file, settings.reset]) {
+    await openSettings(panel, name);
+  }
+  await openSettings(panel, settings.shortcut.heading);
+  for (const name of Object.values(settings.groups)) await openSettings(panel, name);
+  await panel.locator('summary', { hasText: settings.about.licences }).click();
+  await expect(panel.locator('.settings__licences')).toBeVisible();
+  for (const [colorScheme, ring] of [
+    ['light', '3px solid rgb(0, 0, 0)'],
+    ['dark', '3px solid rgb(255, 255, 255)'],
+  ] as const) {
+    await panel.emulateMedia({ colorScheme });
+    const rings = await focusRings(panel);
+    // Every setting, the 14 groups' own lines, and the buttons beside them.
+    expect(rings.length).toBeGreaterThanOrEqual(62);
+    expect(rings.filter((one) => one.ring !== ring || one.cutBy.length > 0)).toEqual([]);
+  }
 });
 
 test('[D60] [F7] a formatted description keeps the keyboard’s focus when its pictures arrive', async ({
@@ -242,7 +308,7 @@ test('[D60] [F7] a formatted description keeps the keyboard’s focus when its p
   await expect.poll(focusedTag).toBe('IFRAME');
   await expect(frame).toHaveCSS('outline-style', 'solid');
   await panel.keyboard.press('Tab');
-  await expect(panel.getByRole('button', { name: STRINGS.collections.load })).toBeFocused();
+  await expect(panel.locator('details.history > summary')).toBeFocused();
   await expect(frame).toHaveCSS('outline-style', 'none');
 });
 
@@ -271,6 +337,41 @@ test('[D60] [F8] the export dialog, its Shopify choices and an export waiting fo
   expect(await violations(panel)).toEqual([]);
 });
 
+test('[D60] [F9] the "Save images" dialog with a name template, and a finished job: no WCAG 2.1 A or AA violations', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
+  const list = panel.locator('.browse');
+  await list.getByRole('button', { name: STRINGS.images.open, exact: true }).click();
+  const dialog = list.getByRole('region', { name: STRINGS.images.heading });
+  // One of the four is on another site: that choice, and the folder's, are there too.
+  await expect(dialog.getByText(STRINGS.images.count(4))).toBeVisible();
+  await expect(dialog.getByLabel(STRINGS.images.otherSites.remember)).toBeVisible();
+  await dialog.getByLabel(STRINGS.images.location).selectOption('folder');
+  await expect(
+    dialog.getByRole('button', { name: STRINGS.images.chooseFolder, exact: true }),
+  ).toBeVisible();
+  await dialog
+    .getByLabel(STRINGS.images.names)
+    .selectOption({ label: STRINGS.images.nameRules.template });
+  await expect(dialog.getByLabel(STRINGS.images.template, { exact: true })).toBeVisible();
+  // Every other choice too: JPG adds a quality and a background.
+  await dialog
+    .getByLabel(STRINGS.images.saveAs)
+    .selectOption({ label: STRINGS.images.formats.jpeg });
+  await expect(dialog.getByLabel(STRINGS.images.background)).toBeVisible();
+  await expect(dialog.getByLabel(STRINGS.images.quality)).toHaveValue('90');
+  expect(await violations(panel)).toEqual([]);
+  await dialog.getByLabel(STRINGS.images.location).selectOption('downloads');
+  await dialog.getByLabel(STRINGS.images.otherSites.leaveOut).check();
+  await dialog.getByRole('button', { name: STRINGS.images.start, exact: true }).click();
+  await expect(panel.getByText(STRINGS.images.jobReasons['finished-with-gaps'])).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+});
+
 test('[D60] [F6] the collection list’s export dialog: no WCAG 2.1 A or AA violations', async ({
   context,
   extensionId,
@@ -279,6 +380,7 @@ test('[D60] [F6] the collection list’s export dialog: no WCAG 2.1 A or AA viol
 }) => {
   await loadedStore(context, extensionId, panel, unique(server.url(STORES.online, '/store.html')));
   const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await showSection(panel, 'collections');
   await collections.getByRole('button', { name: STRINGS.collections.load }).click();
   await collections.getByRole('button', { name: STRINGS.export.collections.open }).click();
   await expect(
@@ -298,6 +400,7 @@ test('[D60] S3 with collections loaded, the list filtered by one, then history w
 
   // The collection list with its filter, and one collection loaded (F6).
   const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await showSection(panel, 'collections');
   await collections.getByRole('button', { name: STRINGS.collections.load }).click();
   await expect(collections.getByText(STRINGS.catalog.complete)).toBeVisible();
   await collections.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
@@ -307,6 +410,7 @@ test('[D60] S3 with collections loaded, the list filtered by one, then history w
   // Which products each collection holds, and the product list filtered by one (F6 step 4, F7).
   await collections.getByRole('button', { name: STRINGS.collections.membership }).click();
   await expect(collections.getByText(STRINGS.collections.membershipMembers(5))).toBeVisible();
+  await showSection(panel, 'products');
   await list.locator('summary', { hasText: STRINGS.browse.filters(0) }).click();
   await list
     .getByRole('combobox', { name: STRINGS.browse.collection, exact: true })
@@ -316,7 +420,16 @@ test('[D60] S3 with collections loaded, the list filtered by one, then history w
     .selectOption({ label: STRINGS.browse.sorts.collection });
   expect(await violations(panel)).toEqual([]);
 
+  // History, with the store open to its visits and loads, and one more product list than is kept.
+  await showSection(panel, 'products');
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await panel.locator('summary', { hasText: STRINGS.history.heading }).click();
+  await panel.getByLabel(STRINGS.history.keepLoads).fill('1');
+  await panel.locator('.saved-store summary').click();
+  await expect(panel.getByText(STRINGS.history.older(1, 1)).first()).toBeVisible();
+  await expect(panel.getByText(/^Saved data: /)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
   await panel.getByRole('button', { name: STRINGS.history.delete }).click();
   await expect(panel.getByText(STRINGS.history.confirm)).toBeVisible();
   expect(await violations(panel)).toEqual([]);

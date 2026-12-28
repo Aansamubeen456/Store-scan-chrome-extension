@@ -139,6 +139,8 @@ export class JobEngine {
   /** Creates a job and starts it, or queues it while one of its locks is taken (§5.2, §5.7). */
   async start(
     input: {
+      /** Known beforehand by a job that is noted elsewhere first (§12.2). */
+      id?: string;
       type: JobType;
       storeKey: string;
       scope: unknown;
@@ -151,10 +153,10 @@ export class JobEngine {
     run: JobRun,
     snapshotUse: SnapshotUse = null,
   ): Promise<{ job: JobRecord; result: StartResult }> {
-    const { items = [], ...fields } = input;
+    const { items = [], id = crypto.randomUUID(), ...fields } = input;
     const job = newJob({
       ...fields,
-      id: crypto.randomUUID(),
+      id,
       extensionVersion: this.extensionVersion,
       now: this.now(),
     });
@@ -188,6 +190,11 @@ export class JobEngine {
     this.dequeue(jobId);
     this.changed();
     return moved !== null;
+  }
+
+  /** Something would pause if this panel were closed. */
+  get hasRuns(): boolean {
+    return this.running.size > 0;
   }
 
   isRunningHere(jobId: string): boolean {
@@ -353,7 +360,8 @@ export class JobEngine {
     if (index >= 0) this.queue.splice(index, 1);
   }
 
-  private changed(): void {
+  /** Every panel reads the jobs again: also for a change made to one that has ended. */
+  changed(): void {
     this.channel?.postMessage('changed');
     this.notifyLocal();
     // A queue that can't be read (the database closed, §7.3) is tried again at the next change.

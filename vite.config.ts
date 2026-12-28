@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 import { build, defineConfig, type Plugin } from 'vite';
 import { buildManifest, type Manifest } from './scripts/manifest.ts';
 import { OUT_DIR } from './scripts/out-dir.ts';
+import { TEST_BUILD_FILE } from './scripts/release.ts';
 import { packageOf, readNotice, renderNotices, type Notice } from './scripts/notices.ts';
 import { PAGE_SCRIPTS, pageScriptConfig } from './vite.inject.config.ts';
 import { UPLOAD_CORE_ALIAS } from './scripts/upload-core.ts';
@@ -29,7 +30,8 @@ function manifest(): Plugin {
 
 /**
  * For tests only: an update address and key of the test's own (tests/e2e/updates.spec.ts), in place
- * of data/update-source.json. Never in `dist/`, so a build people load can't carry them.
+ * of data/update-source.json. Never in `dist/`, so a build people load can't carry them, and marked by
+ * a file that `npm run package` refuses (§14.4).
  */
 function testUpdateSource(): Plugin | null {
   const file = process.env['STORESCAN_UPDATE_SOURCE'];
@@ -42,6 +44,9 @@ function testUpdateSource(): Plugin | null {
     name: 'storescan-test-update-source',
     enforce: 'pre',
     load: (id) => (id === shipped ? readFileSync(file, 'utf8') : null),
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: TEST_BUILD_FILE, source: 'Made for a test.\n' });
+    },
   };
 }
 
@@ -132,6 +137,7 @@ export default defineConfig({
       input: {
         panel: fromRoot('src/panel/index.html'),
         welcome: fromRoot('src/welcome/index.html'),
+        offscreen: fromRoot('src/offscreen/index.html'),
         sw: fromRoot('src/sw/sw.ts'),
       },
       output: {

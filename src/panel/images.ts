@@ -4,11 +4,14 @@
 // - Shopify's image CDN: an `<img crossorigin>` at a small size, then as the store wrote it;
 // - the store's own address: read by the panel itself — no cookies, through the store's limiter,
 //   while the click's access lasts — at a small size, then as written, and shown from the bytes;
-// - failing those, or on any other host: a placeholder.
+// - images of a page (F10) on any other site: read by the panel where it has lasting access, because
+//   an `<img>` would send that site's cookies then (V280); otherwise an `<img crossorigin>`, which
+//   works where the site allows it;
+// - failing those: a placeholder.
 // Every `<img>` loads without cookies or a referrer (P9; a lint rule refuses one that doesn't).
 import { useEffect, useRef, useState } from 'react';
 import { fetchStoreImage } from '../app/images';
-import { imageLimiter } from '../app/net';
+import { asOtherSite, limiterOf } from '../app/net';
 import { ImageQueue, type HostAllowance } from '../core/images/queue';
 import type { HostLimiter } from '../core/net/limiter';
 import {
@@ -24,7 +27,7 @@ const limiters = new Map<string, HostLimiter>();
 function allowance(host: string): HostAllowance {
   const limiter = limiters.get(host);
   if (limiter === undefined) {
-    void imageLimiter(host).then((made) => limiters.set(host, made));
+    void limiterOf(host).then((made) => limiters.set(host, made));
     return { target: 1, waitUntil: 0 };
   }
   return { target: limiter.target, waitUntil: limiter.waitUntil };
@@ -60,17 +63,23 @@ export interface StoreAccess {
   hasEnded(origin: string): boolean;
 }
 
+/** The other sites there is lasting access to; given only for a page's images. */
+export interface OtherSites {
+  list(): readonly string[];
+}
+
 /**
- * The store's own picture, read by the panel: the first address that answers with an image, as a
- * `blob:` address the caller releases; null if none does or the access has ended.
+ * A picture read by the panel, from the store's own address or a site we have access to: the first
+ * address that answers with an image, as a `blob:` address the caller releases; null if none does or
+ * the access has ended.
  */
 async function readItself(
   urls: readonly string[],
-  origin: string,
   access: StoreAccess | null,
   signal: AbortSignal,
 ): Promise<string | null> {
   for (const url of urls) {
+    const { origin } = new URL(url);
     if (access === null || access.hasEnded(origin) || signal.aborted) return null;
     const image = await fetchStoreImage(url, {
       signal,
@@ -85,17 +94,28 @@ async function readItself(
 
 /**
  * One remote image's load, made afresh for each address (the caller keys it by `src`).
- * `origin`: the store's; `access`: the click's access, which the panel's own read needs (§12.3).
+ * `origin`: the store's or the page's; `access`: the click's access, which the panel's own read
+ * needs (§12.3).
  */
 export function useRemoteImage(
   src: string,
   origin: string,
   width: number,
   access: StoreAccess | null,
+  others: OtherSites | null = null,
 ): RemoteImageState {
   const sized = sizedImageUrl(src, origin, width);
   const original = originalImageUrl(src, origin);
-  const way = sized === null ? 'none' : imageWay(new URL(sized), origin);
+  const known = sized === null ? 'none' : imageWay(new URL(sized), origin);
+  // Decided once: access given meanwhile is for the next time it is shown.
+  const [elsewhere] = useState(() =>
+    sized === null || others === null
+      ? 'none'
+      : others.list().includes(new URL(sized).origin)
+        ? 'read'
+        : 'img',
+  );
+  const way = known === 'none' ? elsewhere : known;
   const [stage, setStage] = useState<RemoteStage>(() =>
     way === 'none' ? { kind: 'failed' } : { kind: 'waiting' },
   );
@@ -103,6 +123,7 @@ export function useRemoteImage(
 
   useEffect(() => {
     if (sized === null || way === 'none') return;
+    if (known === 'none') asOtherSite(new URL(sized).host);
     const stop = new AbortController();
     let made: string | null = null;
     const end = imageQueue.take(new URL(sized).host, () => {
@@ -111,7 +132,7 @@ export function useRemoteImage(
         return;
       }
       const urls = original === null || original === sized ? [sized] : [sized, original];
-      void readItself(urls, origin, access, stop.signal).then((url) => {
+      void readItself(urls, access, stop.signal).then((url) => {
         end();
         if (stop.signal.aborted) {
           if (url !== null) URL.revokeObjectURL(url);
@@ -127,7 +148,7 @@ export function useRemoteImage(
       stop.abort();
       if (made !== null) URL.revokeObjectURL(made);
     };
-  }, [sized, original, way, origin, access]);
+  }, [sized, original, known, way, access]);
 
   return {
     stage,

@@ -1,6 +1,6 @@
 // A store's image in the panel (SRS F7 thumbnails and gallery; docs/DESIGN.md §9.8): loaded in
 // turn, without cookies or a referrer, with a placeholder when no way of loading it works.
-import { use } from 'react';
+import { use, type ReactNode } from 'react';
 import { STRINGS } from '../../shared/strings';
 import { CatalogContext } from '../catalog';
 import { useRemoteImage } from '../images';
@@ -11,6 +11,8 @@ export function RemoteImage({
   width,
   alt,
   className,
+  ofPage = false,
+  whenFailed,
 }: {
   src: string;
   origin: string;
@@ -19,9 +21,19 @@ export function RemoteImage({
   /** Empty for a decorative picture, such as a thumbnail beside its product's title. */
   alt: string;
   className: string;
+  /** An image a page shows (F10): it may be on any site. */
+  ofPage?: boolean;
+  /** Shown instead of the usual placeholder when no way of loading it worked. */
+  whenFailed?: ReactNode;
 }) {
   const tools = use(CatalogContext);
-  const { stage, onLoad, onError } = useRemoteImage(src, origin, width, tools?.access ?? null);
+  const { stage, onLoad, onError } = useRemoteImage(
+    src,
+    origin,
+    width,
+    tools?.access ?? null,
+    ofPage ? (tools?.sites ?? null) : null,
+  );
   if (stage.kind === 'url') {
     return (
       <img
@@ -38,6 +50,7 @@ export function RemoteImage({
     );
   }
   const failed = stage.kind === 'failed';
+  if (failed && whenFailed !== undefined) return whenFailed;
   // A decorative thumbnail's placeholder says nothing to a screen reader; a gallery picture's does.
   return alt === '' ? (
     <span

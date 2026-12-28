@@ -5,6 +5,7 @@ import { use, useEffect, useMemo, useRef, useState } from 'react';
 import { dataUrlOf, fetchStoreImage } from '../../app/images';
 import { DESCRIPTION_IMAGE_MAX_BYTES } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
+import { useAppearance } from '../appearance';
 import { CatalogContext } from '../catalog';
 import { cleanDescription, describedDocument, showInFrame } from '../dom/sanitize';
 
@@ -43,7 +44,12 @@ export function FormattedDescription({ html, origin }: { html: string; origin: s
   }, [clean, access, origin]);
 
   const frame = useRef<HTMLIFrameElement>(null);
-  const shown = useMemo(() => describedDocument(clean, images, LABELS), [clean, images]);
+  const appearance = useAppearance();
+  const shown = useMemo(
+    () =>
+      describedDocument(clean, images, LABELS, appearance === 'system' ? 'light dark' : appearance),
+    [clean, images, appearance],
+  );
   useEffect(() => {
     if (frame.current !== null) showInFrame(frame.current, shown);
   }, [shown]);

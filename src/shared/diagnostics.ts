@@ -42,12 +42,27 @@ export const DIAGNOSTIC_CODES = [
   'products.format-changed',
   // The same for a Storefront GraphQL page (F5-FB (a)).
   'graphql.format-changed',
+  // The Storefront API answered as another version than the one this release asks for (§6.3).
+  'graphql.other-version',
   // The same for a `collections.json` page (F6 step 1).
   'collections.format-changed',
   // The export worker failed or crashed (§4.5); `detail` is the error's name.
   'export.worker-failed',
   // Chrome didn't save an export's file; `detail` is Chrome's own reason code.
   'export.download-failed',
+  // The same two for a job of images (F9): its ZIP worker (§9.3), and Chrome not saving a ZIP.
+  'images.worker-failed',
+  'images.convert-failed',
+  'images.download-failed',
+  // Two loads couldn't be compared (F13, §7.6); `detail` is the error's name.
+  'compare.failed',
+  // The history backup (F13, §7.5): its worker failed, or Chrome didn't save the file.
+  'backup.failed',
+  'backup.save-failed',
+  // A screenshot (F12): Chrome gave no picture, its worker failed, or Chrome didn't save the file.
+  'shots.capture-failed',
+  'shots.worker-failed',
+  'shots.save-failed',
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
@@ -87,7 +102,8 @@ export function toDiagnosticEntry(
     entry.storeDomain = input.storeDomain;
   }
   if (input.detail !== undefined) {
-    if (!/^[A-Za-z]{1,60}$/.test(input.detail)) return null;
+    // An error's name, or one of Chrome's own codes (`FILE_NO_SPACE`).
+    if (!/^[A-Za-z_]{1,60}$/.test(input.detail)) return null;
     entry.detail = input.detail;
   }
   return entry;

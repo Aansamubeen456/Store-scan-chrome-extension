@@ -1,5 +1,40 @@
 // Every UI string in one English catalogue, so translation is possible later (SRS B8).
 
+const number = (n: number): string => n.toLocaleString();
+const requests = (n: number): string => (n === 1 ? '1 request' : `${number(n)} requests`);
+const products = (n: number): string => (n === 1 ? '1 product' : `${number(n)} products`);
+const collections = (n: number): string => (n === 1 ? '1 collection' : `${number(n)} collections`);
+/** What is saved of stores: `2 stores with 5 visits and 3 loads`. */
+const savedOf = ({
+  stores,
+  visits,
+  loads,
+}: Record<'stores' | 'visits' | 'loads', number>): string => {
+  const of = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `${number(n)} ${one}s`);
+  return `${of(stores, 'store')} with ${of(visits, 'visit')} and ${of(loads, 'load')}`;
+};
+/** Which of two compared loads misses something. */
+const gapsIn = (before: boolean, after: boolean): string =>
+  before && after
+    ? 'Both loads have gaps'
+    : before
+      ? 'The earlier load has gaps'
+      : 'The later load has gaps';
+
+/** Sizes as Chrome's downloads show them: thousands, not 1,024s. */
+function sizeText(bytes: number): string {
+  if (bytes < 1_000_000) return `${number(Math.ceil(bytes / 1000))} KB`;
+  if (bytes < 1_000_000_000) return `${number(Math.round(bytes / 100_000) / 10)} MB`;
+  return `${number(Math.round(bytes / 100_000_000) / 10)} GB`;
+}
+
+function timeText(ms: number): string {
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes <= 1) return 'less than a minute';
+  if (minutes < 60) return `${minutes} minutes`;
+  return `${number(Math.round(minutes / 6) / 10)} hours`;
+}
+
 export const STRINGS = {
   appName: 'Store Scan',
   menuScan: 'Scan with Store Scan',
@@ -16,8 +51,8 @@ export const STRINGS = {
   tryAgain: 'Reload the page, then click the Store Scan icon.',
   notShopify: 'Not a Shopify store',
   notShopifyDetail:
-    'Store data isn’t available here. Image and screenshot tools come in a later build.',
-  signalsChecked: 'Signals checked — none found:',
+    'There is no store data to read here, but you can save this page’s images and take screenshots below.',
+  signalsChecked: 'Signals checked — none found',
   topFrameOnly: 'Store Scan reads the page’s top frame only, not pages embedded in it.',
   partialReading: 'The page was too large to read in full; some signals may have been missed.',
   buyButton: 'Site with a Shopify Buy Button',
@@ -26,7 +61,25 @@ export const STRINGS = {
   shopifyAdmin: 'This is the Shopify admin. Open the storefront to scan.',
   themeEditor: 'You’re in the theme editor. Open the storefront to scan.',
   shopifyShop: (shop: string): string => `Store address: ${shop}`,
-  signalsFound: 'Signals found:',
+  signalsFound: 'What points to Shopify',
+  // The tabs of a store's view (DESIGN §12.5).
+  sections: {
+    label: 'Parts of this store',
+    names: {
+      overview: 'Overview',
+      products: 'Products',
+      collections: 'Collections',
+      apps: 'Apps',
+      images: 'Images',
+      screenshots: 'Screenshots',
+    },
+    /** On a tab while a job of it runs, or waits for the user: a sign, and the same in words. */
+    marks: {
+      working: { sign: '…', said: '(working)', title: 'Working' },
+      waiting: { sign: '!', said: '(paused)', title: 'Paused: it waits for you' },
+    },
+    notYet: 'This fills in once the store has answered.',
+  },
   // Store checks: one `/meta.json` request decides S3–S6 (SRS B5, F1 step 2c; DESIGN §5.4, §5.5).
   checking: 'Checking the store…',
   checkingWait: {
@@ -190,6 +243,9 @@ export const STRINGS = {
       low: 'One weak kind of evidence: it may be code left by an app that was removed.',
     },
     leftover: 'may be leftover',
+    why: (n: number): string => `Evidence (${n})`,
+    /** Said after it, so that each app's is told from the others'. */
+    whyFor: (name: string): string => ` for ${name}`,
     evidence: {
       address: 'Script or file',
       extension: 'App extension file',
@@ -225,7 +281,7 @@ export const STRINGS = {
   history: {
     heading: 'History',
     keep: 'Keep a history of stores I open',
-    off: 'Nothing is saved while this is off.',
+    off: 'While this is off, no visit is saved, and what you load is deleted a day after you last use it.',
     count: (n: number): string => (n === 1 ? '1 store saved.' : `${n} stores saved.`),
     delete: 'Delete all history',
     confirm: 'Delete every saved store and profile? This can’t be undone.',
@@ -236,6 +292,372 @@ export const STRINGS = {
     deleted: 'History deleted.',
     failed: 'History couldn’t be changed. Try again.',
     uninstall: 'Uninstalling Store Scan deletes all history.',
+    backup: {
+      heading: 'Backup',
+      about:
+        'A backup is one file with every saved store, its visits and its loads: to keep, or to import on another computer. It has no password, so anyone who has the file can read it.',
+      save: 'Save a backup',
+      import: 'Import a backup',
+      cancel: 'Cancel',
+      saving: 'Saving a backup…',
+      importing: 'Importing the backup…',
+      stopping: 'Stopping…',
+      progress: (store: number, stores: number, done: number): string =>
+        `Store ${number(store)} of ${number(stores)}, ${products(done)} so far.`,
+      saved: (name: string): string => `Saved in your Downloads folder: ${name}.`,
+      holds: (of: Record<'stores' | 'visits' | 'loads', number>): string =>
+        `It holds ${savedOf(of)}.`,
+      inUse: (n: number): string =>
+        n === 1
+          ? 'One load was being saved at that moment, so it isn’t in the backup.'
+          : `${number(n)} loads were being saved at that moment, so they aren’t in the backup.`,
+      nothing: 'No store is saved yet, so there is nothing to back up.',
+      saveStopped: 'Stopped. No backup was saved.',
+      saveFull: 'There isn’t enough space on the disk for the backup.',
+      saveFailed: 'The backup couldn’t be saved. Try again.',
+      imported: (of: Record<'stores' | 'visits' | 'loads', number>): string =>
+        `Imported ${savedOf(of)}.`,
+      nothingNew: 'Nothing new was imported.',
+      known: (n: number): string =>
+        n === 1 ? 'One was here already.' : `${number(n)} were here already.`,
+      damaged: (n: number): string =>
+        n === 1
+          ? 'One was left out: the file’s data of it is damaged.'
+          : `${number(n)} were left out: the file’s data of them is damaged.`,
+      products: (n: number): string =>
+        n === 1
+          ? '1 product was left out because the file’s data of it is damaged; its load is marked as incomplete.'
+          : `${number(n)} products were left out because the file’s data of them is damaged; their loads are marked as incomplete.`,
+      notABackup: 'This file isn’t a Store Scan backup, or it is damaged. Nothing was imported.',
+      newer:
+        'A newer Store Scan made this backup. Update Store Scan, then import it again. Nothing was imported.',
+      importStopped: 'Stopped. Nothing was imported.',
+      importFull: 'There isn’t enough space on the disk for this backup. Nothing was imported.',
+      importFailed: 'The backup couldn’t be imported. Nothing was imported.',
+    },
+    counting: 'Counting the space used…',
+    used: (bytes: number): string => `Saved data: about ${sizeText(bytes)}.`,
+    free: (bytes: number): string => `This disk has ${sizeText(bytes)} free.`,
+    low: (bytes: number): string =>
+      `This disk is nearly full: ${sizeText(bytes)} free. A load stops when it fills up. Delete saved loads you no longer need, or make room on the disk.`,
+    storesHeading: 'Saved stores',
+    size: (bytes: number): string => `about ${sizeText(bytes)}`,
+    lastUsed: (when: string): string => `Last used ${when}.`,
+    sameStore: (hosts: readonly string[]): string =>
+      `The same Shopify store as ${hosts.join(' and ')}, opened on another address.`,
+    notListed: 'Loaded while history was off: deleted a day after you last use it.',
+    keptUntil: (when: string): string => `deleted after ${when} unless you use it`,
+    visitsHeading: 'Visits',
+    noVisits: 'No visit saved.',
+    // What a visit found changed (F13); store text is shown as it is.
+    changed: {
+      heading: 'What changed in this store',
+      between: (before: string, found: string): string => `Between ${before} and ${found}:`,
+      sinceBefore: 'Changed since the visit before:',
+      theme: (before: string, after: string): string => `Theme: from ${before} to ${after}`,
+      themeCopy: (name: string): string => `Another copy of the theme ${name}`,
+      appSeen: (name: string): string => `App newly seen: ${name}`,
+      appGone: (name: string): string => `App no longer seen: ${name}`,
+      facts: {
+        productCount: 'Products, by the store’s own count',
+        collectionCount: 'Collections, by the store’s own count',
+        name: 'Store name',
+        domain: 'Domain',
+        myshopifyDomain: 'myshopify.com address',
+        country: 'Country',
+        baseCurrency: 'Base currency',
+      },
+      fact: (name: string, before: string, after: string): string =>
+        `${name}: from ${before} to ${after}`,
+      since: (text: string, when: string): string => `${text} (last seen the other way ${when})`,
+      note: 'Apps are what the pages you opened show, matched with the app list you have now.',
+    },
+    visit: (first: string, last: string): string =>
+      first === last ? first : `${first} to ${last}`,
+    visitTheme: (name: string): string => `theme ${name}`,
+    visitApps: (names: readonly string[]): string =>
+      names.length === 0
+        ? 'no apps recognised'
+        : `${names.length === 1 ? 'app' : 'apps'} ${names.join(', ')}`,
+    visitProducts: (n: number): string => `${number(n)} products by the store’s count`,
+    allVisits: (n: number): string => `Show all ${number(n)} visits`,
+    visitsNote: 'A visit that found the same as the one before it only moves its last date.',
+    loadsHeading: 'Loads',
+    noLoads: 'Nothing loaded is saved.',
+    load: {
+      catalog: 'Product list',
+      collection: (title: string): string => `Collection ${title}`,
+      list: 'Collection list',
+      membership: 'Which products each collection holds',
+    },
+    products: (n: number): string => (n === 1 ? '1 product' : `${number(n)} products`),
+    collections: (n: number): string => (n === 1 ? '1 collection' : `${number(n)} collections`),
+    status: { 'in-progress': 'not finished', incomplete: 'incomplete', complete: 'complete' },
+    pinned: 'pinned',
+    pin: 'Pin',
+    unpin: 'Unpin',
+    pinOne: (load: string): string => `Pin: ${load}`,
+    unpinOne: (load: string): string => `Unpin: ${load}`,
+    deleteOne: (load: string): string => `Delete: ${load}`,
+    confirmOne: (load: string): string => `Delete this load (${load})? This can’t be undone.`,
+    frees: (bytes: number): string =>
+      `This frees about ${sizeText(bytes)}: products that another saved load also holds stay with it.`,
+    deleteStore: 'Delete this store',
+    deleteStoreOne: (host: string): string => `Delete this store: ${host}`,
+    confirmStore: (host: string): string =>
+      `Delete ${host} and everything saved for it? This can’t be undone. Files you exported stay.`,
+    storeDeleted: (host: string): string => `${host} deleted.`,
+    loadDeleted: (n: number): string => (n === 1 ? 'Load deleted.' : `${number(n)} loads deleted.`),
+    keepLoads: 'Product lists kept per store',
+    keepLoadsHint:
+      'Store Scan offers to delete older ones, and never does it without asking. Pinned ones don’t count.',
+    older: (n: number, keep: number): string =>
+      `You keep ${number(keep)} product ${keep === 1 ? 'list' : 'lists'} of each store. This store has ${number(n)} older ${n === 1 ? 'one' : 'ones'}:`,
+    olderLine: (when: string, n: number): string =>
+      `${when}, ${n === 1 ? '1 product' : `${number(n)} products`}`,
+    deleteOlder: (n: number): string =>
+      n === 1 ? 'Delete the older product list' : `Delete the ${number(n)} older product lists`,
+    confirmOlder: (n: number): string =>
+      n === 1
+        ? 'Delete this older product list? This can’t be undone. Pin it in History to keep it.'
+        : `Delete these ${number(n)} older product lists? This can’t be undone. Pin one in History to keep it.`,
+    willSave: (bytes: number): string =>
+      `Loading saves up to about ${sizeText(bytes)} on this computer.`,
+  },
+  // Two saved loads compared (SRS F13). "Newly" and "no longer public", never "new" or "removed": only
+  // the public store is seen.
+  compare: {
+    heading: 'What changed',
+    once: 'Load this list again another day to see what changed in between.',
+    before: 'Earlier load',
+    after: 'Later load',
+    option: (when: string, details: string): string => `${when}: ${details}`,
+    run: 'Compare',
+    running: 'Comparing…',
+    progress: (done: number, of: number): string =>
+      `${number(Math.min(done, of))} of ${number(of)} saved products looked at.`,
+    /** Collections, and the products in each. */
+    progressLists: (done: number, of: number): string =>
+      `${number(Math.min(done, of))} of ${number(of)} saved entries looked at.`,
+    cancel: 'Cancel',
+    onlySaved: 'This reads only what is saved. The store isn’t asked for anything.',
+    inUse: 'One of these loads is in use. Try again when its job is done.',
+    gone: 'One of these loads isn’t saved any more.',
+    failed: 'The loads couldn’t be compared. Try again.',
+    otherCurrency: (before: string, after: string): string =>
+      `These loads have different currencies (${before} and ${after}), so they can’t be compared.`,
+    window: (from: string, to: string): string =>
+      `Changes between ${from} and ${to}. When in that time each one happened isn’t known.`,
+    overlap:
+      'These loads ran partly at the same time, so a change can have happened during either.',
+    differs: {
+      market: (before: string, after: string): string =>
+        `They were loaded for different markets (${before} and ${after}). Prices, texts and products can differ for that reason alone.`,
+      source:
+        'They were read in different ways. Only what both ways give is compared, and descriptions aren’t.',
+      marketLists: (before: string, after: string): string =>
+        `They were loaded for different markets (${before} and ${after}). Texts and collections can differ for that reason alone.`,
+      version: (before: string, after: string): string =>
+        `They were loaded by different versions of Store Scan (${before} and ${after}). A value only one of them has isn’t a change.`,
+    },
+    gaps: (before: boolean, after: boolean): string =>
+      `${gapsIn(before, after)}, so a product in only one of them may have been missed. It shows as “not seen”.`,
+    gapsLists: (before: boolean, after: boolean): string =>
+      `${gapsIn(before, after)}, so a collection in only one of them may have been missed. It shows as “not seen”.`,
+    members: {
+      one: 'Which products each collection holds was read for only one of these loads, so that isn’t compared.',
+      none: 'Which products each collection holds wasn’t read for these loads, so that isn’t compared.',
+    },
+    currency:
+      'The currency of a load isn’t confirmed, so a price can have changed only in currency.',
+    summaryProducts: (changed: number, same: number): string =>
+      changed === 0
+        ? `Nothing changed: ${products(same)} stayed the same.`
+        : `${products(changed)} came, went or changed. ${products(same)} stayed the same.`,
+    summaryCollections: (changed: number, same: number): string =>
+      changed === 0
+        ? `Nothing changed: ${collections(same)} stayed the same.`
+        : `${collections(changed)} came, went or changed. ${collections(same)} stayed the same.`,
+    cut: (n: number): string =>
+      n === 1
+        ? '1 product has more variants than could be read. Variants that came or went there aren’t shown.'
+        : `${number(n)} products have more variants than could be read. Variants that came or went there aren’t shown.`,
+    cutCollections: (n: number): string =>
+      n === 1
+        ? '1 collection’s products weren’t all read in both loads. Products that came or went there aren’t shown.'
+        : `${number(n)} collections’ products weren’t all read in both loads. Products that came or went there aren’t shown.`,
+    all: 'All changes',
+    countProducts: (group: string, n: number, variants: number): string =>
+      `${group}: ${products(n)}${variants === 0 ? '' : `, ${variants === 1 ? '1 variant' : `${number(variants)} variants`}`}`,
+    countCollections: (group: string, n: number, inside: number): string =>
+      `${group}: ${collections(n)}${inside === 0 ? '' : `, ${products(inside)}`}`,
+    groups: {
+      added: 'Newly public',
+      gone: 'No longer public',
+      inCollection: 'Now in this collection',
+      outOfCollection: 'No longer in this collection',
+      notSeenBefore: 'Not seen in the earlier load (a load had gaps)',
+      notSeenAfter: 'Not seen in the later load (a load had gaps)',
+      onlyAfter: 'Only in the later load',
+      onlyBefore: 'Only in the earlier load',
+      'price-down': 'Price lower',
+      'price-up': 'Price higher',
+      'sale-started': 'Sale started',
+      'sale-ended': 'Sale ended',
+      'compare-at': 'Compare-at price changed',
+      unavailable: 'No longer available to buy',
+      available: 'Available to buy again',
+      'variants-added': 'Variants newly listed',
+      'variants-gone': 'Variants no longer listed',
+      'members-added': 'Products came in',
+      'members-gone': 'Products went out',
+      count: 'Store’s own product count changed',
+      handle: 'Handle renamed',
+      title: 'Title changed',
+      description: 'Description changed',
+      tags: 'Tags changed',
+      images: 'Images changed',
+      image: 'Image changed',
+      details: 'Other details changed',
+    },
+    fields: {
+      handle: 'Handle renamed',
+      title: 'Title',
+      vendor: 'Vendor',
+      productType: 'Product type',
+      options: 'Options',
+      publishedAt: 'Published',
+      price: 'Price',
+      compareAtPrice: 'Compare-at price',
+      variantName: 'Name',
+      sku: 'SKU',
+      barcode: 'Barcode',
+      grams: 'Weight',
+      inventoryManagement: 'Stock tracked by',
+      requiresShipping: 'Needs shipping',
+      taxable: 'Taxed',
+      productsCount: 'Products, by the store’s own count',
+    },
+    none: 'none',
+    grams: (n: number): string => `${number(n)} g`,
+    fromTo: (before: string, after: string): string => `from ${before} to ${after}`,
+    value: (field: string, before: string, after: string): string =>
+      `${field}: from ${before} to ${after}`,
+    publishedOn: (day: string): string => `published ${day}`,
+    tags: (added: readonly string[], gone: readonly string[]): string =>
+      [
+        ...(added.length === 0 ? [] : [`Tags added: ${added.join(', ')}`]),
+        ...(gone.length === 0 ? [] : [`Tags no longer there: ${gone.join(', ')}`]),
+      ].join('. '),
+    images: ({
+      added,
+      gone,
+      replaced,
+      moved,
+    }: {
+      added: number;
+      gone: number;
+      replaced: number;
+      moved: boolean;
+    }): string =>
+      `Images: ${[
+        ...(added === 0 ? [] : [`${number(added)} added`]),
+        ...(gone === 0 ? [] : [`${number(gone)} no longer there`]),
+        ...(replaced === 0 ? [] : [`${number(replaced)} replaced`]),
+        ...(moved ? ['another order'] : []),
+      ].join(', ')}`,
+    membersAdded: (n: number): string => `${products(n)} came in`,
+    membersGone: (n: number): string => `${products(n)} went out`,
+    membersAddedHeading: 'Products that came in',
+    membersGoneHeading: 'Products that went out',
+    membersUnread:
+      'Not all of its products were read in both loads, so what came in or went out isn’t shown.',
+    unknownProduct: (id: string): string => `Product ${id}, which no saved product list has`,
+    allMembers: (n: number): string => `Show all ${products(n)}`,
+    onlyCount: (n: number): string => `The store’s own count: ${products(n)}.`,
+    variantOrder: 'Variants in another order',
+    variantImage: 'Another image',
+    variantAdded: 'Listed now, not in the earlier load',
+    variantGone: 'No longer listed',
+    unnamed: '(variant without a name)',
+    allVariants: (n: number): string => `Show all ${number(n)} changed variants`,
+    back: 'Back to the changes',
+    sameHandle:
+      'Another product with the same handle is in the other load: the store may have made this one again.',
+    goneHint:
+      'The store may have unpublished it, archived it, or kept it for some buyers. Only the public store is seen.',
+    // Saving a comparison as a file (F13 "Comparison export").
+    save: {
+      open: 'Save these changes as a file…',
+      heading: 'Save the changes',
+      which: 'Which changes',
+      only: (group: string): string => `Only “${group}”`,
+      formats: {
+        'analysis-csv': 'CSV for a spreadsheet: one row per change',
+        json: 'JSON: the same changes, for other programs',
+      },
+      start: 'Save',
+      running: 'Saving…',
+      stopped: 'Nothing was saved.',
+      failed: 'The file couldn’t be saved. Try again.',
+      full: 'The disk is full, so the file couldn’t be saved.',
+    },
+    // The file's own words, and its report's.
+    file: {
+      columns: {
+        change: 'Change',
+        productId: 'Product ID',
+        collectionId: 'Collection ID',
+        variantId: 'Variant ID',
+        handle: 'Handle',
+        title: 'Title',
+        variant: 'Variant',
+        field: 'Field',
+        before: 'Old value',
+        after: 'New value',
+        currency: 'Currency',
+        productHandle: 'Product handle',
+        productTitle: 'Product title',
+        beforeAt: 'Earlier load finished',
+        afterAt: 'Later load started',
+      },
+      fields: {
+        handle: 'Handle',
+        onSale: 'On sale',
+        available: 'Available to buy',
+        description: 'Description',
+        variantOrder: 'Order of the variants',
+        image: 'Image',
+        tagsAdded: 'Tags added',
+        tagsGone: 'Tags no longer there',
+        imagesAdded: 'Images added',
+        imagesGone: 'Images no longer there',
+        imagesReplaced: 'Images replaced',
+        imagesMoved: 'Order of the images',
+      },
+      unconfirmed: 'not confirmed',
+      yes: 'Yes',
+      no: 'No',
+    },
+    report: {
+      csv: 'CSV for a spreadsheet, one row per change',
+      scopes: {
+        products: 'what changed between two loads of the product list',
+        collection: 'what changed between two loads of one collection',
+        collections: 'what changed between two loads of the collection list',
+      },
+      changes: 'Changes',
+      rows: 'Changes written',
+      before: 'The earlier load',
+      after: 'The later load',
+      status: 'How it ended',
+      holds: 'It holds',
+      counts: 'What changed',
+      about: 'About this comparison',
+      broken: (characters: number, items: number): string =>
+        `Broken characters written as U+FFFD: ${characters}, in entries: ${items}`,
+      control: (n: number): string => `Entries with control characters, kept as they are: ${n}`,
+    },
   },
   // The app and theme list and its updates (SRS F15), in the panel and on the welcome page (F0).
   appList: {
@@ -251,7 +673,7 @@ export const STRINGS = {
     allow: 'Allow app-list updates',
     what: (host: string): string =>
       `When you open Store Scan, at most once a week, it asks ${host} for a newer list of apps and themes. Nothing about you or the stores you open is sent. ${host} sees your IP address, the time, and that Store Scan asked.`,
-    later: 'Off unless you tick it. You can change it any time under “App list” in the panel.',
+    later: 'Off unless you tick it. You can change it any time in Store Scan’s settings.',
     checkNow: 'Check now',
     checking: 'Checking…',
     offline: 'You’re offline. Nothing was checked.',
@@ -293,6 +715,7 @@ export const STRINGS = {
     prefixViewing: (prefix: string): string => `As you’re viewing (${prefix})`,
     prefixRoot: 'Store default (root)',
     prefixRootHint: 'The store default is recommended when moving a store.',
+    about: 'About this load',
     requestMode: 'Loaded as a public visitor: no cookies, no sign-in.',
     overCap:
       'The store reports more products than Shopify lists this way (25,000). Loading stops at 25,000; the other ways to list the rest come in a later build.',
@@ -399,7 +822,10 @@ export const STRINGS = {
       graphqlHint: 'Shopify’s public API: many products a request, with barcodes.',
       sitemap: 'Load from the sitemap',
       sitemapHint: 'The products the store’s sitemap lists, one request each.',
-      askRule: 'Each asks you first before it makes more than 50 requests.',
+      askRule: (limit: number): string =>
+        limit === 0
+          ? 'Each asks you first, once it knows how many requests it takes.'
+          : `Each asks you first before it makes more than ${requests(limit)}.`,
       readerOff: 'Shopify’s answer changed for this way — it’s off until the panel reopens.',
     },
     ask: {
@@ -450,6 +876,7 @@ export const STRINGS = {
     none: 'This store lists no collections to visitors.',
     countDiffers:
       'Every page was read. The store’s own count is different: it also counts collections it doesn’t list to visitors.',
+    about: 'About this list',
     onlyListed:
       'Only the collections the store lists are here, not ones it links only from its menus or sitemap.',
     stop: {
@@ -481,11 +908,11 @@ export const STRINGS = {
       `${received.toLocaleString()} products loaded${complete ? ', every page read.' : ' — incomplete.'}`,
     noProducts: 'This collection lists no products.',
     allIsCatalog:
-      'On Shopify, “all” usually stands for every product: loading the product list above is the complete way to read it.',
+      'On Shopify, “all” usually stands for every product: loading the product list, in the Products tab, is the complete way to read it.',
     membership: 'Read which products each collection holds',
     membershipBusy: 'Reading which products each collection holds…',
-    membershipHint:
-      'Reads the collection list again, then every collection’s products: one request for every 250 products in each. It asks first when that needs more than 50 requests. The product list’s collection filter uses it, and so can the Shopify import CSV.',
+    membershipHint: (limit: number): string =>
+      `Reads the collection list again, then every collection’s products: one request for every 250 products in each. It asks first ${limit === 0 ? 'how many that takes' : `when that needs more than ${requests(limit)}`}. The product list’s collection filter uses it, and so can the Shopify import CSV.`,
     membershipHeading: 'Which products each collection holds',
     membershipRead: (read: number, collections: number): string =>
       read === collections
@@ -533,6 +960,7 @@ export const STRINGS = {
     sorts: {
       store: 'Store order',
       collection: 'Collection order',
+      bestsellers: 'Best-selling first (the store’s sort)',
       'created-new': 'Newest created',
       'created-old': 'Oldest created',
       'published-new': 'Newest published',
@@ -547,7 +975,7 @@ export const STRINGS = {
     clearFilters: 'Clear filters',
     collection: 'Collection',
     collectionNone:
-      'To filter by collection, read which products each collection holds (under Collections, below).',
+      'To filter by collection, read which products each collection holds first, in the Collections tab.',
     collectionAsOf: (time: string): string => `Collections as read at ${time}.`,
     collectionNotLoaded: (n: number): string =>
       n === 1
@@ -608,6 +1036,98 @@ export const STRINGS = {
         'Adding barcodes and weights is off until the panel reopens: the store’s product data changed shape.',
       queued: 'Waiting for the store’s current job to finish.',
       startFailed: 'Adding barcodes and weights couldn’t start. Try again.',
+    },
+    bestsellers: {
+      heading: 'Bestsellers',
+      read: 'Read the store’s best-selling order',
+      readNext: 'Read the next page',
+      again: 'Try again',
+      reading: 'Reading the page…',
+      all: 'That is every product the store’s page lists.',
+      hint: 'One request: the store’s page of all products, sorted by its own best-selling sort.',
+      nextHint: (perPage: number): string =>
+        `One request, for about ${perPage.toLocaleString()} more.`,
+      top: (n: number): string =>
+        `Top ${n.toLocaleString()} by the store’s best-selling sort — not sales numbers.`,
+      readAt: (pages: number, time: string): string =>
+        `${pages === 1 ? '1 page' : `${pages.toLocaleString()} pages`} read, the last at ${time}.`,
+      byLinks: 'Taken from the order of the product links on the page: it may be less exact.',
+      notLoaded: (n: number): string =>
+        n === 1
+          ? '1 of them isn’t in this product list.'
+          : `${n.toLocaleString()} of them aren’t in this product list.`,
+      rank: (place: number): string => `No. ${place.toLocaleString()} by best-selling sort`,
+      notOffered: (why: string): string =>
+        `The best-selling order isn’t available for this store. ${why}`,
+      notRead: (why: string): string => `The page wasn’t read. ${why}`,
+      missed: {
+        redirected: 'The store sends that address elsewhere.',
+        'not-there': 'The store has no page of all its products.',
+        'no-products': 'Its page of all products names none that Store Scan can read.',
+        failed: 'It couldn’t be loaded.',
+        password: 'The store asked for a password.',
+        blocked: 'The store stopped Store Scan.',
+        busy: 'The store asked Store Scan to wait.',
+        offline: 'This computer is offline.',
+        'access-ended': 'Click the icon on the store again, then try again.',
+      },
+    },
+    stats: {
+      heading: 'Statistics',
+      ofAll: (n: number): string =>
+        n === 1 ? 'Of the 1 loaded product.' : `Of all ${n.toLocaleString()} loaded products.`,
+      ofShown: (n: number, total: number): string =>
+        `Of the ${n.toLocaleString()} products shown, out of ${total.toLocaleString()} loaded.`,
+      gaps: 'The load has gaps, so some of the store’s products aren’t counted.',
+      nothing: 'No products to count.',
+      products: 'Products',
+      low: 'Lowest price',
+      median: 'Median price',
+      high: 'Highest price',
+      priceNote: 'Each product counts once, at its lowest variant price.',
+      onSale: 'On sale',
+      notAvailable: 'Not available to buy',
+      withoutPrice: (n: number): string =>
+        n === 1 ? '1 product has no price.' : `${n.toLocaleString()} products have no price.`,
+      availabilityUnknown: (n: number): string =>
+        n === 1
+          ? 'For 1 product the store doesn’t say whether it is available to buy.'
+          : `For ${n.toLocaleString()} products the store doesn’t say whether they are available to buy.`,
+      share: (n: number, of: number): string => {
+        const percent = of === 0 ? 0 : (n / of) * 100;
+        const text =
+          percent > 0 && percent < 1
+            ? 'under 1%'
+            : percent > 99 && percent < 100
+              ? 'over 99%'
+              : `${Math.round(percent)}%`;
+        return `${n.toLocaleString()} (${text})`;
+      },
+      vendors: 'Vendors',
+      productTypes: 'Product types',
+      tags: 'Tags',
+      count: 'Products',
+      noValues: {
+        vendors: 'None of these products has a vendor.',
+        productTypes: 'None of these products has a type.',
+        tags: 'None of these products has a tag.',
+      },
+      more: (n: number): string => `${n.toLocaleString()} more`,
+      without: (n: number): string =>
+        n === 1 ? '1 product without one' : `${n.toLocaleString()} products without one`,
+      created: 'Products created per month (store’s records)',
+      createdNote:
+        'When the store’s record of a product was made, not when it was launched: products imported all at once, as when a store is set up, show as one tall bar.',
+      month: (month: string, n: number): string =>
+        `${month}: ${n === 1 ? '1 product' : `${n.toLocaleString()} products`}`,
+      most: (text: string): string => `Most in ${text}`,
+      asTable: 'Every month as a table',
+      monthHeading: 'Month',
+      undated: (n: number): string =>
+        n === 1
+          ? '1 product has no creation date.'
+          : `${n.toLocaleString()} products have no creation date.`,
+      noDates: 'None of these products has a creation date.',
     },
     selectionDropped: (n: number): string =>
       n === 1
@@ -722,7 +1242,7 @@ export const STRINGS = {
         mostSpecific: 'Most specific: the smallest one',
       },
       needsRun:
-        'For this, Store Scan has to know which products each collection holds. Under Collections, use “Read which products each collection holds” first, or choose None here.',
+        'For this, Store Scan has to know which products each collection holds. In the Collections tab, use “Read which products each collection holds” first, or choose None here.',
       runRead: (when: string): string => `Which products each collection holds: read ${when}.`,
       placed: (rule: 'firstFound' | 'mostSpecific'): string =>
         `Shopify’s file takes one collection for each product. This one names ${rule === 'firstFound' ? 'the first collection in the store’s list that holds it' : 'the smallest collection that holds it'}.`,
@@ -919,6 +1439,727 @@ export const STRINGS = {
     },
   },
 
+  // The settings (SRS F14; docs/DESIGN.md §12.1). Words a dialog has for its own settings are used
+  // here too: src/panel/setting-words.ts puts both together.
+  settings: {
+    open: 'Settings',
+    close: 'Back to the page',
+    heading: 'Settings',
+    intro:
+      'Changes are saved at once, on this computer only, and count from the next job on. A lower number of requests counts at once.',
+    failed: 'That couldn’t be saved. Try again.',
+    groups: {
+      general: 'Appearance',
+      requests: 'Requests and questions',
+      products: 'Product details',
+      export: 'Export',
+      images: 'Images',
+      screenshots: 'Screenshots',
+      siteAccess: 'Site access',
+      history: 'History',
+      appList: 'App list',
+      diagnostics: 'Diagnostics log',
+    },
+    labels: {
+      appearance: 'Colours',
+      politeness: 'How fast to ask a store',
+      storeConcurrency: 'Requests to a store at the same time',
+      cdnConcurrency: 'Requests to Shopify’s image server at the same time',
+      otherSiteConcurrency: 'Requests to any other site at the same time',
+      askBeforeRequests: 'Ask before more than this many requests',
+      askBeforeEnrichment: 'Ask before adding barcodes to more than this many products',
+      askBeforeImages: 'Ask before saving more than this many images',
+      askBeforeFileMb: 'Ask before saving an image larger than this many MB',
+      descriptionView: 'Show a product’s description',
+      csvHeaders: 'Column names in the Shopify import CSV',
+      csvStatus: 'Status of the products in the Shopify import CSV',
+      collectionColumn: 'Collection for each product in the Shopify import CSV',
+      analysisSeparator: 'Between the columns of a spreadsheet CSV',
+      delivery: 'Save images as',
+      saveLocation: 'Save images and screenshots to',
+      imageFolders: 'Folders for images',
+      fileNames: 'Names of image files',
+      imageFormat: 'File type of images',
+      imageMaxSide: 'Longest side of images in pixels',
+      imageQuality: 'Quality of images in % (50 to 100)',
+      screenshotFormat: 'File type of screenshots',
+      nameTemplate: 'Template for a product’s images',
+      pageNameTemplate: 'Template for a page’s images',
+      removeAccessAfterJob: 'Remove access to a site when the job that asked for it ends',
+      appListUpdates: 'App-list updates',
+      diagnosticsLog: 'Keep a log of what goes wrong',
+    },
+    options: {
+      appearance: { system: 'As Chrome and your computer', light: 'Light', dark: 'Dark' },
+      politeness: { normal: 'Normal', gentle: 'Gently: 2 requests at a time at most' },
+      descriptionView: { plain: 'As plain text', formatted: 'Formatted, as on the page' },
+    },
+    hints: {
+      storeConcurrency: (most: number): string =>
+        `${most} at most. Store Scan slows down by itself when a store asks for that.`,
+      askBeforeRequests:
+        'For the other two ways to load a store, and for reading what each collection holds: the first few requests find out how many it takes. Loading the product list never asks: it is one request for every 250 products.',
+      askBeforeFileMb:
+        'A larger one isn’t saved with the others. The job lists it when it ends, and Chrome saves it if you say so.',
+      zero: '0: always ask.',
+      template: 'Used when the names come from a template.',
+      quality: 'Used for JPG and WebP.',
+    },
+    on: 'On',
+    off: 'Off',
+    empty: 'none',
+    /** Why a change makes Store Scan less careful (F14 "changed safety choices"). */
+    risks: {
+      politeness: 'more requests to a store at the same time',
+      storeConcurrency: 'more requests to a store at the same time',
+      cdnConcurrency: 'more requests to Shopify’s image server at the same time',
+      otherSiteConcurrency: 'more requests to other sites at the same time',
+      askBeforeRequests: 'Store Scan asks you later',
+      askBeforeEnrichment: 'Store Scan asks you later',
+      askBeforeImages: 'Store Scan asks you later',
+      askBeforeFileMb: 'larger files are saved without asking you',
+      csvStatus: 'products are active in your target store as soon as they are imported',
+      removeAccessAfterJob: 'Store Scan can read those sites until you revoke it',
+      appListUpdates: 'Store Scan asks for a newer app list once a week',
+      keepHistory: 'the stores you open are saved on this computer',
+      diagnosticsLog: 'errors are noted on this computer, with the store’s address',
+    },
+    /** Beside a setting that is less careful than it was at first. */
+    riskNow: (risk: string): string => `Changed from the default: ${risk}.`,
+    /** One change of a file or a reset: the new value first. */
+    change: (label: string, to: string, from: string, risk: string | null): string =>
+      `${label}: ${to} (now: ${from})${risk === null ? '' : ` — ${risk}`}`,
+    selectors: {
+      count: (n: number): string =>
+        n === 0
+          ? 'No CSS selectors are remembered.'
+          : n === 1
+            ? '1 CSS selector you used is remembered, to offer it again.'
+            : `${number(n)} CSS selectors you used are remembered, to offer them again.`,
+    },
+    rules: {
+      where: (sites: string): string => `on ${sites}`,
+      whereSelector: (selector: string): string => `on pages where “${selector}” matches`,
+      add: 'To add or change a rule, open a page, find its images and look in “Save images”.',
+    },
+    historyHint: 'The saved stores, deleting them and backups are under History in the panel.',
+    openHistory: 'Open History',
+    shortcut: {
+      heading: 'Keyboard shortcut',
+      now: (keys: string): string => `${keys} does the same as a click on the Store Scan icon.`,
+      none: 'None assigned: another extension may use the one Store Scan suggests.',
+      hint: 'Only Chrome can change it.',
+      change: 'Change it in Chrome…',
+    },
+    log: {
+      about:
+        'It holds the times and names of errors, and the addresses of the stores they happened on. It never holds what a page or a product says. Nothing is sent anywhere: whether you share it is up to you. Entries go after 7 days.',
+      count: (n: number): string =>
+        n === 0 ? 'The log is empty.' : n === 1 ? '1 entry.' : `${number(n)} entries.`,
+      show: 'Show the log',
+      newest: (n: number): string => `The newest ${number(n)}; a file has them all.`,
+      save: 'Save the log to a file',
+      clear: 'Clear the log',
+      clearQuestion: 'Delete every entry of the log?',
+      readFailed: 'The log couldn’t be read.',
+    },
+    file: {
+      heading: 'Move your settings',
+      about:
+        'A file with your settings and URL rules, for another computer. Site access, the folder you chose and your history aren’t in it.',
+      save: 'Save settings to a file',
+      open: 'Use settings from a file…',
+      saved: (name: string): string => `Saved: ${name}`,
+      cancelled: 'Not saved.',
+      saveFailed: 'The file couldn’t be saved. Try again.',
+      notSettings: 'This isn’t a file with Store Scan settings. Nothing was changed.',
+      newer: 'A newer Store Scan made this file. Update Store Scan first. Nothing was changed.',
+      question: 'This file changes:',
+      nothing: 'This file changes nothing: your settings are the same already.',
+      rule: (name: string, where: string, on: boolean, replaces: boolean): string =>
+        `${replaces ? 'Your URL rule' : 'New URL rule'} “${name}” ${where}, ${on ? 'switched on: it changes which addresses images are asked from' : 'switched off'}${replaces ? ' (replaces yours)' : ''}`,
+      unusable: (n: number): string =>
+        n === 1
+          ? '1 URL rule in the file can’t be used and is left out.'
+          : `${number(n)} URL rules in the file can’t be used and are left out.`,
+      over: (n: number, limit: number): string =>
+        `${n === 1 ? '1 URL rule is' : `${number(n)} URL rules are`} left out: there can be ${limit} at most.`,
+      apply: 'Use these settings',
+      cancel: 'Cancel',
+      applied: 'Your settings were changed.',
+    },
+    reset: {
+      heading: 'Back to the defaults',
+      what: 'What to reset',
+      all: 'All settings',
+      about:
+        'URL rules, remembered selectors, site access, your folder and your history stay as they are.',
+      button: 'Reset to defaults…',
+      question: 'This changes:',
+      nothing: 'These are at their defaults already.',
+      confirm: 'Reset',
+      done: 'Reset to the defaults.',
+    },
+    about: {
+      heading: 'About Store Scan',
+      version: (version: string): string => `Version ${version}`,
+      privacy: 'Everything stays in your browser: Store Scan has no server and collects nothing.',
+      requests:
+        'The only request outside the sites you use is the optional app-list update, which is off unless you allow it.',
+      updates: (host: string): string =>
+        `That update asks ${host}, which sees your IP address, the time, and that Store Scan asked.`,
+      notice: 'Read the first-run notice again',
+      licences: 'Licences of the software inside Store Scan',
+      licencesFailed: 'The licences couldn’t be read. They are in THIRD_PARTY_NOTICES.txt.',
+    },
+  },
+
+  // Lasting access to other sites (SRS F11, F14; docs/DESIGN.md §12.2).
+  siteAccess: {
+    heading: 'Site access',
+    none: 'No site: Store Scan can read only the page you click its icon on.',
+    hint: 'Sites you let Store Scan read images from. A job that needs one pauses when you revoke it.',
+    revoke: 'Revoke',
+    revokeOne: (site: string): string => `Revoke access to ${site}`,
+  },
+  // Saving product images (SRS F9, F11; docs/DESIGN.md §9).
+  images: {
+    open: 'Save images…',
+    openCollection: (title: string): string => `Save the images of ${title}…`,
+    openProduct: 'Save this product’s images…',
+    /** Offered from the Shopify export (F9 "the products in this export"). */
+    openFromExport: 'Save these products’ images…',
+    beforeMoving:
+      'Moving to another store? Save the images too: the source store may remove them before Shopify copies them.',
+    heading: 'Save images',
+    scopeProduct: 'This product',
+    counting: 'Counting the images…',
+    countFailed: 'The images couldn’t be counted. Close and reopen this panel to try again.',
+    none: 'There are no images here that Store Scan can save.',
+    count: (n: number): string => (n === 1 ? '1 image to save.' : `${number(n)} images to save.`),
+    estimate: (bytes: number, ms: number): string =>
+      `Roughly ${sizeText(bytes)} and ${timeText(ms)}: a guess from the images’ sizes. Store Scan can’t see how much disk space is free.`,
+    without: (n: number): string =>
+      n === 1 ? '1 product has no images.' : `${number(n)} products have no images.`,
+    repeats: (n: number): string =>
+      n === 1
+        ? '1 image is used twice: it is downloaded once.'
+        : `Images are used ${number(n)} more times: each is downloaded once.`,
+    otherSites: {
+      heading: (n: number): string =>
+        n === 1 ? '1 image is on another site' : `${number(n)} images are on other sites`,
+      include: 'Save those too',
+      /** F11: said before Chrome asks. */
+      asks: 'Chrome asks you to allow these sites when you start. Without access, files download one by one into folders: no ZIP, no conversion.',
+      cookies:
+        'Chrome then downloads them itself, as right-click “Save image as” does, and may send those sites your cookies.',
+      remember: 'Remember access to these sites',
+      rememberHint: 'Otherwise it is removed when the job ends.',
+      leaveOut: 'Leave them out',
+      more: (n: number): string => (n === 1 ? 'and 1 more' : `and ${number(n)} more`),
+    },
+    badAddress: (n: number): string =>
+      `${n === 1 ? '1 image has' : `${number(n)} images have`} an address that can’t be opened.`,
+    imagesOnly: 'Images only — videos and 3D models aren’t in the store’s public product data.',
+    largest: 'Largest size the store’s CDN serves. It may not be the file the store uploaded.',
+    copyright: 'Product photos are the store owner’s copyright (see the first-run notice).',
+    delivery: 'Save as',
+    deliveries: { zip: 'A ZIP file', individual: 'Single files in folders' },
+    single: 'One image: it is saved as it is, not in a ZIP.',
+    location: 'Save to',
+    locations: { downloads: 'Chrome’s Downloads folder', folder: 'A folder you choose' },
+    chooseFolder: 'Choose a folder…',
+    otherFolder: 'Choose another folder…',
+    chosen: (name: string): string => `Your folder: ${name}`,
+    allowFolder: (name: string): string => `Let Store Scan save to ${name} again`,
+    allowHint: 'Chrome asks again after a while.',
+    noFolder: 'Choose a folder first.',
+    folderFailed: 'Chrome didn’t open that folder. Try another one.',
+    folderSpace:
+      'Store Scan makes a folder of its own in it. While a file is written, Chrome may need its size free twice.',
+    manyFiles: (n: number): string =>
+      `If Chrome is set to ask where to save each file, it asks ${number(n)} times. A ZIP or a folder you choose avoids that.`,
+    folders: 'Folders',
+    folderNames: {
+      perProduct: 'One for each product',
+      flat: 'None: all images together',
+    },
+    names: 'File names',
+    nameRules: { original: 'As the store named them', template: 'From a template' },
+    template: 'Template',
+    templateHint:
+      'Use {handle}, {title}, {position}, {variant}, {alt}, {index} or {original}. The number {index} stands in for one that is empty.',
+    example: (path: string): string => `For example: ${path}`,
+    duplicates: 'An image several products use',
+    duplicateRules: {
+      everyFolder: 'Put it in every product’s folder',
+      storeOnce: 'Save it once, to need less space',
+    },
+    addManifest: 'Add a list of the images (manifest.csv)',
+    many: (n: number): string => `Yes, save ${number(n)} images`,
+    manyHint: (limit: number): string =>
+      `Store Scan asks first above ${number(limit)} images. You can pause at any time; what is already saved is kept.`,
+    start: 'Save as ZIP',
+    startSingles: 'Save images',
+    starting: 'Saving…',
+    queued: 'Waiting for another job to finish. It starts by itself while the panel is open.',
+    startFailed: 'The images couldn’t be saved. Close and reopen this panel to try again.',
+    busy: 'Images are being saved. Finish or cancel that first, under Jobs.',
+    /** A job's own words for reasons other jobs have too. */
+    jobReasons: {
+      'disk-full': 'The disk is full. Free some space, then Resume.',
+      'download-failed':
+        'A file couldn’t be saved. For a download, Chrome’s Downloads page says why. Then Resume to try again.',
+      'store-limiting': 'The server the images are on is limiting us.',
+      'finished-with-gaps': 'Some images weren’t saved — see the report.',
+      'stopped-by-store':
+        'The store stopped it (a password page or bot protection). The report lists what is missing.',
+      'nothing-saved': 'No image could be saved — see the report.',
+      'worker-crashed': 'Building the ZIP stopped, maybe out of memory. Resume to try it again.',
+    },
+    /** Beside a finished job (F11 "Retry failed"). */
+    retry: (n: number): string => `Retry failed (${number(n)})`,
+    letChrome: (n: number): string =>
+      n === 1 ? 'Let Chrome save 1 of them' : `Let Chrome save ${number(n)} of them`,
+    letChromeHint:
+      'As right-click “Save image as” does: no ZIP and no conversion, and Chrome may send those sites your cookies.',
+    deleteStrays: (n: number): string =>
+      n === 1
+        ? 'Delete the file that isn’t an image'
+        : `Delete the ${number(n)} files that aren’t images`,
+    saved: (name: string): string => `Saved: ${name}`,
+    place: (folder: string): string => `In ${folder}`,
+    lost: (site: string): string => `Access to ${site} was removed. Resume asks for it again.`,
+    stray: (path: string): string => `Chrome saved it as ${path}`,
+    size: (bytes: number): string => sizeText(bytes),
+    notAnImage: (declared: string): string =>
+      declared === '' ? 'not an image' : `not an image (server sent ${declared})`,
+    /** Why an image was saved as it came although converting was asked for (F11). */
+    kept: {
+      animated: 'not converted: it is animated, and only its first frame would be left',
+      unreadable: 'not converted: Chrome can’t read it',
+      'too-large-to-convert': 'not converted: too large to convert safely',
+      'cannot-write': 'not made smaller: Chrome can’t write this type of file',
+      'convert-failed': 'not converted: converting it stopped, maybe out of memory',
+    },
+    detailsLost:
+      'Converted and smaller images lose the details kept inside the file, such as camera data and the colour profile.',
+    saveAs: 'File type',
+    formats: {
+      original: 'As the store sends them',
+      jpeg: 'JPG',
+      png: 'PNG',
+      webp: 'WebP',
+    },
+    maxSide: 'Longest side in pixels',
+    fullSize: 'Full size',
+    maxSideHint: 'Larger images are made smaller to fit. Empty: full size. None is ever enlarged.',
+    quality: 'Quality in % (50 to 100)',
+    background: 'Background for transparent images',
+    backgroundHint: 'JPG can’t be transparent: this colour goes behind such images.',
+    pngLarge: 'PNG files of photos are several times larger than JPG.',
+    keptAnimated:
+      'Animated images, and those Chrome can’t convert, are saved as they are. The report says which.',
+    reasons: {
+      'other-site': 'on another site',
+      'bad-address': 'its address can’t be opened',
+      svg: 'an SVG drawing Chrome saved itself: Store Scan couldn’t clean it',
+      'svg-entities': 'SVG refused: declares entities',
+      'svg-unreadable': 'SVG refused: it can’t be read as a drawing',
+      'svg-too-large': 'SVG refused: too large to clean safely',
+      'page-gone': 'no longer available on the page',
+      'page-too-large': 'too large to read from the page (over 20 MB)',
+      'not-available': 'no longer there',
+      refused: 'the server refused it',
+      redirected: 'this image moves to another address',
+      'too-large': 'larger than Store Scan saves without asking you',
+      'server-error': 'the server had an error',
+      'network-error': 'no connection',
+      timeout: 'no answer in time',
+      'not-written': 'its file couldn’t be saved',
+      'not-reached': 'the job was stopped before it',
+    },
+    /** Chrome's reasons for not saving a file, and ours for a chosen folder, in plain words (F11). */
+    writeReasons: {
+      FILE_ACCESS_DENIED: 'the disk refused the file',
+      FILE_NAME_TOO_LONG: 'its name is too long for the disk',
+      FILE_NAME_REFUSED: 'the disk refused its name',
+      FILE_TOO_LARGE: 'too large for the disk',
+      FILE_VIRUS_INFECTED: 'the virus scanner stopped it',
+      FILE_BLOCKED: 'blocked by Chrome or by your organisation',
+      FILE_SECURITY_CHECK_FAILED: 'Chrome’s safety check failed',
+      USER_CANCELED: 'you cancelled its download',
+      NOT_STARTED: 'Chrome didn’t start the download',
+      /** F10 "Images that refuse our request". */
+      SIGN_IN: 'needs your sign-in to this site',
+      OUTSIDE: 'the site blocks downloads from outside its pages',
+    },
+    manifest: {
+      columns: [
+        'Handle',
+        'Product title',
+        'Image position',
+        'Variants',
+        'Alt text',
+        'Original URL',
+        'File',
+        'ZIP file',
+        'Status',
+        'Note',
+        'File type',
+        'Bytes',
+        'SHA-256',
+      ],
+      /** Of a page's images (F11 "F10's manifest"). */
+      pageColumns: [
+        'Page URL',
+        'Image',
+        'Found as',
+        'Hidden on page',
+        'Alt text',
+        'Original URL',
+        'Rewritten URL',
+        'URL rule',
+        'File',
+        'ZIP file',
+        'Status',
+        'Note',
+        'File type',
+        'Bytes',
+        'Width × height',
+        'SHA-256',
+      ],
+      inPage: 'part of the page itself',
+      yes: 'yes',
+      no: 'no',
+      status: { saved: 'saved', failed: 'failed', skipped: 'skipped' },
+      plainHttp: 'fetched over plain http',
+      byChrome: 'downloaded by Chrome itself',
+      convertedFrom: (type: string): string => `converted from ${type}`,
+      madeSmaller: (was: string, is: string): string => `made smaller, from ${was} to ${is}`,
+      /** Why the page's own address was used although a URL rule made another (F10). */
+      notRewritten: {
+        failed: 'the rewritten address didn’t work, so the page’s own was used',
+        dropped: 'the URL rule didn’t work on a first image, so the page’s own address was used',
+        'no-access': 'no access to the site the URL rule leads to, so the page’s own was used',
+      },
+    },
+    report: {
+      title: 'Store Scan image report',
+      folder: 'Folder',
+      chromeFolder: 'Files Chrome downloaded itself',
+      file: 'File',
+      scope: 'Scope',
+      scopes: {
+        all: 'all loaded products',
+        filtered: 'products shown in the list',
+        selected: 'selected products',
+        collection: 'products loaded from one collection',
+        product: 'one product',
+        page: 'images chosen on a page',
+      },
+      products: 'Products asked for',
+      page: 'Page',
+      pageTitle: 'Page title',
+      scanned: 'Scanned',
+      collection: 'Collection',
+      saved: 'Images saved',
+      failed: 'Images that failed',
+      skipped: 'Images skipped',
+      filesWritten: 'Image files in the ZIPs',
+      singles: 'Single image files',
+      retry: 'Another go at images an earlier job couldn’t save.',
+      byChrome: (n: number): string =>
+        `Images Chrome downloaded itself, as right-click “Save image as” does: ${n}. They aren’t in a ZIP and weren’t converted, and Store Scan couldn’t check what is in them.`,
+      strays: (n: number): string =>
+        `Files Chrome saved that aren’t images: ${n}. The job in the panel can delete them.`,
+      size: 'Downloaded',
+      store: 'Store',
+      started: 'Started',
+      finished: 'Finished',
+      extension: 'Saved by',
+      by: (version: string): string => `Store Scan ${version}`,
+      stopped:
+        'THE STORE STOPPED THIS JOB (a password page or bot protection): the images not reached are listed below.',
+      cancelled: (left: number): string =>
+        `YOU CANCELLED THIS JOB: ${left} images weren’t saved. The files that were are complete.`,
+      about: 'About these files',
+      asReceived: 'Every file is exactly what the server sent, named after its real type.',
+      convertedTo: (type: string): string => `Images were converted to ${type}.`,
+      maxSide: (pixels: number): string =>
+        `Images with a side over ${pixels} pixels were made smaller to fit.`,
+      quality: (percent: number): string =>
+        `Quality of JPG and WebP files written here: ${percent}%.`,
+      background: (colour: string): string => `Behind transparent images: ${colour}.`,
+      restAsReceived:
+        'Images that needed no change, or couldn’t be converted, are exactly what the server sent.',
+      made: 'Images converted or made smaller',
+      kept: 'Images that couldn’t be converted',
+      keptHeading: 'Images not converted',
+      manifestIn: 'The manifest in each ZIP lists its images, and those that failed meanwhile.',
+      manifestBeside: 'The manifest beside the files lists every image.',
+      once: (n: number): string =>
+        `Images stored once although several products use them: ${n}. The manifest says where.`,
+      pageOnce: (n: number): string =>
+        `Images that turned out to be the same file as another: ${n}. They are saved once; the manifest says where.`,
+      rewritten: (n: number): string =>
+        `Images saved from the address a URL rule of yours made: ${n}. The manifest says which.`,
+      notRewritten: (n: number): string =>
+        `Images a URL rule was for, but saved from the page’s own address: ${n}. The manifest says why.`,
+      plainHttp: (n: number): string => `Images fetched over plain http: ${n}`,
+      drawings: (n: number): string =>
+        `SVG drawings: ${n}. They were cleaned: scripts, and links to anything outside the file, are taken out.`,
+      unsaved: 'Images not saved',
+      allSaved: 'None: every image was saved.',
+      unsavedOne: (handle: string, position: number, url: string, reason: string): string =>
+        `${handle}, image ${position}: ${reason} (${url})`,
+      pageOne: (position: number, url: string, reason: string): string =>
+        `Image ${position}: ${reason} (${url})`,
+      load: 'What was missing from the product list',
+      missing: (n: number): string => `Products no longer saved in Store Scan: ${n}`,
+      loadIncomplete:
+        'The product list wasn’t complete, so images of other products may be missing.',
+    },
+  },
+
+  // The user's URL rules (SRS F10 "URL rules (originals)"; docs/DESIGN.md §11.4).
+  urlRules: {
+    summary: (used: number): string => (used === 0 ? 'URL rules' : `URL rules (${used} in use)`),
+    intro:
+      'Many sites show a smaller copy of an image and keep the original under a slightly different address. A rule turns one address into the other when you save. It is tried on one image first; where it doesn’t work, the page’s own address is used. The files keep the names the page gives them.',
+    list: 'Your URL rules',
+    none: 'You have no rules yet.',
+    turnOn: (name: string): string => `Use ${name}`,
+    unnamed: (n: number): string => `Rule ${n}`,
+    changes: (n: number, of: number): string => `changes ${number(n)} of ${number(of)} addresses`,
+    refusedSome: (n: number): string =>
+      n === 1 ? '1 result isn’t a web address' : `${number(n)} results aren’t web addresses`,
+    notHere: 'not for this page',
+    off: 'off',
+    over: (limit: number): string => `not used: only the first ${limit} that fit a page are`,
+    tooSlow: 'switched off: it took too long. Change its pattern to use it again.',
+    checking: 'checking…',
+    edit: (name: string): string => `Change ${name}`,
+    editShort: 'Change…',
+    remove: (name: string): string => `Delete ${name}`,
+    removeShort: 'Delete',
+    add: 'Add a rule…',
+    full: (limit: number): string => `You have ${limit} rules, the most there can be.`,
+    newRule: 'New URL rule',
+    changeRule: 'Change this URL rule',
+    name: 'Name',
+    find: 'Find (a regular expression)',
+    replace: 'Replace with',
+    patternHint:
+      'For example, find -\\d+x\\d+(?=\\.\\w+$) and replace it with nothing: photo-300x200.jpg becomes photo.jpg. $1 stands for the first part in brackets.',
+    badPattern: 'Not a valid regular expression.',
+    where: 'Use it on',
+    places: {
+      here: (site: string): string => `This site (${site})`,
+      sites: 'These sites',
+      selector: 'Pages where a CSS selector matches',
+    },
+    sites: 'Sites, one on each line',
+    sitesHint: 'A site stands for its subdomains too.',
+    noSites: 'Type at least one site, like example.com.',
+    selector: 'CSS selector',
+    badSelector: 'Not a valid CSS selector.',
+    preview: 'What it makes of the images you selected',
+    previewNone: 'It changes none of these addresses.',
+    before: 'Now',
+    after: 'With the rule',
+    slow: 'This pattern takes too long. Make it simpler.',
+    tryIt: 'Try it on one image: 1 request',
+    trying: 'Trying…',
+    works: (type: string, size: string, bytes: number): string =>
+      `It works: ${type}${size === '' ? '' : `, ${size} pixels`}, ${sizeText(bytes)}.`,
+    was: (size: string): string => `The page says ${size} pixels.`,
+    fails: 'It doesn’t work: no image came from the new address.',
+    noAccess:
+      'The rule leads to a site Store Scan has no access to, so it can’t be tried here. Chrome asks you when you save.',
+    save: 'Save the rule',
+    cancel: 'Cancel',
+    saveFailed: 'The rule couldn’t be saved. Try again.',
+  },
+
+  // The images on a page (SRS F10; docs/DESIGN.md §9.7).
+  pageImages: {
+    heading: 'Images on this page',
+    intro:
+      'Lists every image this page has. Looking for them requests nothing; previews are loaded only for the rows you see, of images the page itself has loaded.',
+    scan: 'Find images',
+    rescan: 'Scan again',
+    lookIn: 'Look in',
+    ways: {
+      page: 'The whole page',
+      element: 'A part I point at',
+      area: 'An area I draw',
+      selector: 'What a CSS selector matches',
+    },
+    choose: { element: 'Point at it on the page', area: 'Draw it on the page' },
+    chooseHint: {
+      element:
+        'Then click a picture or section on the page. Its links and buttons don’t react meanwhile.',
+      area: 'Then hold the mouse button and draw over the images you want.',
+    },
+    opening: 'Getting the page ready…',
+    choosing: {
+      element:
+        'Click a picture or section on the page. The up arrow key takes more of what is around it, the down arrow key less.',
+      area: 'Hold the mouse button on the page and draw over the images you want.',
+    },
+    cancelChoosing: 'Cancel (Esc)',
+    /** On the page itself, while the user chooses there. */
+    hints: {
+      element: 'Store Scan: click a picture or section. ↑ takes more, ↓ less, Esc cancels.',
+      area: 'Store Scan: draw over the images you want. Esc cancels.',
+    },
+    framesHint: 'Pages shown inside this one can’t be read.',
+    selector: 'CSS selector',
+    selectorHint: 'For example .gallery img, or #product-photos.',
+    emptySelector: 'Type a CSS selector first.',
+    forgetSelectors: 'Forget the selectors I used',
+    scroll: 'Scroll through the page first, for images that load late',
+    /** F10 "Before the first run". */
+    scrollHint:
+      'Scrolling may make the page load more content or count as activity. Nothing is clicked, and the page is put back where it was. Pages that drop images again once you are past them list only those still there.',
+    scrolling: (screens: number): string =>
+      screens === 0
+        ? 'Scrolling through the page…'
+        : `Scrolling: ${number(screens)} screens so far`,
+    scrollWaiting: 'Waiting: the page only loads images while its tab is shown.',
+    enough: 'Stop scrolling and list the images',
+    scrolled: (screens: number): string =>
+      screens === 1 ? 'Scrolled 1 screen first' : `Scrolled ${number(screens)} screens first`,
+    scrollEnds: {
+      bottom: 'to the end of the page.',
+      time: 'until the time was up. The page may have more.',
+      screens: 'and stopped there. The page may have more.',
+      input: 'until you used the page. It may have more.',
+      stopped: 'until you stopped it. The page may have more.',
+      nothing: 'The page is all on one screen: there was nothing to scroll.',
+    },
+    within: {
+      element: (name: string): string => `Only the images in ${name}`,
+      area: 'Only the images in the area you drew',
+      selector: (matched: number): string =>
+        matched === 0
+          ? 'The selector matches nothing on this page.'
+          : matched === 1
+            ? 'Only the images in the 1 part of the page the selector matches'
+            : `Only the images in the ${number(matched)} parts of the page the selector matches`,
+    },
+    scanning: (n: number): string =>
+      n === 0 ? 'Looking for images…' : `Looking for images… ${number(n)} so far`,
+    failures: {
+      refused:
+        'Store Scan can’t read this page now. Click its icon in Chrome’s toolbar on this page, then try again.',
+      'no-answer': 'The page didn’t answer. Reload it, then try again.',
+      'bad-selector': 'Not a valid CSS selector.',
+    },
+    changed: 'Page changed — rescan to see its images as they are now.',
+    of: (title: string, url: string, at: string): string =>
+      `${title === '' ? '' : `${title} · `}${url} · scanned at ${at}`,
+    found: (n: number): string => (n === 1 ? '1 image' : `${number(n)} images`),
+    none: 'No images found on this page.',
+    noneThere: 'No images found there.',
+    /** What a scan didn't reach (F10 "reports coverage"). */
+    timeUp: (seen: number, total: number): string =>
+      `The page is large: looked at ${number(seen)} of ${number(total)} parts in the time allowed. Images further down may be missing.`,
+    tooMany: (limit: number): string =>
+      `Only the first ${number(limit)} images are listed: the page has more.`,
+    cutShort: 'The page stopped answering, so images may be missing.',
+    frames: (n: number): string =>
+      n === 1
+        ? 'Another page is shown inside this one: its images can’t be read.'
+        : `${number(n)} other pages are shown inside this one: their images can’t be read.`,
+    canvases: (n: number): string =>
+      n === 1
+        ? '1 picture is drawn by a script (canvas), so it can’t be saved.'
+        : `${number(n)} pictures are drawn by scripts (canvas), so they can’t be saved.`,
+    closed: (n: number): string =>
+      n === 1
+        ? '1 part of the page is closed to other programs: images in it can’t be read.'
+        : `${number(n)} parts of the page are closed to other programs: images in them can’t be read.`,
+    sources: {
+      img: 'image',
+      lazy: 'image loaded later',
+      background: 'background',
+      poster: 'video poster',
+      svg: 'drawing',
+      sprite: 'icon',
+      link: 'link',
+      icon: 'site icon',
+      meta: 'sharing picture',
+    },
+    formats: { unknown: 'Unknown type' },
+    filters: (on: number): string => (on === 0 ? 'Filters' : `Filters (${on} on)`),
+    clear: 'Clear filters',
+    any: 'Any',
+    format: 'File type',
+    source: 'Found as',
+    host: 'Site',
+    ownPage: 'The page itself',
+    seen: 'On the page',
+    seenOptions: { any: 'Any', visible: 'Visible', hidden: 'Hidden on page' },
+    minWidth: 'Width at least (pixels)',
+    minHeight: 'Height at least (pixels)',
+    shown: (n: number, of: number): string =>
+      n === of
+        ? n === 1
+          ? '1 image'
+          : `${number(n)} images`
+        : `${number(n)} of ${number(of)} images`,
+    noneMatch: 'No image matches these filters.',
+    unsized: (n: number): string =>
+      n === 1
+        ? 'The size of 1 more isn’t known, so it may match too.'
+        : `The size of ${number(n)} more isn’t known, so they may match too.`,
+    showUnsized: 'Show those too, at the end of the list',
+    measure: (n: number): string =>
+      n === 1 ? 'Measure sizes: 1 request' : `Measure sizes: ${number(n)} requests`,
+    measuring: (done: number, of: number): string =>
+      `Measuring sizes: ${number(done)} of ${number(of)}`,
+    stopMeasuring: 'Stop measuring',
+    notMeasurable: (n: number): string =>
+      n === 1
+        ? '1 more is on a site Store Scan has no access to, so it can’t be measured.'
+        : `${number(n)} more are on sites Store Scan has no access to, so they can’t be measured.`,
+    selected: (n: number): string => `${number(n)} selected`,
+    selectAll: 'Select all',
+    selectShown: (n: number): string => `Select the ${number(n)} shown`,
+    selectNone: 'Select none',
+    select: (name: string): string => `Select ${name}`,
+    list: 'Images found',
+    size: (width: number, height: number): string => `${width} × ${height}`,
+    sizeUnknown: 'size unknown',
+    hidden: 'hidden on page',
+    more: (n: number): string => (n === 1 ? '1 other size' : `${number(n)} other sizes`),
+    tooLarge: 'too large to read from the page',
+    noPreview: 'Preview not available',
+    noPreviewShort: 'No preview',
+    inPage: 'in the page itself',
+    unnamed: (n: number): string => `Image ${n}`,
+    save: 'Save images…',
+    saveHeading: 'Save images of this page',
+    chooseFirst: 'Select images to save them.',
+    readingPage: 'The page is still being read.',
+    templateHint:
+      'Use {site}, {page} (its title), {alt}, {index} or {original}. The number {index} stands in for one that is empty.',
+    nameRules: { original: 'As the page names them', template: 'From a template' },
+    formatsAsIs: 'As the site sends them',
+    colours: 'Colours set by the page’s CSS may differ in the saved file.',
+    drawingWidth: (pixels: number): string =>
+      `Drawings (SVG) without a size of their own are drawn ${number(pixels)} pixels wide.`,
+    copyright: 'Images belong to their owners: check that you may use them.',
+    moved: (n: number): string =>
+      n === 1
+        ? 'Your URL rules lead to another site for 1 of these images. If you leave that site out, the page’s own address is used.'
+        : `Your URL rules lead to other sites for ${number(n)} of these images. If you leave those sites out, the page’s own addresses are used.`,
+    applyingRules: 'Applying your URL rules…',
+    blobs: 'Keep the page open until they are saved: some of these images exist only in it.',
+  },
+
   jobs: {
     heading: 'Jobs',
     exportAs: (format: 'shopify-csv' | 'analysis-csv' | 'json'): string =>
@@ -935,9 +2176,11 @@ export const STRINGS = {
     collectionsList: 'Collection list',
     membership: 'Which products each collection holds',
     enrich: 'Barcodes and weights',
+    images: 'Product images',
+    pageImages: 'Images on a page',
     collection: (title: string): string => `Collection: ${title}`,
     progress: (done: number, total: number | undefined, unit: string): string => {
-      const what = unit === 'collections' ? 'collections' : 'products';
+      const what = unit === 'collections' || unit === 'images' ? unit : 'products';
       return total === undefined
         ? `${done.toLocaleString()} ${what}`
         : `${done.toLocaleString()} of ${total.toLocaleString()} ${what}`;
@@ -963,6 +2206,9 @@ export const STRINGS = {
       'tab-hidden': 'Its tab is hidden.',
       'tab-closed': 'Its tab was closed.',
       'access-ended': 'Store Scan lost access to the store when the tab left it.',
+      'site-access-removed': 'Access to a site was removed.',
+      'folder-unavailable':
+        'Store Scan can’t save to the folder you chose. Check that it is still there, then Resume.',
       'stopped-by-store': 'The store stopped it (a password page or bot protection).',
       'not-resumed-in-time': 'Not resumed in time.',
       'older-version': 'Made by an older Store Scan.',
@@ -983,6 +2229,8 @@ export const STRINGS = {
       'import-errors': '',
       'download-failed':
         'Chrome didn’t save the file. Its Downloads page says why; then export again.',
+      'images-unreachable':
+        'Several images in a row didn’t answer. Check your connection, then Resume.',
     },
     resumeAt: (time: string): string => `Resumes by itself at ${time} if the panel stays open.`,
     accessHint: 'Go back to the store and click the Store Scan icon, then Resume.',
@@ -1013,6 +2261,154 @@ export const STRINGS = {
   // Welcome page (SRS F0, B1).
   welcomeTitle: 'Welcome to Store Scan',
   welcomeNoticeTitle: 'Before you start',
+  screenshots: {
+    heading: 'Screenshots',
+    intro:
+      'Look at a picture before you share it: it may show things only you can see, such as your account.',
+    about: 'About screenshots',
+    aboutFile:
+      'A picture goes straight to a file or your clipboard: Store Scan keeps no copy. The page’s scrollbars aren’t in it.',
+    aboutPage:
+      'For the whole page, or a part higher than the window, Store Scan scrolls through the page and then puts it back as it was.',
+    width: (pixels: number): string => `The page is ${number(pixels)} px wide now.`,
+    narrow: (desktop: number): string =>
+      `The side panel narrows the page: below ${number(desktop)} px many sites show their tablet layout. For the desktop layout, take it at the window’s full width, or make the panel narrower or the window wider.`,
+    fullWidth: 'Take it at the window’s full width',
+    /** Said before the panel is closed (F12 "Capture at full width"). */
+    fullWidthHint:
+      'This panel will close. The screenshot is saved to Downloads; click the Store Scan icon to see it.',
+    fullWidthPauses:
+      'What this panel is working on pauses: press Resume when you have opened it again.',
+    fullWidthMore:
+      'The icon shows how far it is, then “done”. A click before that ends the picture there. A part, an area or a copy can only be taken with the panel open.',
+    /** On the icon while the panel is closed. A badge has room for four letters. */
+    icon: {
+      waiting: '…',
+      done: 'done',
+      failed: '!',
+      takingTitle: 'Store Scan is taking a screenshot. Click to end it here.',
+      waitingTitle:
+        'Store Scan waits until the page is shown again. Click to end the screenshot here.',
+      doneTitle: 'Store Scan saved the screenshot. Click to see it.',
+      failedTitle: 'Store Scan has no screenshot. Click to see why.',
+    },
+    save: 'Save what is shown',
+    savePage: 'Save the whole page',
+    savePart: { element: 'Save a part I click', area: 'Save an area I draw' },
+    copy: 'Copy what is shown',
+    /** While the user chooses on the page: in the panel, and on the page itself. */
+    choosing: {
+      element:
+        'Click the part of the page you want. The up arrow key takes more of what is around it, the down arrow key less. A part higher than the window is scrolled through.',
+      area: 'Hold the mouse button on the page and draw over the area you want.',
+    },
+    hints: {
+      element: 'Store Scan: click the part you want. ↑ takes more, ↓ less, Esc cancels.',
+      area: 'Store Scan: draw over the area you want. Esc cancels.',
+    },
+    pageHint:
+      'While Store Scan scrolls for the whole page or a high part, keep the page in front and don’t use it: a click, a key or the mouse wheel there ends the picture.',
+    movingHint:
+      'Videos and animations run by scripts can’t be paused, and parallax effects may look different.',
+    options: 'Screenshot options',
+    format: 'File type',
+    formats: { png: 'PNG: exact', jpg: 'JPG: smaller, slightly less sharp' },
+    copyHint: 'A copied screenshot is always a PNG.',
+    oneX: 'Page size (1×): one pixel for each of the page’s, on a sharper display',
+    caption: 'Add the page’s address and the time above the picture',
+    hideFixed: 'Hide what stays in place on the screen, such as cookie banners and chat bubbles',
+    hideFixedHint:
+      'Without this, they are in the picture once, where the page begins. Nothing is clicked.',
+    lengthCap: 'Whole page: at most this many screens',
+    scrolling: 'Wait until Store Scan has finished scrolling this page.',
+    taking: 'Taking the screenshot…',
+    takingPage: 'Taking the whole page…',
+    takingPart: 'Taking the part you clicked…',
+    takingAgain: 'The page or its window changed: starting again from the top.',
+    waiting: 'Waiting until the page is shown again. Go back to its tab to continue.',
+    progress: (done: number, of: number, leftMs: number): string =>
+      `Screen ${number(done)} of ${number(of)}, about ${number(Math.max(1, Math.round(leftMs / 1_000)))} s left`,
+    stop: 'Stop and keep what there is',
+    busyPage: 'Wait until the screenshot of this page is finished.',
+    saving: 'Saving…',
+    savedParts: (count: number, first: string, folder: string): string =>
+      `Saved as ${number(count)} files in ${folder}, the first is ${first}`,
+    saved: (name: string, folder: string): string => `Saved as ${name} in ${folder}`,
+    copied: 'Copied. Paste it wherever you need it.',
+    /** Every capture says its width and scale (F12). */
+    size: (width: number, height: number, bytes: number): string =>
+      `${number(width)} × ${number(height)} pixels, ${sizeText(bytes)}`,
+    laidOut: (width: number): string => `The page was ${number(width)} px wide.`,
+    laidOutNarrow: (width: number): string =>
+      `The page was ${number(width)} px wide: the side panel narrows it.`,
+    scale: (scale: number): string =>
+      scale === 1
+        ? 'One pixel for each pixel of the page.'
+        : `${(Math.round(scale * 100) / 100).toLocaleString()} pixels for each pixel of the page.`,
+    scaledDown: (scale: number): string =>
+      `Scaled down to the page’s size, from ${(Math.round(scale * 100) / 100).toLocaleString()} pixels for each of its pixels.`,
+    large: 'As a JPG it would be many times smaller.',
+    /** What the picture is of, where the user chose it. */
+    of: {
+      element: (name: string): string => `Of the part you clicked: ${name}`,
+      area: 'Of the area you drew.',
+    },
+    cut: {
+      element:
+        'Some of that part can’t be seen on the page at this width, so it isn’t in the picture.',
+      area: 'Some of that area was outside the window, so it isn’t in the picture.',
+    },
+    screens: (count: number): string => (count === 1 ? '1 screen' : `${number(count)} screens`),
+    seams: 'The page changed while it was taken: there may be seams.',
+    unloaded: (count: number): string =>
+      count === 1 ? '1 image hadn’t loaded.' : `${number(count)} images hadn’t loaded.`,
+    grew: (screens: number): string =>
+      `The page kept growing: the picture ends after ${number(screens)} screens.`,
+    /** Why the picture is shorter than the page. */
+    ends: {
+      length: 'The page is longer than you allow in the options: the picture ends there.',
+      stuck: 'The page wouldn’t scroll any further where it was told to: the picture ends there.',
+      changed: 'The window’s size or zoom kept changing: the picture ends there.',
+      input: 'You used the page: the picture ends there.',
+      stopped: 'You stopped it: the picture ends there.',
+      moved: 'The tab went to another page: the picture ends there.',
+      gone: 'That part isn’t on the page any more: the picture ends there.',
+      refused:
+        'Chrome ended Store Scan’s access to this page: the picture ends there. Click the Store Scan icon and take it again.',
+      forbidden: 'Chrome was told not to take any more screenshots: the picture ends there.',
+      pinched: 'The page was made larger with two fingers: the picture ends there.',
+      'no-answer': 'The page stopped answering: the picture ends there.',
+      'not-shown': 'The page wasn’t shown any more: the picture ends there.',
+      failed: 'Chrome couldn’t take any more: the picture ends there.',
+      'not-saved': 'The rest couldn’t be saved',
+    },
+    failures: {
+      'not-shown':
+        'Nothing was taken: the page has to be the tab its window shows. Go back to it and try again.',
+      refused:
+        'Chrome ended Store Scan’s access to this page. Click the Store Scan icon and try again.',
+      forbidden: 'Whoever manages this Chrome has switched screenshots off.',
+      'no-answer': 'The page didn’t answer in time. Try again.',
+      moved: 'The page changed while the screenshot was taken, so it was thrown away. Try again.',
+      failed: 'Chrome couldn’t take the screenshot. Try again.',
+      input: 'Nothing was taken: you used the page before its first screen was ready. Try again.',
+      stopped: 'Nothing was taken.',
+      gone: 'Nothing was taken: that part of the page isn’t there any more, or can’t be seen.',
+      pinched:
+        'The page is made larger with two fingers. Make it its usual size again, then try once more.',
+      interrupted:
+        'Chrome ended Store Scan while it took the screenshot. Files that were finished by then are in Downloads. Try again.',
+      busy: 'Store Scan is still taking another screenshot at full width. Try again when its icon says “done”.',
+      'not-copied': 'Chrome didn’t copy it. Click in this panel and try again, or save it instead.',
+      'not-saved': 'The screenshot couldn’t be saved',
+    },
+    /** Beside the reasons images have (`images.writeReasons`). */
+    saveReasons: {
+      FILE_NO_SPACE: 'the disk is full',
+      FOLDER_ACCESS: 'Chrome wants your OK for that folder again',
+      FOLDER_GONE: 'that folder is gone',
+    },
+  },
   welcomeNotice:
     'Use Store Scan for research, or for stores you own or have permission to copy. Product text and photos are the store owner’s copyright.',
   welcomePrivacy:

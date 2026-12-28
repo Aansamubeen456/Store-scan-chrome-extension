@@ -31,6 +31,17 @@ export default defineConfig({
       {
         // As the build does (vite.config.ts): the copied validator's parser, for browsers.
         resolve: { alias: { ...UPLOAD_CORE_ALIAS } },
+        // Prepared before the first test. A package Vite finds only during a run makes it reload the
+        // page under the tests, which then hang (V383).
+        optimizeDeps: {
+          include: [
+            '@zip.js/zip.js',
+            '@zip.js/zip.js/lib/zip-core-custom.js',
+            'csv-parse/sync',
+            'dompurify',
+            'idb',
+          ],
+        },
         test: {
           name: 'browser',
           include: ['tests/browser/**/*.test.ts'],

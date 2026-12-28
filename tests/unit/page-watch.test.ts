@@ -337,6 +337,7 @@ describe('watchPage', () => {
       expect(last()).toEqual({
         kind: 'read',
         tabId: 1,
+        origin: 'https://blog.example',
         reading: { kind: 'not-shopify', truncated: false },
       }),
     );

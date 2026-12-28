@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Pictures under links and buttons, to choose from on the page itself (SRS F10, D55). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shelves</title>
+    <style>
+      body {
+        margin: 0;
+        /* A page that would hide or shrink whatever is put on it. */
+        min-height: 1500px;
+      }
+      body > *:not(main, h1, script),
+      html > *:not(head, body) {
+        display: none;
+        width: 0;
+      }
+      h1 {
+        margin: 0;
+        height: 60px;
+      }
+      .shelf {
+        display: flex;
+        gap: 20px;
+        padding: 20px;
+      }
+      .card {
+        position: relative;
+        width: 200px;
+        height: 140px;
+      }
+      .card img {
+        width: 200px;
+        height: 100px;
+      }
+      /* Over the whole card, as shops do: the picture itself never gets the click. */
+      .card a {
+        position: absolute;
+        inset: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Shelves</h1>
+    <main>
+      <section class="shelf" id="coats">
+        <div class="card" id="red">
+          <img alt="Red coat" src="/pic/300x150-red.png" /><a href="/plain.html" title="Red"></a>
+        </div>
+        <div class="card" id="blue">
+          <img alt="Blue coat" src="/pic/300x150-blue.png" /><a href="/plain.html" title="Blue"></a>
+        </div>
+      </section>
+      <section class="shelf" id="hats">
+        <div class="card" id="green">
+          <img alt="Green hat" src="/pic/300x150-green.png" /><a href="/plain.html" title="Hat"></a>
+        </div>
+        <button type="button">Buy</button>
+      </section>
+    </main>
+    <script>
+      // Everything the page gets to see of the mouse and the keyboard.
+      globalThis.seen = [];
+      for (const type of [
+        'pointerdown',
+        'pointerup',
+        'mousedown',
+        'mouseup',
+        'click',
+        'dblclick',
+        'keydown',
+        'keyup',
+      ]) {
+        document.addEventListener(type, () => globalThis.seen.push(type), true);
+      }
+    </script>
+  </body>
+</html>

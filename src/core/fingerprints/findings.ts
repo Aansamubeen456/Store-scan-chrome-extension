@@ -83,7 +83,7 @@ export interface FindingsContext {
 
 type Signals = AppReading['signals'];
 
-const appsOn = (signals: Signals, { origin, list }: FindingsContext) =>
+const appsOn = (signals: Signals, { origin, list }: Pick<FindingsContext, 'origin' | 'list'>) =>
   detectApps({ ...signals, origin, links: [] }, list).apps;
 
 /** The same page read the same way. Pages without an address are the same only within one look. */
@@ -92,34 +92,50 @@ const samePage = (a: AppReading, b: AppReading): boolean =>
   a.from === b.from &&
   (a.path === undefined ? a.firstAt === b.firstAt : a.path === b.path);
 
+type MatchContext = Pick<FindingsContext, 'origin' | 'list'>;
+
+/** The ids of a page's High and Medium apps, by the list in use (F15). */
+export const sureApps = (signals: Signals, context: MatchContext): Set<string> =>
+  new Set(
+    appsOn(signals, context)
+      .filter(({ confidence }) => confidence !== 'low')
+      .map(({ app }) => app.id),
+  );
+
 /**
- * Whether the page's High and Medium apps differ between two readings, both matched with the list
- * in use (F15) and only by what both were asked for. A reading that was cut short, or ended before
- * the second look, proves nothing missing.
+ * Which High and Medium apps came to a page or left it between two readings, both matched with the
+ * list in use (F15) and only by what both were asked for. A reading that was cut short, or ended
+ * before the second look, proves nothing missing.
  */
-function appsDiffer(before: AppReading, now: AppReading, context: FindingsContext): boolean {
+export function pageAppChanges(
+  before: AppReading,
+  now: AppReading,
+  context: MatchContext,
+): { added: string[]; gone: string[] } {
   const both = (kind: 'globals' | 'markers') => (reading: AppReading) =>
     reading.signals[kind].filter(
       (name) => before.asked[kind].includes(name) && now.asked[kind].includes(name),
     );
   const sure = (reading: AppReading): Set<string> =>
-    new Set(
-      appsOn(
-        {
-          ...reading.signals,
-          globals: both('globals')(reading),
-          markers: both('markers')(reading),
-        },
-        context,
-      )
-        .filter(({ confidence }) => confidence !== 'low')
-        .map(({ app }) => app.id),
+    sureApps(
+      {
+        ...reading.signals,
+        globals: both('globals')(reading),
+        markers: both('markers')(reading),
+      },
+      context,
     );
   const [then, today] = [sure(before), sure(now)];
   const whole = ({ settled, signals }: AppReading): boolean => settled && !signals.truncated;
-  const added = whole(before) && [...today].some((id) => !then.has(id));
-  const gone = whole(now) && [...then].some((id) => !today.has(id));
-  return added || gone;
+  return {
+    added: whole(before) ? [...today].filter((id) => !then.has(id)) : [],
+    gone: whole(now) ? [...then].filter((id) => !today.has(id)) : [],
+  };
+}
+
+function appsDiffer(before: AppReading, now: AppReading, context: FindingsContext): boolean {
+  const { added, gone } = pageAppChanges(before, now, context);
+  return added.length > 0 || gone.length > 0;
 }
 
 /** The apps all these pages showed, with the evidence for each. */

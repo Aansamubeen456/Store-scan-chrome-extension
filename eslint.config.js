@@ -19,8 +19,11 @@ const LAYERS = [
   'workers',
 ];
 
-/** no-restricted-imports for a layer that may import only `allowed` (§3 import rules). */
-function layerRule(layer, allowed) {
+/**
+ * no-restricted-imports for a layer that may import only `allowed` (§3 import rules), and of the others
+ * only the files `besides`.
+ */
+function layerRule(layer, allowed, besides = []) {
   const banned = LAYERS.filter((name) => name !== layer && !allowed.includes(name));
   return {
     files: [`src/${layer}/**/*.{ts,tsx}`],
@@ -30,8 +33,8 @@ function layerRule(layer, allowed) {
         {
           patterns: [
             {
-              regex: `(^|/)(${banned.join('|')})(/|$)`,
-              message: `src/${layer} may import only: ${[layer, ...allowed].join(', ')} (docs/DESIGN.md §3).`,
+              regex: `^(?!\\.\\./(${besides.join('|')})$)(.*/)?(${banned.join('|')})(/|$)`,
+              message: `src/${layer} may import only: ${[layer, ...allowed, ...besides].join(', ')} (docs/DESIGN.md §3).`,
             },
           ],
         },
@@ -126,7 +129,8 @@ export default defineConfig([
   layerRule('workers', ['core', 'db', 'shared', 'vendor']),
   layerRule('shared', []),
   layerRule('platform', ['shared']),
-  layerRule('sw', ['shared', 'platform']),
+  // `app/full-width`: the one piece of work that runs there, with the panel closed (§10.5, D65).
+  layerRule('sw', ['shared', 'platform'], ['app/full-width']),
   layerRule('offscreen', ['shared', 'platform']),
   layerRule(
     'panel',
@@ -137,8 +141,9 @@ export default defineConfig([
     LAYERS.filter((name) => name !== 'inject'),
   ),
   {
-    // Page scripts are built as self-contained files: shared/limits is the only outside import, and
-    // a page script may import its siblings in src/inject (§3, §4.4).
+    // Page scripts are built as self-contained files: shared/limits and shared/protocol, plain
+    // numbers both, are the only outside imports, and a page script may import its siblings in
+    // src/inject (§3, §4.4).
     files: ['src/inject/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -146,9 +151,9 @@ export default defineConfig([
         {
           patterns: [
             {
-              regex: '^(?!((\\.\\./)+shared/limits|\\./[\\w.-]+)$)',
+              regex: '^(?!((\\.\\./)+shared/(limits|protocol)|\\./[\\w.-]+)$)',
               message:
-                'src/inject may import only shared/limits and its own files (docs/DESIGN.md §3).',
+                'src/inject may import only shared/limits, shared/protocol and its own files (docs/DESIGN.md §3).',
             },
           ],
         },

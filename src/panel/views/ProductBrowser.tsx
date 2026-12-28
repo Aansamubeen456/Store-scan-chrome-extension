@@ -2,8 +2,7 @@
 // latest catalog load — filling live while it runs, with the partial-results banner until it ends.
 // Only rows on screen are drawn (TanStack Virtual, D3), so 25,000 products stay quick (B8). Store
 // text is shown as plain text only (F2); every price carries its currency or says it has none.
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   browse,
   facetsOf,
@@ -22,6 +21,7 @@ import { isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
+import { useBestsellers } from '../bestsellers';
 import { useBrowseRows } from '../browseItems';
 import type { CatalogTools } from '../catalog';
 import { imageQueue } from '../images';
@@ -29,14 +29,16 @@ import { rememberScroll, scrollOf, useListView } from '../listView';
 import { useMembership } from '../membership';
 import { useSelection } from '../selection';
 import { useSetting } from '../settings';
+import { BestsellersBlock } from './BestsellersBlock';
 import { ExportBlock, type ExportBusy, type ExportChoice } from './ExportBlock';
+import { ImagesBlock, type ImagesBusy } from './ImagesBlock';
 import { whenOf } from './JobRow';
+import { Note } from './Message';
 import { priceText } from './money';
 import { ProductDetail } from './ProductDetail';
 import { RemoteImage } from './RemoteImage';
-
-/** One row's height in pixels: rows are one size, so scrolling never jumps. */
-const ROW_HEIGHT = 60;
+import { RowList } from './RowList';
+import { StatsBlock } from './StatsBlock';
 
 function Choice<T extends string>({
   label,
@@ -336,6 +338,7 @@ function Row({
   item,
   origin,
   currency,
+  place,
   checked,
   onToggle,
   onOpen,
@@ -343,14 +346,15 @@ function Row({
   item: BrowseItem;
   origin: string;
   currency: string | null;
+  /** Its place in the store's best-selling order, when the list is in that order (F7b). */
+  place: number | undefined;
   checked: boolean;
   onToggle(): void;
   onOpen(): void;
 }) {
   const title = item.title === '' ? STRINGS.browse.untitled : item.title;
-  const facts = [
-    priceText(item.price, currency),
-    STRINGS.browse.availabilityOf[item.availability],
+  const rank = place === undefined ? '' : `${STRINGS.browse.bestsellers.rank(place)} · `;
+  const more = [
     ...(item.discount === null ? [] : [STRINGS.browse.discount(discountPercent(item.discount))]),
     ...(item.vendor === null ? [] : [item.vendor]),
   ];
@@ -379,7 +383,14 @@ function Row({
         <button type="button" className="browse__open" data-product={item.id} onClick={onOpen}>
           {title}
         </button>
-        <span className="browse__facts panel__muted">{facts.join(' · ')}</span>
+        <span className="browse__facts panel__muted">
+          {rank}
+          <strong>{priceText(item.price, currency)}</strong> ·{' '}
+          <span className="browse__stock" data-stock={item.availability}>
+            {STRINGS.browse.availabilityOf[item.availability]}
+          </span>
+          {more.map((fact) => ` · ${fact}`).join('')}
+        </span>
       </div>
     </>
   );
@@ -389,6 +400,7 @@ function ProductRows({
   shown,
   origin,
   currency,
+  places,
   selected,
   onToggle,
   onOpen,
@@ -398,6 +410,7 @@ function ProductRows({
   shown: readonly BrowseItem[];
   origin: string;
   currency: string | null;
+  places: ReadonlyMap<string, number> | null;
   selected: ReadonlySet<string>;
   onToggle(id: string): void;
   onOpen(id: string): void;
@@ -405,57 +418,29 @@ function ProductRows({
   /** The product just closed: its button takes the focus back, where the list left it. */
   focusOn: string | null;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (focusOn === null) return;
-    const frame = requestAnimationFrame(() => {
-      const buttons = scroller.current?.querySelectorAll<HTMLButtonElement>('[data-product]') ?? [];
-      for (const button of buttons) if (button.dataset.product === focusOn) button.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [focusOn]);
-  // The build has no React Compiler, which is what this warning is about (§2, D3).
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const rows = useVirtualizer({
-    count: shown.length,
-    getScrollElement: () => scroller.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 8,
-    initialOffset: scrollOf(storeKey),
-  });
   return (
-    <div
-      ref={scroller}
-      className="browse__scroll"
-      onScroll={(event) => {
-        rememberScroll(storeKey, event.currentTarget.scrollTop);
+    <RowList
+      items={shown}
+      focusOn={focusOn}
+      startAt={scrollOf(storeKey)}
+      onScroll={(top) => {
+        rememberScroll(storeKey, top);
         // Thumbnails wait until the list has been still for a moment (§9.8).
         imageQueue.scrolled();
       }}
     >
-      <ul className="browse__rows" style={{ height: rows.getTotalSize() }}>
-        {rows.getVirtualItems().map((row) => {
-          const item = shown[row.index];
-          if (item === undefined) return null;
-          return (
-            <li
-              key={item.id}
-              className="browse__row"
-              style={{ height: ROW_HEIGHT, transform: `translateY(${row.start}px)` }}
-            >
-              <Row
-                item={item}
-                origin={origin}
-                currency={currency}
-                checked={selected.has(item.id)}
-                onToggle={() => onToggle(item.id)}
-                onOpen={() => onOpen(item.id)}
-              />
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+      {(item) => (
+        <Row
+          item={item}
+          origin={origin}
+          currency={currency}
+          place={places?.get(item.id)}
+          checked={selected.has(item.id)}
+          onToggle={() => onToggle(item.id)}
+          onOpen={() => onOpen(item.id)}
+        />
+      )}
+    </RowList>
   );
 }
 
@@ -507,12 +492,12 @@ function EnrichBlock({
   const n = products.length;
   return (
     <div className="browse__enrich">
-      <button type="button" disabled={busy || starting || n === 0} onClick={start}>
+      <button type="button" className="wide" disabled={busy || starting || n === 0} onClick={start}>
         {selection ? E.selected(n) : E.shown(n)}
       </button>
       {askAbove === null ? null : <p className="panel__muted">{E.hint(n, askAbove)}</p>}
       {busy ? <p className="panel__muted">{E.busy}</p> : null}
-      {note === null ? null : <p className="panel__muted">{note}</p>}
+      <Note text={note} />
     </div>
   );
 }
@@ -520,25 +505,38 @@ function EnrichBlock({
 export function ProductBrowser({
   tools,
   snapshot,
+  viewingPrefix,
   enrichBusy,
   exportBusy,
+  imagesBusy,
 }: {
   tools: CatalogTools;
   snapshot: CatalogSnapshotRow;
+  /** The market of the page the user has open: the best-selling page is asked for there (R216). */
+  viewingPrefix: string;
   /** A job of this store's product list is running, waiting or paused: enrichment waits. */
   enrichBusy: boolean;
   /** Why an export has to wait, if it does. */
   exportBusy: ExportBusy;
+  imagesBusy: ImagesBusy;
 }) {
   const { db } = tools;
   const loaded = useBrowseRows(db, snapshot);
   const { items } = loaded;
   const [view, setView] = useListView(snapshot.storeKey);
-  const { query, filters, sort, open } = view;
+  const { query, filters, open } = view;
   const saved = useMembership(snapshot.storeKey);
   const membership = saved?.membership ?? null;
-  // A collection's order is offered only while that collection is chosen.
-  const sorts = filters.collection === null ? SORTS.filter((key) => key !== 'collection') : SORTS;
+  const order = useBestsellers(tools, snapshot.origin, viewingPrefix, items);
+  const { ranks } = order;
+  // An order is offered only while there is one: a chosen collection's, the store's best-selling one.
+  const sorts = SORTS.filter(
+    (key) =>
+      (key !== 'collection' || filters.collection !== null) &&
+      (key !== 'bestsellers' || ranks !== null),
+  );
+  // Kept from another market's prefix, whose order was read: this one's wasn't.
+  const sort = sorts.includes(view.sort) ? view.sort : 'store';
   const setFilters = (value: BrowseFilters): void =>
     setView(
       value.collection === null && sort === 'collection'
@@ -550,8 +548,8 @@ export function ProductBrowser({
   // Typing stays quick however many products there are: the list catches up a moment later.
   const searched = useDeferredValue(query);
   const shown = useMemo(
-    () => browse(items, searched, filters, sort, membership),
-    [items, searched, filters, sort, membership],
+    () => browse(items, searched, filters, sort, membership, ranks),
+    [items, searched, filters, sort, membership, ranks],
   );
 
   // A newer membership run that no longer lists the chosen collection: the filter lets go of it.
@@ -577,27 +575,42 @@ export function ProductBrowser({
     if (gone.length > 0) dropOut(gone);
   }, [loading, readAll, items, selected, dropOut]);
 
+  // Kept while nothing changes: the image dialog counts again for every new choice.
+  const shownIds = useMemo(() => shown.map((item) => item.id), [shown]);
+  const narrowed = shown.length !== items.length || sort !== 'store';
+  // Widest first: the export starts from the narrowest choice the user has made (F8 "Scopes").
+  const exportChoices = useMemo<ExportChoice[]>(() => {
+    const choices: ExportChoice[] = [{ kind: 'all', count: items.length }];
+    if (narrowed) choices.push({ kind: 'filtered', count: shownIds.length, productIds: shownIds });
+    if (selected.size > 0) {
+      const productIds = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+      choices.push({ kind: 'selected', count: productIds.length, productIds });
+    }
+    return choices;
+  }, [items, shownIds, narrowed, selected]);
+
   if (loaded.state === 'failed') return <p>{STRINGS.browse.readFailed}</p>;
   if (!loading && loaded.state === 'ready' && items.length === 0 && loaded.missing === 0) {
     return null;
   }
 
-  const banner = loading ? (
-    <p className="browse__banner" role="status">
-      {STRINGS.browse.partial(items.length, snapshot.report.reported)}
-    </p>
-  ) : null;
+  const partial = loading ? STRINGS.browse.partial(items.length, snapshot.report.reported) : null;
+  const banner =
+    partial === null ? null : (
+      <p className="browse__banner" role="status">
+        {partial}
+      </p>
+    );
 
   if (open !== null) {
     return (
-      <div className="browse">
+      <div className="browse card">
         {banner}
         <ProductDetail
-          db={db}
-          snapshotId={snapshot.id}
+          tools={tools}
+          snapshot={snapshot}
           productId={open}
-          origin={snapshot.origin}
-          currency={snapshot.currency}
+          imagesBusy={imagesBusy}
           onBack={() => {
             setClosed(open);
             setView({ open: null });
@@ -607,18 +620,8 @@ export function ProductBrowser({
     );
   }
 
-  const shownIds = shown.map((item) => item.id);
-  // Widest first: the export starts from the narrowest choice the user has made (F8 "Scopes").
-  const exportChoices: ExportChoice[] = [{ kind: 'all', count: items.length }];
-  if (shown.length !== items.length || sort !== 'store') {
-    exportChoices.push({ kind: 'filtered', count: shown.length, productIds: shownIds });
-  }
-  if (selected.size > 0) {
-    const productIds = items.filter((item) => selected.has(item.id)).map((item) => item.id);
-    exportChoices.push({ kind: 'selected', count: productIds.length, productIds });
-  }
   return (
-    <div className="browse">
+    <div className="browse card">
       <h3 className="profile__subheading">{STRINGS.browse.heading}</h3>
       {banner}
       {loaded.state === 'reading' ? (
@@ -627,7 +630,7 @@ export function ProductBrowser({
         </p>
       ) : null}
       {loaded.missing > 0 ? <p>{STRINGS.browse.missing(loaded.missing)}</p> : null}
-      <label className="browse__field">
+      <label className="browse__field browse__field--search">
         {STRINGS.browse.search}
         <input
           type="search"
@@ -642,6 +645,9 @@ export function ProductBrowser({
         options={sorts.map((key) => [key, STRINGS.browse.sorts[key]] as const)}
         onChange={(value) => setView({ sort: value })}
       />
+      {items.length === 0 ? null : (
+        <BestsellersBlock order={order} onFirst={() => setView({ sort: 'bestsellers' })} />
+      )}
       <FilterForm
         filters={filters}
         items={items}
@@ -656,6 +662,23 @@ export function ProductBrowser({
           ? ''
           : STRINGS.browse.shown(shown.length, items.length)}
       </p>
+      {items.length > 0 ? (
+        <div className="actions">
+          <ExportBlock
+            primary
+            tools={tools}
+            snapshot={snapshot}
+            choices={exportChoices}
+            busy={exportBusy}
+          />
+          <ImagesBlock
+            tools={tools}
+            snapshot={snapshot}
+            choices={exportChoices}
+            busy={imagesBusy}
+          />
+        </div>
+      ) : null}
       <div className="browse__selection">
         <span>{STRINGS.browse.selected(selection.selected.size)}</span>
         <button type="button" disabled={shown.length === 0} onClick={() => selection.add(shownIds)}>
@@ -666,6 +689,36 @@ export function ProductBrowser({
         </button>
       </div>
       {selection.dropped > 0 ? <p>{STRINGS.browse.selectionDropped(selection.dropped)}</p> : null}
+      {shown.length === 0 && items.length > 0 ? (
+        <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
+      ) : null}
+      {items.length === 0 && loading && loaded.state === 'ready' ? (
+        <p>{STRINGS.browse.nothingYet}</p>
+      ) : null}
+      {shown.length > 0 ? (
+        <ProductRows
+          shown={shown}
+          origin={snapshot.origin}
+          currency={snapshot.currency}
+          places={sort === 'bestsellers' ? ranks : null}
+          selected={selection.selected}
+          onToggle={selection.toggle}
+          onOpen={(id) => setView({ open: id })}
+          storeKey={snapshot.storeKey}
+          focusOn={closed}
+        />
+      ) : null}
+      {items.length === 0 ? null : (
+        <StatsBlock
+          open={view.statsOpen}
+          onOpen={(value) => setView({ statsOpen: value })}
+          items={shown}
+          total={items.length}
+          currency={snapshot.currency}
+          partial={partial}
+          gaps={snapshot.status === 'incomplete'}
+        />
+      )}
       {loading ? null : (
         <EnrichBlock
           tools={tools}
@@ -679,27 +732,6 @@ export function ProductBrowser({
           busy={enrichBusy}
         />
       )}
-      {items.length > 0 ? (
-        <ExportBlock tools={tools} snapshot={snapshot} choices={exportChoices} busy={exportBusy} />
-      ) : null}
-      {shown.length === 0 && items.length > 0 ? (
-        <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
-      ) : null}
-      {items.length === 0 && loading && loaded.state === 'ready' ? (
-        <p>{STRINGS.browse.nothingYet}</p>
-      ) : null}
-      {shown.length > 0 ? (
-        <ProductRows
-          shown={shown}
-          origin={snapshot.origin}
-          currency={snapshot.currency}
-          selected={selection.selected}
-          onToggle={selection.toggle}
-          onOpen={(id) => setView({ open: id })}
-          storeKey={snapshot.storeKey}
-          focusOn={closed}
-        />
-      ) : null}
     </div>
   );
 }

@@ -32,7 +32,7 @@ describe('whether a downloaded list may take effect', () => {
     expect(await judge(spaced)).toMatchObject({ kind: 'accepted' });
   });
 
-  it('[F15] [D7] a changed list, another signer or an unknown key is refused', async () => {
+  it('[F15] [F15-acceptance] [D7] a changed list, another signer or an unknown key is refused', async () => {
     const file = await signed(testList());
     expect(await judge(tampered(file))).toEqual(refused('signature'));
     // Genuine for someone else's key, sent under our key's name.
@@ -62,7 +62,7 @@ describe('whether a downloaded list may take effect', () => {
     }
   });
 
-  it('[F15] an old list, genuinely signed, never replaces the one in use', async () => {
+  it('[F15] [F15-acceptance] an old list, genuinely signed, never replaces the one in use', async () => {
     const file = await signed(testList({ version: 5 }));
     expect(await judge(file, 4)).toMatchObject({ kind: 'accepted' });
     expect(await judge(file, 5)).toEqual(refused('older'));
@@ -78,7 +78,7 @@ describe('whether a downloaded list may take effect', () => {
     expect(await judge(await signed(future))).toEqual(refused('incompatible'));
   });
 
-  it('[F15] signed content still has to keep the limits; a link elsewhere is dropped', async () => {
+  it('[F15] [F15-acceptance] signed content still has to keep the limits; a link elsewhere is dropped', async () => {
     const [app] = testList().apps;
     if (app === undefined) throw new Error('no app');
     const bad = [

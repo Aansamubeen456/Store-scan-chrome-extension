@@ -1,17 +1,24 @@
 // Deleting saved data in chunks under the snapshot lock, and hiding expired or half-deleted data
 // (docs/DESIGN.md §7.2, §7.4; D44, D46), against a real IndexedDB and real Web Locks.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanUpSavedData, deleteAllHistory, type DeleteProgress } from '../../src/app/history';
+import {
+  cleanUpSavedData,
+  deleteAllHistory,
+  deleteLoads,
+  deleteStoreHistory,
+  type DeleteProgress,
+} from '../../src/app/history';
 import { heldLockNames, tryHold, type HeldLock } from '../../src/app/locks';
-import { newJob } from '../../src/core/jobs/job';
+import { newJob, type JobRecord } from '../../src/core/jobs/job';
 import { clampSettings } from '../../src/core/settings/schema';
+import { addDiagnostic, listDiagnostics } from '../../src/db/diagnostics';
 import {
   deleteSnapshotChunk,
   deleteSnapshotRows,
   expiredSnapshots,
   markDeleting,
 } from '../../src/db/history';
-import { addJob, getJob } from '../../src/db/jobs';
+import { addJob, countJobItems, getJob } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
 import { latestProfile } from '../../src/db/profiles';
 import { DB_NAME, type SnapshotRow } from '../../src/db/schema';
@@ -89,6 +96,23 @@ async function seedSnapshot(id: string, from: number, count: number, extra = 0):
   await tx.done;
 }
 
+const job = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
+  ...newJob({
+    id,
+    type: 'catalog',
+    storeKey: 'one.example',
+    scope: {},
+    settings: clampSettings({}),
+    extensionVersion: '0.0.1',
+    unit: 'pages',
+    now: 0,
+  }),
+  ...fields,
+});
+
+const store = (storeKey: string) =>
+  db.put('stores', { storeKey, origin: `https://${storeKey}`, firstSeen: 1, lastUsedAt: 1 });
+
 describe('chunked delete (DESIGN §7.2)', () => {
   it('[D46] removes 500 rows per transaction and keeps records another snapshot still uses', async () => {
     await seedSnapshot('s1', 0, 1_200, 300);
@@ -159,29 +183,10 @@ describe('chunked delete (DESIGN §7.2)', () => {
 });
 
 describe('Delete all history (SRS F13, DESIGN §7.2)', () => {
-  it('[D46] waits for an export reading a snapshot, then deletes all and cancels its paused jobs', async () => {
+  it('[D46] cancels paused jobs, waits for an export reading a snapshot, then deletes all', async () => {
     await seedSnapshot('s1', 0, 10);
-    await db.put('stores', {
-      storeKey: 'one.example',
-      origin: 'https://one.example',
-      firstSeen: 1,
-      lastUsedAt: 1,
-    });
-    const paused = {
-      ...newJob({
-        id: 'scan',
-        type: 'catalog',
-        storeKey: 'one.example',
-        scope: {},
-        settings: clampSettings({}),
-        extensionVersion: '0.0.1',
-        snapshotId: 's1',
-        unit: 'pages',
-        now: 0,
-      }),
-      state: 'paused' as const,
-    };
-    await addJob(db, paused);
+    await store('one.example');
+    await addJob(db, job('scan', { state: 'paused', snapshotId: 's1' }), [{ status: 'planned' }]);
     const exporting = await tryHold('snapshot:s1', 'shared');
     if (exporting === null) throw new Error('lock taken');
 
@@ -193,43 +198,127 @@ describe('Delete all history (SRS F13, DESIGN §7.2)', () => {
     );
     await expect.poll(() => progress.some((step) => step.waiting)).toBe(true);
     expect(await db.get('snapshots', 's1')).toBeDefined();
+    // No window can resume it while the delete waits.
+    expect(await getJob(db, 'scan')).toMatchObject({
+      state: 'cancelled',
+      stateReason: 'data-deleted',
+    });
 
     exporting.release();
     await deleting;
     expect(await db.count('snapshots')).toBe(0);
     expect(await db.count('stores')).toBe(0);
     expect(await db.count('productRecords')).toBe(0);
-    expect(await getJob(db, 'scan')).toMatchObject({
-      state: 'cancelled',
-      stateReason: 'data-deleted',
-    });
+    expect(await getJob(db, 'scan')).toBeNull();
+    expect(await countJobItems(db, 'scan')).toBe(0);
     expect(progress.at(-1)).toEqual({ waiting: false, done: 1, total: 1 });
   });
 
-  it('[D46] leaves other jobs as they are: finished ones, and those of other data', async () => {
+  it('[F13] the saved stores’ jobs go with them, but not one running, newer, or of a site not saved', async () => {
     await seedSnapshot('s1', 0, 1);
-    const job = (id: string, fields: object) => ({
-      ...newJob({
-        id,
-        type: 'catalog',
-        storeKey: 'one.example',
-        scope: {},
-        settings: clampSettings({}),
-        extensionVersion: '0.0.1',
-        unit: 'pages',
-        now: 0,
-      }),
-      ...fields,
-    });
     await addJob(db, job('waiting', { state: 'queued', snapshotId: 's1' }));
     await addJob(db, job('done', { state: 'completed', snapshotId: 's1' }));
-    await addJob(db, job('other', { state: 'paused', snapshotId: 's2' }));
-    await addJob(db, job('no-data', { state: 'paused' }));
+    await addJob(db, job('page', { state: 'paused', type: 'page-images' }));
+    await addJob(db, job('running', { state: 'running' }));
+    await addJob(db, job('newer', { state: 'paused', createdAt: 6 }));
+    await addJob(db, job('elsewhere', { state: 'paused', storeKey: 'site.example' }));
     await deleteAllHistory(db, () => 5);
-    const states = await Promise.all(
-      ['waiting', 'done', 'other', 'no-data'].map(async (id) => (await getJob(db, id))?.state),
+    expect((await db.getAll('jobs')).map(({ id, state }) => [id, state])).toEqual([
+      ['elsewhere', 'paused'],
+      ['newer', 'paused'],
+      ['running', 'running'],
+    ]);
+  });
+});
+
+describe('Deleting one store or some of its loads (SRS F13)', () => {
+  it('[F13] [F13-acceptance] one store goes with every record of it; another keeps the products they share', async () => {
+    await seedSnapshot('one', 0, 700, 20);
+    await db.put('snapshots', {
+      ...catalogSnapshot('visit', { pinned: 0 }),
+      kind: 'profile',
+      lastSeenAt: 1,
+      profile: {},
+    } as unknown as SnapshotRow);
+    await seedSnapshot('two', 690, 20);
+    await db.put('snapshots', catalogSnapshot('two', { storeKey: 'two.example' }));
+    await store('one.example');
+    await store('two.example');
+    await addJob(db, job('done', { state: 'completed', snapshotId: 'one' }), [{ status: 'done' }]);
+    await addJob(db, job('two-done', { state: 'completed', storeKey: 'two.example' }));
+    const logged = (id: string, storeDomain?: string) =>
+      addDiagnostic(db, {
+        id,
+        time: 1,
+        area: 'store',
+        code: 'profile.save-failed',
+        ...(storeDomain === undefined ? {} : { storeDomain }),
+      });
+    await logged('one', 'one.example');
+    await logged('two', 'two.example');
+    await logged('none');
+
+    const progress: DeleteProgress[] = [];
+    await deleteStoreHistory(
+      db,
+      'one.example',
+      () => 5,
+      (step) => progress.push(step),
     );
-    expect(states).toEqual(['cancelled', 'completed', 'paused', 'paused']);
+    expect(progress).toEqual([
+      { waiting: false, done: 1, total: 2 },
+      { waiting: false, done: 2, total: 2 },
+    ]);
+    expect(await db.getAllKeys('stores')).toEqual(['two.example']);
+    expect(await db.getAllKeys('snapshots')).toEqual(['two']);
+    expect(await db.count('snapshotProducts')).toBe(20);
+    expect(await db.count('productRecords')).toBe(20);
+    expect(await db.count('memberships')).toBe(0);
+    expect((await db.getAll('collections')).map((row) => row.snapshotId)).toEqual(['two']);
+    expect(await db.getAllKeys('jobs')).toEqual(['two-done']);
+    expect(await db.count('jobItems')).toBe(0);
+    expect((await listDiagnostics(db)).map(({ id }) => id).sort()).toEqual(['none', 'two']);
+  });
+
+  it('[F13] a store saved again while its delete waited stays in the list', async () => {
+    await seedSnapshot('s1', 0, 1);
+    await store('one.example');
+    const reading = await tryHold('snapshot:s1', 'shared');
+    if (reading === null) throw new Error('lock taken');
+    let waits = false;
+    const deleting = deleteStoreHistory(
+      db,
+      'one.example',
+      () => 5,
+      ({ waiting }) => {
+        waits ||= waiting;
+      },
+    );
+    await expect.poll(() => waits).toBe(true);
+    await db.put('snapshots', catalogSnapshot('later'));
+    reading.release();
+    await deleting;
+    expect(await db.getAllKeys('snapshots')).toEqual(['later']);
+    expect(await db.getAllKeys('stores')).toEqual(['one.example']);
+  });
+
+  it('[F13] [D46] some loads: the store and its finished jobs stay, waiting ones on them end', async () => {
+    await seedSnapshot('old', 0, 10);
+    await seedSnapshot('new', 5, 10);
+    await store('one.example');
+    await addJob(db, job('load', { state: 'completed', snapshotId: 'old' }));
+    await addJob(db, job('enrich', { state: 'paused', snapshotId: 'old', type: 'enrich' }));
+    await addJob(db, job('other', { state: 'paused', snapshotId: 'new' }));
+    await deleteLoads(db, [{ id: 'old', storeKey: 'one.example' }], () => 5);
+    expect(await db.getAllKeys('snapshots')).toEqual(['new']);
+    expect(await db.count('productRecords')).toBe(10);
+    expect(await db.count('stores')).toBe(1);
+    expect(await getJob(db, 'load')).toMatchObject({ state: 'completed' });
+    expect(await getJob(db, 'enrich')).toMatchObject({
+      state: 'cancelled',
+      stateReason: 'data-deleted',
+    });
+    expect(await getJob(db, 'other')).toMatchObject({ state: 'paused' });
   });
 });
 

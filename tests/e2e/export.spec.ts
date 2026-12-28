@@ -3,7 +3,16 @@
 import { expect } from '@playwright/test';
 import { parse } from 'csv-parse/sync';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, noteNames, openTab, savedFiles, test, unique } from './page-fixture';
+import {
+  clickIcon,
+  heading,
+  noteNames,
+  openTab,
+  savedFiles,
+  test,
+  unique,
+  showSection,
+} from './page-fixture';
 import { FIXTURE_COLLECTIONS, FIXTURE_PRODUCTS, STORES } from './server';
 
 const E = STRINGS.export;
@@ -20,6 +29,7 @@ test('[F8] exports the products shown, in their order, as a CSV with its report,
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
 
@@ -77,6 +87,7 @@ test('[F8] [F6] a loaded collection exports on its own, in its own order', async
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   const collections = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await showSection(panel, 'collections');
   await collections.getByRole('button', { name: STRINGS.collections.load }).click();
   await collections.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
   await expect(collections.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
@@ -110,6 +121,7 @@ test('[F6] [F8] the collection list exports as a CSV and as JSON, with the produ
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   const section = panel.getByRole('region', { name: STRINGS.collections.heading });
+  await showSection(panel, 'collections');
   await section.getByRole('button', { name: STRINGS.collections.load }).click();
   await section.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
   await expect(section.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
@@ -161,6 +173,7 @@ test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save a
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
 
@@ -225,6 +238,7 @@ test('[F6] [F8] the Shopify CSV’s "Collection" column: it needs to know what e
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
 
@@ -243,7 +257,9 @@ test('[F6] [F8] the Shopify CSV’s "Collection" column: it needs to know what e
 
   // Read in the collections' own section; the open dialog follows.
   const section = panel.getByRole('region', { name: C.heading });
+  await showSection(panel, 'collections');
   await section.getByRole('button', { name: C.membership }).click();
+  await showSection(panel, 'products');
   await expect(dialog.getByText(E.shopify.needsRun)).toHaveCount(0);
   await expect(dialog.getByText(E.shopify.placedReplaces)).toBeVisible();
   await expect(dialog.getByText(E.shopify.collections)).toHaveCount(0);

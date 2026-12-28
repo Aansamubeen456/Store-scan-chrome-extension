@@ -45,6 +45,10 @@ export interface ConvertedProduct {
 
 const DECIMAL = /^-?\d+(\.\d+)?$/;
 
+/** An exact decimal string, as money is kept (§6). */
+export const isDecimal = (value: unknown): value is string =>
+  typeof value === 'string' && DECIMAL.test(value);
+
 /** How `.js` integer prices are written (§6.2): two decimals, or none for a zero-decimal currency. */
 export type PriceStyle = 'two-decimals' | 'whole';
 
@@ -113,7 +117,7 @@ export class Reader {
   /** Money stays the exact decimal string (§6); `null` (no compare-at price) is simply absent. */
   money(value: unknown): string | undefined {
     if (value === undefined || value === null) return undefined;
-    if (typeof value === 'string' && DECIMAL.test(value)) return value;
+    if (isDecimal(value)) return value;
     this.warn('price-not-decimal');
     return undefined;
   }

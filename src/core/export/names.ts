@@ -2,9 +2,9 @@
 // the store, the scope, the currency and the local time, in characters every system accepts.
 
 /** Minutes east of UTC at that moment, where this computer is. */
-const offsetAt = (at: number): number => -new Date(at).getTimezoneOffset();
+export const offsetAt = (at: number): number => -new Date(at).getTimezoneOffset();
 
-const localIso = (at: number, offset: number): string =>
+export const localIso = (at: number, offset: number): string =>
   new Date(at + offset * 60_000).toISOString();
 
 /** Local time as `2026-12-22 14:30`. */
@@ -33,6 +33,12 @@ export function namePart(text: string, max = 80): string {
   return plain === '' ? 'store' : plain;
 }
 
+/** The history backup, under Chrome's Downloads folder (F13): it is of every store, so it names none. */
+export function backupName(at: number, offset: number = offsetAt(at)): string {
+  const time = localIso(at, offset);
+  return `StoreScan/store-scan-history_${time.slice(0, 10)}-${time.slice(11, 16).replace(':', '')}.zip`;
+}
+
 export interface ExportNaming {
   /** The storefront's host. */
   host: string;
@@ -42,7 +48,9 @@ export interface ExportNaming {
   currency?: string | null;
   /** When the export started. */
   at: number;
-  extension: 'csv' | 'json';
+  extension: 'csv' | 'json' | 'zip';
+  /** Letters kept of the host and of the scope: fewer where long paths go into the folder (F11). */
+  max?: { host: number; scope: number };
 }
 
 export interface ExportNames {
@@ -67,8 +75,8 @@ export function exportNames(input: ExportNaming, offset: number = offsetAt(input
   const time = localIso(input.at, offset);
   const day = time.slice(0, 10);
   const clock = time.slice(11, 16).replace(':', '');
-  const host = namePart(input.host);
-  const scope = namePart(input.scope);
+  const host = namePart(input.host, input.max?.host);
+  const scope = namePart(input.scope, input.max?.scope);
   const { currency } = input;
   const known = typeof currency === 'string' && /^[A-Z]{3}$/.test(currency);
   const prices = currency === undefined ? '' : `_${known ? currency : 'currency-unconfirmed'}`;

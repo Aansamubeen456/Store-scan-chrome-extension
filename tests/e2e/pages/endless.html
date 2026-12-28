@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- A page that loads its pictures as one scrolls, more of them each time (SRS F10 "Auto-scroll"). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Endless shelf</title>
+    <style>
+      html {
+        scroll-behavior: smooth;
+      }
+      img {
+        display: block;
+        width: 150px;
+        height: 400px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Endless shelf</h1>
+    <main></main>
+    <footer>The end</footer>
+    <script>
+      globalThis.clicks = 0;
+      document.addEventListener('click', () => (globalThis.clicks += 1), true);
+      const most = Number(new URL(location.href).searchParams.get('most') ?? 12);
+      const shelf = document.querySelector('main');
+      const letters = 'abcdefghijklmnopqrstuvwxyz';
+      let made = 0;
+      function more() {
+        for (let n = 0; n < 4 && made < most; n += 1, made += 1) {
+          const image = document.createElement('img');
+          image.alt = `Picture ${made + 1}`;
+          image.src = `/pic/150x400-shelf-${letters[Math.floor(made / 26)]}${letters[made % 26]}.png`;
+          shelf.append(image);
+        }
+      }
+      more();
+      new IntersectionObserver((seen) => {
+        if (seen.some(({ isIntersecting }) => isIntersecting)) setTimeout(more, 100);
+      }).observe(document.querySelector('footer'));
+      addEventListener('scroll', () => {
+        if (scrollY + innerHeight > document.documentElement.scrollHeight - 200) more();
+      });
+    </script>
+  </body>
+</html>

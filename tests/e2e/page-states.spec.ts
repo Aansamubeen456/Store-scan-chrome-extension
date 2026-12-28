@@ -15,6 +15,7 @@ test('[F1] [D35] a page shows "click the icon" until the icon is clicked, then w
 
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByText(STRINGS.signalsFound).click();
   await expect(panel.getByText(STRINGS.shopifyShop('fixture-store.myshopify.com'))).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['store-object'])).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['cdn-files'])).toBeVisible();
@@ -35,6 +36,7 @@ test('[D14] [F2-acceptance] a booby-trapped window.Shopify runs none of its gett
   // text runs no page code, so that signal is found. (This host's /meta.json answers as an online
   // store does, so the store check calls it one.)
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await panel.getByText(STRINGS.signalsFound).click();
   await expect(panel.getByText(STRINGS.signal['consent-api'])).toBeVisible();
   await expect(panel.getByText(STRINGS.signal['myshopify-address'])).toBeVisible();
   await expect(panel.getByText(STRINGS.shopifyShop('').trim(), { exact: false })).toHaveCount(0);
@@ -55,16 +57,21 @@ const SPECIAL_CASES = [
   {
     name: 'a site that is not Shopify (S2)',
     path: '/plain.html',
-    shows: [STRINGS.notShopify, STRINGS.signalsChecked, STRINGS.topFrameOnly],
+    shows: [STRINGS.notShopify, STRINGS.signalsChecked],
+    unfolds: STRINGS.topFrameOnly,
   },
 ] as const;
 
-for (const { name, path, shows } of SPECIAL_CASES) {
+for (const { name, path, shows, ...more } of SPECIAL_CASES) {
   test(`[F2] ${name} gets its own view`, async ({ context, extensionId, panel, server }) => {
     const url = unique(server.url(SHOP, path));
     await openTab(context, url);
     await clickIcon(context, extensionId, url);
     for (const text of shows) await expect(panel.getByText(text, { exact: true })).toBeVisible();
+    if (!('unfolds' in more)) return;
+    await expect(panel.getByText(more.unfolds)).toBeHidden();
+    await panel.getByText(STRINGS.signalsChecked).click();
+    await expect(panel.getByText(more.unfolds)).toBeVisible();
   });
 }
 

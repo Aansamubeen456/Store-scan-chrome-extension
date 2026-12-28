@@ -1,100 +1,138 @@
-// History controls (SRS F13, F14 "Keep a history of stores I open"): the setting, how many stores
-// are saved, and deleting all history. Export, import and deleting one store come with the History
-// screen (M6).
-import { useCallback, useEffect, useState } from 'react';
+// History (SRS F13, F14): whether visits are kept, the space the saved data takes, the saved stores,
+// the number of product lists kept of each, a backup of it all and history from one, and deleting one
+// store or everything.
+import { useState, type Ref } from 'react';
 import { deleteAllHistory } from '../../app/history';
-import { followSettings, readSettings, writeSetting } from '../../app/settings';
-import type { StoreScanDb } from '../../db/open';
-import { countStores } from '../../db/profiles';
+import { writeSetting } from '../../app/settings';
+import { isSpaceLow } from '../../core/history/kept';
+import type { SavedHistory } from '../../db/saved';
 import { STRINGS } from '../../shared/strings';
+import { useBackup } from '../backup';
+import { useDeletion, useSavedHistory, type HistoryTools, type ShownHistory } from '../history';
+import { useSetting } from '../settings';
+import { BackupBlock } from './BackupBlock';
+import { ConfirmDelete } from './ConfirmDelete';
+import { DeletionNote } from './DeletionNote';
+import { SavedStores } from './SavedStores';
+import { SettingNumber } from './SettingSelect';
 
-export function HistoryView({ db }: { db: StoreScanDb }) {
-  const [keep, setKeep] = useState<boolean | null>(null);
-  const [count, setCount] = useState<number | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+const H = STRINGS.history;
 
-  useEffect(() => {
-    let live = true;
-    void readSettings().then((settings) => {
-      if (live) setKeep(settings.keepHistory);
-    });
-    const stop = followSettings((settings) => setKeep(settings.keepHistory));
-    return () => {
-      live = false;
-      stop();
-    };
-  }, []);
-
-  const refreshCount = useCallback(() => {
-    countStores(db).then(setCount, () => setCount(null));
-  }, [db]);
-
-  const deleteAll = (): void => {
-    setConfirming(false);
-    setNote(STRINGS.history.deleting);
-    deleteAllHistory(db, Date.now, ({ waiting }) =>
-      setNote(waiting ? STRINGS.history.waiting : STRINGS.history.deleting),
-    ).then(
-      () => {
-        setCount(0);
-        setNote(STRINGS.history.deleted);
-      },
-      () => setNote(STRINGS.history.failed),
-    );
-  };
-
+function SpaceLines({ history, sizes, space }: ShownHistory & { history: SavedHistory }) {
   return (
-    <details
-      className="history"
-      onToggle={(event) => {
-        if (event.currentTarget.open) refreshCount();
-      }}
-    >
-      <summary>{STRINGS.history.heading}</summary>
-      <label className="history__keep">
+    <>
+      {history.stores.length === 0 || sizes === null ? null : (
+        <p>{sizes === 'counting' ? H.counting : H.used(sizes.total)}</p>
+      )}
+      {space === null ? null : isSpaceLow(space) ? (
+        <p className="notice">{H.low(space.free)}</p>
+      ) : (
+        <p className="panel__muted">{H.free(space.free)}</p>
+      )}
+    </>
+  );
+}
+
+/** Whether visits are kept: shown at once, put back if it couldn't be stored. */
+export function KeepHistory() {
+  const saved = useSetting('keepHistory');
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [known, setKnown] = useState(saved);
+  if (known !== saved) {
+    setKnown(saved);
+    setWanted(null);
+  }
+  const keep = wanted ?? saved;
+  return (
+    <>
+      <label className="settings__check">
         <input
           type="checkbox"
           checked={keep ?? false}
           disabled={keep === null}
           onChange={(event) => {
-            // Shown at once; put back if the setting couldn't be stored.
             const next = event.currentTarget.checked;
-            setNote(null);
-            setKeep(next);
+            setFailed(false);
+            setWanted(next);
             writeSetting('keepHistory', next).catch(() => {
-              setKeep(!next);
-              setNote(STRINGS.history.failed);
+              setWanted(null);
+              setFailed(true);
             });
           }}
         />{' '}
-        {STRINGS.history.keep}
+        {H.keep}
       </label>
-      {keep === false ? <p className="panel__muted">{STRINGS.history.off}</p> : null}
-      {count === null ? null : <p>{STRINGS.history.count(count)}</p>}
-      {confirming ? (
-        <div role="group" aria-label={STRINGS.history.delete}>
-          <p>{STRINGS.history.confirm}</p>
-          <button type="button" onClick={deleteAll}>
-            {STRINGS.history.confirmDelete}
-          </button>{' '}
-          <button type="button" onClick={() => setConfirming(false)}>
-            {STRINGS.history.cancel}
-          </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => {
-            setNote(null);
-            setConfirming(true);
-          }}
-        >
-          {STRINGS.history.delete}
-        </button>
+      {failed ? <p role="status">{H.failed}</p> : null}
+      {keep === false ? <p className="panel__muted">{H.off}</p> : null}
+    </>
+  );
+}
+
+export function KeepLoads() {
+  const keep = useSetting('snapshotsPerStore');
+  if (keep === null) return null;
+  return (
+    <SettingNumber
+      label={H.keepLoads}
+      value={keep}
+      min={1}
+      max={20}
+      empty={{ value: 5 }}
+      hint={H.keepLoadsHint}
+      onPick={(next) => writeSetting('snapshotsPerStore', next)}
+    />
+  );
+}
+
+export function HistoryView({
+  tools,
+  ref,
+}: {
+  tools: HistoryTools;
+  /** Settings opens it (F14). */
+  ref?: Ref<HTMLDetailsElement>;
+}) {
+  const [open, setOpen] = useState(false);
+  const { history, sizes, space } = useSavedHistory(tools, open);
+  const deletion = useDeletion(tools);
+  const backup = useBackup(tools);
+
+  return (
+    <details
+      ref={ref}
+      className="history card fold"
+      onToggle={(event) => {
+        if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>{H.heading}</summary>
+      <KeepHistory />
+      {history === null ? null : (
+        <>
+          <p>{H.count(history.stores.filter(({ listed }) => listed).length)}</p>
+          <SpaceLines history={history} sizes={sizes} space={space} />
+          <SavedStores
+            tools={tools}
+            history={history}
+            sizes={sizes === 'counting' ? null : sizes}
+            deletion={deletion}
+          />
+          <KeepLoads />
+        </>
       )}
-      {note === null ? null : <p role="status">{note}</p>}
-      <p className="panel__muted">{STRINGS.history.uninstall}</p>
+      <BackupBlock backup={backup} />
+      <ConfirmDelete
+        label={H.delete}
+        question={<p>{H.confirm}</p>}
+        disabled={deletion.busy || backup.importing}
+        onAsk={deletion.clear}
+        onConfirm={() =>
+          deletion.run((onProgress) => deleteAllHistory(tools.db, Date.now, onProgress), H.deleted)
+        }
+      />
+      <DeletionNote note={deletion.note} />
+      <p className="panel__muted">{H.uninstall}</p>
     </details>
   );
 }

@@ -749,6 +749,7 @@ for (const site of CHOSEN) {
       panel.on('console', onConsole);
 
       // 1. The reference: an ordinary load from products.json.
+      await panel.getByRole('tab', { name: STRINGS.sections.names.products }).click();
       await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
       const reference = await settled(null, 120_000);
       const referenceLoad = await readLoad(reference?.id ?? '');

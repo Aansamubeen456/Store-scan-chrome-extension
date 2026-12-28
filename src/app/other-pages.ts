@@ -101,7 +101,10 @@ const STOPS: ReadonlySet<MissedReason> = new Set([
   'access-ended',
 ]);
 
-function reasonFor(outcome: Exclude<Outcome, { kind: 'cancelled' }>): MissedReason {
+/** Why a page asked for wasn't read, in the words the panel has for it. */
+export function missedReason(
+  outcome: Exclude<Outcome, { kind: 'cancelled' }>,
+): Exclude<MissedReason, 'no-link'> {
   switch (outcome.kind) {
     case 'redirected':
     case 'password':
@@ -165,7 +168,7 @@ export function otherPages(
       const outcome = await ask(url, 'xml');
       if (outcome.kind === 'cancelled') return 'cancelled';
       if (outcome.kind === 'xml') return deps.parseSitemap(outcome.text) ?? 'no-link';
-      const why = reasonFor(outcome);
+      const why = missedReason(outcome);
       return STOPS.has(why) ? why : 'no-link';
     };
     let sitemap = await read(sitemapIndexUrl(origin));
@@ -185,7 +188,7 @@ export function otherPages(
     const url = new URL(path, origin).href;
     const outcome = await ask(url, 'html');
     if (outcome.kind === 'cancelled') return null;
-    if (outcome.kind !== 'html') return { kind: 'missed', on, path, why: reasonFor(outcome) };
+    if (outcome.kind !== 'html') return { kind: 'missed', on, path, why: missedReason(outcome) };
     const raw = readAppSignals(
       { ...asked, ...APP_PROBE_LIMITS },
       { document: deps.parsePage(outcome.text, url), url },

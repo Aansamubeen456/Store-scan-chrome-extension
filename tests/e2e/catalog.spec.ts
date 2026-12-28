@@ -3,7 +3,7 @@
 // cookies or referrer (P9), the job listed and the report shown.
 import { expect, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique } from './page-fixture';
+import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
@@ -26,6 +26,7 @@ test('[F5] [D20] loads every product, labels the currency, and sends no cookies'
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
   const before = server.seen.length;
 
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   const total = FIXTURE_PRODUCTS.length;
   await expect(panel.getByText(STRINGS.catalog.count(total, total))).toBeVisible();
@@ -65,6 +66,7 @@ test('[F5] [D37] a page cut off by Pause was sent without cookies or referrer; R
   const before = server.seen.length;
   // The server has the page's request, headers and all, but holds its answer.
   const release = server.hold(STORES.online, '/products.json');
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect
     .poll(() => server.seen.slice(before).some((seen) => seen.path === '/products.json'))
@@ -150,6 +152,7 @@ test('[F5] a complete load whose count isn’t the store’s own says why', asyn
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await expect(panel.getByText(STRINGS.catalog.count(229, 331))).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.countDiffers)).toBeVisible();
@@ -168,6 +171,7 @@ async function emptyList(
   });
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
   await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
   await expect(panel.getByText(STRINGS.catalog.emptyButReported(HIDDEN_COUNT))).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.fallback.why)).toBeVisible();

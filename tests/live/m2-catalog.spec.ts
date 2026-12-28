@@ -461,6 +461,7 @@ for (const site of CHOSEN) {
       panel.on('console', onConsole);
 
       const startedAt = Date.now();
+      await panel.getByRole('tab', { name: STRINGS.sections.names.products }).click();
       await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
       let job = await expect
         .poll(() => jobOf(storeKey), { timeout: 15_000 })

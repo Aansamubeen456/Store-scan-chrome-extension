@@ -10,23 +10,26 @@ import { STRINGS } from '../shared/strings';
 
 export function Welcome() {
   return (
-    <main className="welcome">
-      <h1>{STRINGS.welcomeTitle}</h1>
-      <section aria-labelledby="notice">
+    <main className="welcome stack">
+      <div className="welcome__top">
+        <img src="/icons/48.png" alt="" crossOrigin="anonymous" referrerPolicy="no-referrer" />
+        <h1>{STRINGS.welcomeTitle}</h1>
+      </div>
+      <section className="card" aria-labelledby="notice">
         <h2 id="notice">{STRINGS.welcomeNoticeTitle}</h2>
         <p>{STRINGS.welcomeNotice}</p>
         <p>{STRINGS.welcomePrivacy}</p>
       </section>
-      <section aria-labelledby="how">
+      <section className="card" aria-labelledby="how">
         <h2 id="how">{STRINGS.welcomeHowTitle}</h2>
-        <ol>
+        <ol className="welcome__steps">
           {STRINGS.welcomeSteps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
       </section>
       {UPDATE_SOURCE === null ? null : (
-        <section aria-labelledby="updates">
+        <section className="card" aria-labelledby="updates">
           <h2 id="updates">{STRINGS.appList.question}</h2>
           <UpdatesChoice host={UPDATE_SOURCE.host} />
           <p className="panel__muted">{STRINGS.appList.later}</p>

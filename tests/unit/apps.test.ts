@@ -242,7 +242,7 @@ describe('our app list', () => {
     expect(readFingerprintList(reading.list)).toEqual(reading);
   });
 
-  it('[F15] only an App Store link is kept; a category this version doesn’t know is "other"', () => {
+  it('[F15] [F15-acceptance] only an App Store link is kept; a category this version doesn’t know is "other"', () => {
     for (const url of [
       'https://evil.example/app',
       'http://apps.shopify.com/app',

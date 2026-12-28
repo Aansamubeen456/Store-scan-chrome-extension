@@ -34,7 +34,7 @@ for a new key or a new place.
 3. **Switch Pages on**, once the branch is on GitHub: Settings → Pages → Deploy from a branch →
    `app-list`, `/ (root)`. Not `main`: that would put the code and documents on the site.
 
-4. **Build Store Scan again** and press "Check now" under "App list". Its own list has the same
+4. **Build Store Scan again** and press "Check now" in Settings, under "App list". Its own list has the same
    version, so the answer is "this is the newest list": the address works. A first real update, with
    the signature checked, needs a list one version higher.
 
@@ -65,7 +65,7 @@ On another computer, `git worktree add app-list app-list` brings the folder back
    ```powershell
    git -C app-list push -u origin app-list
    ```
-4. In Store Scan, open "App list", allow updates and press "Check now". Pages can take a few minutes
+4. In Store Scan, open Settings and "App list", allow updates and press "Check now". Pages can take a few minutes
    to show a new file. Do this before building Store Scan again: a new build already holds the new
    list, so there would be nothing to update.
 

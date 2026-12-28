@@ -10,6 +10,7 @@ import {
 } from '../core/settings/schema';
 import {
   followStoredSettings,
+  forgetStoredSettings,
   readStoredSettings,
   readStoredSettingsVersion,
   writeStoredSetting,
@@ -27,6 +28,10 @@ export async function writeSetting<K extends SettingKey>(
 ): Promise<void> {
   await writeStoredSetting(key, clampSetting(key, value), SETTINGS_SCHEMA_VERSION);
 }
+
+/** "Reset to defaults" (F14): what was stored goes, so a later default applies too. */
+export const resetSettings = (keys: readonly SettingKey[]): Promise<void> =>
+  forgetStoredSettings(keys);
 
 export function followSettings(onChange: (settings: Settings) => void): () => void {
   return followStoredSettings(() => void readSettings().then(onChange));

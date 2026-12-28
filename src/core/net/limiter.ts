@@ -197,6 +197,7 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
       case 'html':
       case 'xml':
       case 'image':
+      case 'image-file':
       case 'not-available':
         limiter.succeeded();
         return answer;

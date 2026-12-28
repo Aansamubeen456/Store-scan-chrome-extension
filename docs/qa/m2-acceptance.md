@@ -57,9 +57,9 @@ Run on 2026-12-23 against made-up stores: 402 unit, 223 browser and 72 end-to-en
 
 | # | Do | Expect | Result |
 | --- | --- | --- | --- |
-| 3 | Open the Dawn store, click the Store Scan icon, then "Load all products". | "N of N", "Complete: every page was read." and a confirmed currency. | Not run |
-| 4 | Under Collections, choose "Read which products each collection holds". **While it runs, close the side panel** with Chrome's own button, then click the icon again. Press "Resume". | The job says "Paused" and "The panel was closed." as soon as the panel is back. After Resume: "Finished", and every collection's products were read. If it finished before you could close the panel, run it again. | Not run |
-| 5 | In the product list, sort by "Most variants" and tick three products: **one with several variants, one with a single variant, and one with more pictures than variants.** | "3 products selected." | Not run |
+| 3 | Open the Dawn store, click the Store Scan icon, open the "Products" tab, then "Load all products". | "N of N", "Complete: every page was read." and a confirmed currency. | Not run |
+| 4 | In the "Collections" tab, choose "Read which products each collection holds". **While it runs, close the side panel** with Chrome's own button, then click the icon again. Press "Resume". | The job says "Paused" and "The panel was closed." as soon as the panel is back. After Resume: "Finished", and every collection's products were read. If it finished before you could close the panel, run it again. | Not run |
+| 5 | Back in the "Products" tab, sort by "Most variants" and tick three products: **one with several variants, one with a single variant, and one with more pictures than variants.** | "3 products selected." | Not run |
 | 6 | Choose "Add barcodes and weights to the 3 selected products". | It says 3 requests first, and finishes. | Not run |
 | 7 | "Export…" → "Selected products (3)" → "Shopify import CSV". Set older names, Draft, and "Most specific" for the collection. Type the development store's currency. Read the notes, then "Export". | The notes name the collection rule and compare the two currencies. The job ends "Finished" with two saved files. If it says "The import check found…", copy its words into the Record and choose other products. | Not run |
 | 8 | Open the report in `Downloads\StoreScan\theme-dawn-demo.myshopify.com\`. | 3 products written, "No errors found.", every note the dialog showed, and "Collection of each product" with the names used. | Not run |

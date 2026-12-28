@@ -39,4 +39,26 @@ describe('click access', () => {
     expect(access.watches(2)).toBe(true);
     expect(access.watches(1)).toBe(false);
   });
+
+  it('[D56] [D57] lasting access to the site, given or taken away, counts too', async () => {
+    let lasting = false;
+    const access = new ClickAccess(() => Promise.resolve(lasting));
+    const changed = vi.fn();
+    access.readable(1, STORE);
+    await access.lost(1);
+    access.follow(changed);
+    access.given('https://elsewhere.example');
+    expect(changed).not.toHaveBeenCalled();
+    lasting = true;
+    access.given(STORE);
+    expect(access.hasEnded(STORE)).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    // Taken away with no tab on the store: ended again. A tab on it has its own click.
+    lasting = false;
+    await access.takenAway(STORE);
+    expect(access.hasEnded(STORE)).toBe(true);
+    access.readable(2, STORE);
+    await access.takenAway(STORE);
+    expect(access.hasEnded(STORE)).toBe(false);
+  });
 });

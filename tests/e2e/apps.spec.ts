@@ -14,6 +14,7 @@ import {
   stored,
   test,
   unique,
+  showSection,
 } from './page-fixture';
 import { isAppPage, STORES } from './server';
 
@@ -22,7 +23,7 @@ const WORDS = STRINGS.apps;
 const section = (panel: Page) => panel.getByRole('region', { name: WORDS.heading });
 /** The line of one app: its name, maker, category, confidence and evidence. */
 const app = (panel: Page, name: string) =>
-  section(panel).locator('.apps__app').filter({ hasText: name });
+  section(panel).locator('.apps__app, .apps__unknown').filter({ hasText: name });
 
 test('[F4] [D81] a store’s apps with their evidence, a late one at the second look, and nothing sent', async ({
   context,
@@ -39,12 +40,18 @@ test('[F4] [D81] a store’s apps with their evidence, a late one at the second 
   const store = await openTab(context, url);
   store.on('pageerror', (error) => errors.push(error));
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
 
   await expect(section(panel)).toContainText(WORDS.onlyStorefront);
   await expect(section(panel)).toContainText(WORDS.count(3, 0));
   const klaviyo = app(panel, 'Klaviyo');
   await expect(klaviyo).toContainText(WORDS.confidence.high);
+  // Why we say so is one press away (DESIGN §12.5).
+  const address = klaviyo.getByText('static.klaviyo.com/onsite/js/AbC123/klaviyo.js');
+  await expect(address).toBeHidden();
+  await klaviyo.getByText(WORDS.why(2)).press('Enter');
+  await expect(address).toBeVisible();
   await expect(klaviyo).toContainText(
     `${WORDS.evidence.address}: static.klaviyo.com/onsite/js/AbC123/klaviyo.js`,
   );
@@ -99,6 +106,7 @@ test('[F4] [F4-acceptance] [D83] [R216] the store’s other pages: only on a pre
     document.cookie = 'cart=shopper-cart; path=/';
   });
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
 
   // Nothing is asked for until the user does.
   await expect(section(panel)).toContainText(WORDS.count(3, 0));
@@ -164,6 +172,7 @@ test('[F4] [F13] what a visit found goes into history with its profile, page by 
   const url = unique(server.url(STORES.apps, '/apps.html'));
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
   await expect(section(panel)).toContainText(WORDS.count(3, 0));
   const snapshots = () => stored(panel, 'snapshots', null);
   const open = {
@@ -226,6 +235,7 @@ test('[F4] [D84] the "Unrecognised" list goes to a file that doesn’t name the 
   const url = unique(server.url(SHOP, '/apps.html'));
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
   await section(panel).getByText(WORDS.unrecognised(3)).click();
   await expect(section(panel)).toContainText(WORDS.exportHint);
   const save = section(panel).getByRole('button', { name: WORDS.export });
@@ -269,6 +279,7 @@ test('[F4] "Scan again" finds what the page added since, and another page starts
   const url = unique(server.url(SHOP, '/store.html'));
   const store = await openTab(context, url);
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
   await expect(section(panel)).toContainText(WORDS.count(0, 0));
   await store.evaluate(() => {
     document.querySelector('h1')?.setAttribute('data-oke-widget', '');
@@ -291,6 +302,7 @@ test('[F4] a headless store’s apps are labelled as limited', async ({
   const url = unique(server.url(STORES.hydrogen, '/headless.html'));
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
+  await showSection(panel, 'apps');
   await expect(heading(panel, STRINGS.storeHeadless.confirmed)).toBeVisible();
   await expect(section(panel)).toContainText(WORDS.headless);
   await expect(section(panel)).toContainText(WORDS.count(0, 0));

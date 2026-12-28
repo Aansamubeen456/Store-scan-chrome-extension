@@ -14,15 +14,18 @@ const ROWS: readonly Row[] = [
   'name',
   'domain',
   'myshopifyDomain',
+  'productCount',
+  'collectionCount',
   'country',
   'marketCountry',
   'baseCurrency',
   'viewingCurrency',
   'locale',
   'marketRoot',
-  'productCount',
-  'collectionCount',
 ];
+
+/** Long ones have a line to themselves; the others stand two by two. */
+const WIDE: readonly Row[] = ['name', 'domain', 'myshopifyDomain'];
 
 /** Shown as "unknown" when no source gave them; other rows are left out. */
 const ALWAYS_SHOWN: readonly Row[] = ['productCount', 'collectionCount'];
@@ -139,7 +142,7 @@ export function ProfileCard({
   headless?: boolean;
 }) {
   return (
-    <section className="profile" aria-label={STRINGS.profile.heading}>
+    <section className="profile card" aria-label={STRINGS.profile.heading}>
       <h3 className="profile__heading">
         {asOf === undefined ? STRINGS.profile.heading : STRINGS.profile.asOf(dateTimeOf(asOf))}
       </h3>
@@ -148,7 +151,10 @@ export function ProfileCard({
           const field = profile[row];
           if (field === undefined && !ALWAYS_SHOWN.includes(row)) return null;
           return (
-            <div className="profile__row" key={row}>
+            <div
+              className={WIDE.includes(row) ? 'profile__row profile__row--wide' : 'profile__row'}
+              key={row}
+            >
               <dt>{STRINGS.profile.label[row]}</dt>
               {field === undefined ? (
                 <dd title={STRINGS.profile.unknownTitle}>

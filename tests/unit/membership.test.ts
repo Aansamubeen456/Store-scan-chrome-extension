@@ -130,14 +130,14 @@ describe('the cost rule and the report (SRS F6 step 4, D77)', () => {
     expect(membershipRequestsLeft({ ...members(), at: 1, page: 9 }, all)).toBe(1 + 1);
   });
 
-  it('[D77] asks before going past 50 requests; the user’s Continue is the agreement', () => {
+  it('[D77] [F14] asks before going past the number allowed; the user’s Continue is the agreement', () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
       collectionId: String(i),
       handle: `c${i}`,
     }));
     const start = { ...members(), requests: 1, waitedMs: 400 };
-    expect(mustAskMembers(start, membershipRequestsLeft(start, many))).toBe(true);
-    expect(mustAskMembers(start, membershipRequestsLeft(start, all))).toBe(false);
+    expect(mustAskMembers(start, membershipRequestsLeft(start, many), 50)).toBe(true);
+    expect(mustAskMembers(start, membershipRequestsLeft(start, all), 50)).toBe(false);
     const ask = membershipAsk(start, many);
     expect(ask).toEqual({
       unit: 'collections',
@@ -150,9 +150,12 @@ describe('the cost rule and the report (SRS F6 step 4, D77)', () => {
     expect(askOf({ ...start, ask })).toEqual(ask);
     const agreed = approvedMembers({ ...start, ask });
     expect(agreed).toMatchObject({ approved: true, ask: null });
-    expect(mustAskMembers(agreed, 1000)).toBe(false);
+    expect(mustAskMembers(agreed, 1000, 50)).toBe(false);
     // Counts that were too low: still asked once the requests made go past 50.
-    expect(mustAskMembers({ ...members(), requests: 50 }, 0)).toBe(true);
+    expect(mustAskMembers({ ...members(), requests: 50 }, 0, 50)).toBe(true);
+    // The user's own number (F14).
+    expect(mustAskMembers({ ...members(), requests: 1 }, 2, 3)).toBe(false);
+    expect(mustAskMembers({ ...members(), requests: 1 }, 3, 3)).toBe(true);
   });
 
   it('[D77] the report counts what was read, not published, missing and not reached', () => {

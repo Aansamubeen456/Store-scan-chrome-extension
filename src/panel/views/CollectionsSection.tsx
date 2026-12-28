@@ -3,10 +3,11 @@
 // membership run, F6 step 4) for the product list's collection filter (F7). Shares the Products section's market choice, so a
 // list and its collections are read under the same prefix (P8). Store-supplied text is shown as
 // plain text only (F2).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { isReaderOff } from '../../app/catalog';
 import { isCollectionsExport } from '../../app/export';
 import type { StartResult } from '../../app/jobs';
+import { isCollectionImages } from '../../app/product-images';
 import { readSettings } from '../../app/settings';
 import type { CollectionRef } from '../../core/catalog/collections';
 import { listLines, membershipLines } from '../../core/catalog/lines';
@@ -21,9 +22,15 @@ import type {
 } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import type { CatalogTools } from '../catalog';
+import { sectionOfJob } from '../job-sections';
+import { useSetting } from '../settings';
+import { CompareBlock } from './CompareBlock';
 import { ExportBlock, type ExportBusy } from './ExportBlock';
-import { JobRow, timeOf } from './JobRow';
+import { ImagesBlock, type ImagesBusy } from './ImagesBlock';
+import { Icon } from './Icon';
+import { JobList, timeOf } from './JobRow';
 import { ListExportBlock } from './ListExportBlock';
+import { Note } from './Message';
 
 const JOBS_SHOWN = 5;
 /** Collections listed at once; the filter narrows the rest (§9). */
@@ -32,18 +39,12 @@ const COLLECTIONS_SHOWN = 100;
 /** Shopify's built-in "every product" collection; a store may also list its own under it (F6). */
 const ALL = 'all';
 
-const isCollectionJob = (job: JobRecord): boolean =>
-  job.type === 'collections-list' ||
-  job.type === 'collection' ||
-  job.type === 'membership' ||
-  isCollectionsExport(job);
-
 const isActive = (job: JobRecord): boolean => job.state === 'running' || job.state === 'queued';
 
 /** This store's collection jobs, lists and single-collection loads, followed through every window. */
 function useCollectionsData(tools: CatalogTools, storeKey: string) {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [list, setList] = useState<CollectionListSnapshotRow | null>(null);
+  const [lists, setLists] = useState<CollectionListSnapshotRow[]>([]);
   const [rows, setRows] = useState<CollectionRow[]>([]);
   const [loads, setLoads] = useState<CollectionSnapshotRow[]>([]);
 
@@ -52,17 +53,17 @@ function useCollectionsData(tools: CatalogTools, storeKey: string) {
       (all) =>
         setJobs(
           all
-            .filter(isCollectionJob)
+            .filter((job) => sectionOfJob(job) === 'collections')
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, JOBS_SHOWN),
         ),
       () => undefined,
     );
     void listSnapshotsOf(tools.db, storeKey)
-      .then(async (lists) => {
-        const newest = lists[0] ?? null;
-        setList(newest);
-        setRows(newest === null ? [] : await collectionsOf(tools.db, newest.id));
+      .then(async (all) => {
+        const [newest] = all;
+        setLists(all);
+        setRows(newest === undefined ? [] : await collectionsOf(tools.db, newest.id));
       })
       .catch(() => undefined);
     void collectionSnapshotsOf(tools.db, storeKey).then(setLoads, () => undefined);
@@ -73,7 +74,7 @@ function useCollectionsData(tools: CatalogTools, storeKey: string) {
     return tools.engine.follow(refresh);
   }, [tools, refresh]);
 
-  return { jobs, list, rows, loads };
+  return { jobs, lists, rows, loads };
 }
 
 const Lines = ({ lines }: { lines: readonly string[] }) =>
@@ -96,8 +97,12 @@ function LatestList({ list }: { list: CollectionListSnapshotRow }) {
     <div className="collections__latest">
       <h3 className="profile__subheading">{STRINGS.collections.latest}</h3>
       <p>{STRINGS.collections.count(list.report.received, list.report.reported)}</p>
-      <p>{status}</p>
-      <p className="panel__muted">{STRINGS.catalog.market(list.market)}</p>
+      <p className="state" data-tone={list.status === 'complete' ? 'good' : 'warn'}>
+        {status}
+      </p>
+      {list.market === '/' ? null : (
+        <p className="panel__muted">{STRINGS.catalog.market(list.market)}</p>
+      )}
       <Lines lines={listLines(list.report)} />
       {list.membership === undefined ? null : (
         <>
@@ -106,10 +111,16 @@ function LatestList({ list }: { list: CollectionListSnapshotRow }) {
         </>
       )}
       <p className="panel__muted">{STRINGS.collections.onlyListed}</p>
-      <p className="panel__muted">
-        {STRINGS.catalog.times(timeOf(list.startedAt), timeOf(list.finishedAt))}
-      </p>
-      <p className="panel__muted">{STRINGS.catalog.requestMode}</p>
+      <details className="more">
+        <summary>{STRINGS.collections.about}</summary>
+        {list.market === '/' ? (
+          <p className="panel__muted">{STRINGS.catalog.market(list.market)}</p>
+        ) : null}
+        <p className="panel__muted">
+          {STRINGS.catalog.times(timeOf(list.startedAt), timeOf(list.finishedAt))}
+        </p>
+        <p className="panel__muted">{STRINGS.catalog.requestMode}</p>
+      </details>
     </div>
   );
 }
@@ -126,6 +137,7 @@ function CollectionItem({
   row,
   load,
   exportBusy,
+  imagesBusy,
   disabled,
   onLoad,
 }: {
@@ -133,6 +145,7 @@ function CollectionItem({
   row: CollectionRow;
   load: CollectionSnapshotRow | undefined;
   exportBusy: ExportBusy;
+  imagesBusy: ImagesBusy;
   disabled: boolean;
   onLoad(): void;
 }) {
@@ -152,24 +165,35 @@ function CollectionItem({
         </p>
       ) : null}
       {load !== undefined ? <p>{loadedLine(load)}</p> : null}
-      <button
-        type="button"
-        disabled={disabled}
-        aria-label={STRINGS.collections.loadOne(name)}
-        onClick={onLoad}
-      >
-        {STRINGS.collections.loadOneShort}
-      </button>
-      {load !== undefined && load.report.received > 0 ? (
-        <ExportBlock
-          key={load.id}
-          label={STRINGS.export.openCollection(name)}
-          tools={tools}
-          snapshot={load}
-          choices={[{ kind: 'collection', count: load.report.received }]}
-          busy={exportBusy}
-        />
-      ) : null}
+      <div className="actions">
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={STRINGS.collections.loadOne(name)}
+          onClick={onLoad}
+        >
+          {STRINGS.collections.loadOneShort}
+        </button>
+        {load !== undefined && load.report.received > 0 ? (
+          <Fragment key={load.id}>
+            <ExportBlock
+              label={STRINGS.export.openCollection(name)}
+              tools={tools}
+              snapshot={load}
+              choices={[{ kind: 'collection', count: load.report.received }]}
+              busy={exportBusy}
+            />
+            <ImagesBlock
+              label={STRINGS.images.openCollection(name)}
+              tools={tools}
+              snapshot={load}
+              choices={[{ kind: 'collection', count: load.report.received }]}
+              busy={imagesBusy}
+              handle={record.handle}
+            />
+          </Fragment>
+        ) : null}
+      </div>
     </li>
   );
 }
@@ -195,15 +219,18 @@ export function CollectionsBlock({
   /** The store-reported collection count (F2), or null. */
   reported: number | null;
 }) {
-  const { jobs, list, rows, loads } = useCollectionsData(tools, storeKey);
+  const { jobs, lists, rows, loads } = useCollectionsData(tools, storeKey);
+  const list = lists[0] ?? null;
   const [query, setQuery] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const askAbove = useSetting('askBeforeRequests');
   const readerOff = isReaderOff('collections.json');
   const collectionReaderOff = isReaderOff('collection-products.json');
   const listBusy = jobs.some((job) => job.type === 'collections-list' && isActive(job));
   const collectionBusy = jobs.some((job) => job.type === 'collection' && isActive(job));
   const exporting = jobs.some((job) => isCollectionsExport(job) && isActive(job));
+  const savingImages = jobs.some((job) => isCollectionImages(job) && isActive(job));
   const membershipActive = jobs.some((job) => job.type === 'membership' && isActive(job));
   // A paused run counts too: Resume or Cancel it rather than start another.
   const membershipBusy =
@@ -217,6 +244,12 @@ export function CollectionsBlock({
     }
     return byHandle;
   }, [loads]);
+
+  // Lists with lists, and each collection's own loads with one another.
+  const comparable = useMemo(
+    () => [...lists, ...loads].sort((a, b) => b.finishedAt - a.finishedAt),
+    [lists, loads],
+  );
 
   const found = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -259,54 +292,55 @@ export function CollectionsBlock({
   };
 
   return (
-    <section className="collections" aria-label={STRINGS.collections.heading}>
-      <h2 className="panel__heading">{STRINGS.collections.heading}</h2>
-      {readerOff ? (
-        <p>{STRINGS.collections.readerOff}</p>
-      ) : (
-        <button type="button" disabled={listBusy || starting} onClick={loadList}>
-          {listBusy ? STRINGS.collections.loading : STRINGS.collections.load}
-        </button>
-      )}
-      {readerOff || collectionReaderOff ? null : (
-        <>
+    <section className="collections stack" aria-label={STRINGS.collections.heading}>
+      <div className="card">
+        <h2 className="panel__heading">{STRINGS.collections.heading}</h2>
+        {readerOff ? (
+          <p>{STRINGS.collections.readerOff}</p>
+        ) : (
           <button
             type="button"
-            className="collections__membership"
-            disabled={membershipBusy || starting}
-            onClick={readMembership}
+            className={list === null ? 'primary wide' : 'wide'}
+            disabled={listBusy || starting}
+            onClick={loadList}
           >
-            {membershipBusy ? STRINGS.collections.membershipBusy : STRINGS.collections.membership}
+            <Icon name={list === null ? 'collections' : 'refresh'} />
+            {listBusy ? STRINGS.collections.loading : STRINGS.collections.load}
           </button>
-          <p className="panel__muted">{STRINGS.collections.membershipHint}</p>
-        </>
-      )}
-      {note ? <p className="panel__muted">{note}</p> : null}
-      {jobs.length > 0 ? (
-        <>
-          <h3 className="profile__subheading">{STRINGS.jobs.heading}</h3>
-          <ul className="jobs">
-            {jobs.map((job) => (
-              <JobRow key={job.id} job={job} tools={tools} />
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {list !== null ? <LatestList list={list} /> : null}
-      {list !== null && rows.length > 0 ? (
-        <ListExportBlock
-          key={list.id}
-          tools={tools}
-          list={list}
-          busy={listBusy || membershipActive ? 'loading' : exporting ? 'exporting' : null}
-        />
-      ) : null}
+        )}
+        {readerOff || collectionReaderOff ? null : (
+          <>
+            <button
+              type="button"
+              className="collections__membership wide"
+              disabled={membershipBusy || starting}
+              onClick={readMembership}
+            >
+              {membershipBusy ? STRINGS.collections.membershipBusy : STRINGS.collections.membership}
+            </button>
+            {askAbove === null ? null : (
+              <p className="panel__muted">{STRINGS.collections.membershipHint(askAbove)}</p>
+            )}
+          </>
+        )}
+        <Note text={note} />
+        <JobList jobs={jobs} tools={tools} />
+        {list !== null ? <LatestList list={list} /> : null}
+        {list !== null && rows.length > 0 ? (
+          <ListExportBlock
+            key={list.id}
+            tools={tools}
+            list={list}
+            busy={listBusy || membershipActive ? 'loading' : exporting ? 'exporting' : null}
+          />
+        ) : null}
+      </div>
       {rows.length > 0 ? (
-        <div className="collections__list">
+        <div className="collections__list card">
           <p className="panel__muted">{STRINGS.collections.countHint}</p>
           {collectionReaderOff ? <p>{STRINGS.collections.collectionReaderOff}</p> : null}
-          <label className="collections__filter">
-            {STRINGS.collections.filter}{' '}
+          <label className="browse__field browse__field--search">
+            {STRINGS.collections.filter}
             <input
               type="search"
               value={query}
@@ -324,6 +358,7 @@ export function CollectionsBlock({
                 key={row.collectionId}
                 tools={tools}
                 exportBusy={collectionBusy ? 'loading' : exporting ? 'exporting' : null}
+                imagesBusy={collectionBusy ? 'loading' : savingImages ? 'saving' : null}
                 row={row}
                 load={loadOf.get(row.record.handle)}
                 disabled={collectionBusy || starting || collectionReaderOff}
@@ -333,6 +368,7 @@ export function CollectionsBlock({
           </ul>
         </div>
       ) : null}
+      <CompareBlock db={tools.db} loads={comparable} hint={list !== null} />
     </section>
   );
 }

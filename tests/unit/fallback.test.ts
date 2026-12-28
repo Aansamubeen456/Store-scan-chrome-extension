@@ -78,15 +78,18 @@ describe('the market GraphQL names (§6.3)', () => {
 });
 
 describe('the fallback cost rule (SRS F5-FB)', () => {
-  it('[F5] asks before more than 50 requests, or when their number can’t be told', () => {
+  it('[F5] [F14] asks before more requests than allowed, or when their number can’t be told', () => {
     const cursor = { ...firstGraphqlCursor(), requests: 1 };
-    expect(mustAsk(cursor, 49)).toBe(false);
-    expect(mustAsk(cursor, 50)).toBe(true);
-    expect(mustAsk(cursor, null)).toBe(true);
+    expect(mustAsk(cursor, 49, 50)).toBe(false);
+    expect(mustAsk(cursor, 50, 50)).toBe(true);
+    expect(mustAsk(cursor, null, 50)).toBe(true);
     // Once agreed, the load goes on without asking again.
-    expect(mustAsk(approved({ ...cursor, ask: askFor(cursor, 'pages', null, 10) }), null)).toBe(
-      false,
-    );
+    const agreed = approved({ ...cursor, ask: askFor(cursor, 'pages', null, 10) });
+    expect(mustAsk(agreed, null, 50)).toBe(false);
+    // The user's own number (F14); at 0 every load asks.
+    expect(mustAsk(cursor, 9, 10)).toBe(false);
+    expect(mustAsk(cursor, 10, 10)).toBe(true);
+    expect(mustAsk(firstGraphqlCursor(), 1, 0)).toBe(true);
   });
 
   it('[F5] estimates the time at the pace so far', () => {

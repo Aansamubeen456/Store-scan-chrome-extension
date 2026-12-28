@@ -3,6 +3,7 @@
 // decides how many rows (R305). Prices, text and picture addresses are the store's own, exactly
 // (P1, B7).
 import type { ColumnKey } from '../../../vendor/upload-tool-core/headers/columns';
+import { altOf } from '../catalog/images';
 import type { ImageRecord, ProductRecord, VariantRecord } from '../catalog/record';
 import type { Cell } from './csv-writer';
 import { imageAddress } from './image-address';
@@ -31,16 +32,6 @@ const imageOf = (product: ProductRecord, variant: VariantRecord): ImageRecord | 
     ? undefined
     : product.images.find((image) => image.id === variant.imageId)) ??
   product.images.find((image) => image.variantIds.includes(variant.id));
-
-/** `products.json` gives a picture's alt text only on a variant that shows it (F5). */
-const altOf = (product: ProductRecord, image: ImageRecord): string =>
-  image.alt ??
-  (image.id === undefined
-    ? undefined
-    : product.variants.find(
-        (variant) => variant.imageId === image.id && variant.imageAlt !== undefined,
-      )?.imageAlt) ??
-  '';
 
 function imageCells(product: ProductRecord, at: number, origin: string): Row {
   const image = product.images[at];

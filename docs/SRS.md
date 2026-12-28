@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.41 · **Date:** 2026-12-23 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.58 · **Date:** 2026-12-28 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -32,7 +32,25 @@ found while building app detection (R319–R324); v1.35 applies its check on liv
 v1.37 names the account that hosts the list (R333), and v1.38 the repository (R334); v1.39 says what
 an entry's address may rest on (R335–R336); v1.40 applies what M3 slice C found while building the
 pixel frames and the store's other pages (R337–R341); v1.41 applies what M3 slice D found while
-building the apps in history and the "Unrecognised" file (R342–R347).
+building the apps in history and the "Unrecognised" file (R342–R347); v1.42 splits M4 into slices
+and applies what slice A found while building the catalog's images as ZIP files (R348–R355); v1.43 applies what slice B found while
+building conversion and resizing (R356–R361); v1.44 applies what slice C found while building single
+files, a folder you choose, access to other sites and "Retry failed" (R362–R370); v1.45 applies what
+slice D found while building the page image scan (R371–R380); v1.46 applies what slice E found while
+building the picker, the area, CSS selectors, auto-scroll and URL rules (R381–R391); v1.47 splits M5
+into slices and applies what slice A found while building the screenshot of the visible part
+(R392–R399); v1.48 applies what slice B found while building the screenshot of the whole page
+(R400–R407); v1.49 applies what slice C found while building the screenshots of one element and of
+an area (R408–R413); v1.50 applies what slice D found while building "Capture at full width"
+(R414–R420); v1.51 splits M6 into slices and applies what slice A found while building the list of
+saved stores (R421–R427); v1.52 applies what M6 slice B found while building the comparison of two
+loads (R428–R434); v1.53 applies what M6 slice C found while building the changes between visits, the
+comparison of collection lists and the file of a comparison (R435–R442); v1.54 applies what M6 slice D
+found while building the history's backup and import (R443–R450); v1.55 applies what M6 slice E found
+while building the product statistics and the best-selling order (R451–R457); v1.56 applies what
+M6 slice F found while building the Settings screen with About (R458–R467); v1.57 applies what
+M6 slice G found while getting ready for the Web Store (R468–R473); v1.58 gives the panel a new look,
+with a store's view in tabs, as the user asked (R474–R479).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -40,7 +58,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -130,7 +148,8 @@ permission to copy; product text and photos are the owner's copyright.*
   the Web Store.
 - Extension pages with host access bypass CORS, so the panel can fetch the store's JSON directly.
 - MV3 service worker: 30 s idle timeout, 5 min max per event → it holds no job state, except a
-  full-width screenshot while it runs (F12), which keeps it awake by calling Chrome every half second.
+  full-width screenshot while it runs (F12), which keeps it awake by calling Chrome every 20 seconds
+  (R418).
 - Offscreen documents can't call `chrome.downloads` (only `runtime`). The panel can do everything
   we need, so jobs run in the panel + Web Workers and **pause when the panel closes** (resume from
   IndexedDB). **One exception** (R195): "Capture at full width" (F12) closes the panel, so an
@@ -165,6 +184,14 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
 | S5 Shopify, password/closed | **The tab shows the store's password page**, decided by the probe alone, **with no request** (R244, R246): the page is at `/password` (also under a market prefix), holds a POST form to `/password` with a password field, and carries one of Shopify's marks — the theme form's hidden `form_type` input `storefront_password`, or the `shopify-s` / `shopify-y` meta tags of Shopify's own generic password page, which has no `window.Shopify` and no store scripts (our development store, matrix row 6, 2026-12-14). A closed store's `/meta.json` may still answer 200 JSON with its details (seen on that store), so it is never asked there, and no catalog load (F5) starts on S5. Otherwise, from the `/meta.json` answer: 401 **or a 200 OK password page**; or a redirect while the tab itself shows `/password` — Chrome hides where a redirect points, so the tab's own path tells (R231; not seen yet: the development store didn't redirect). B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
 | S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or — for the connect check's one request — a 429 that doesn't clear (inside a job it pauses instead: F5 "Repeated 429", R255) | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
+
+**How the panel shows a store (S3, S4; R474).** The store's name, address and state stay at the top.
+Below them are six tabs: **Overview** (F2, F3, and what points to Shopify), **Products** (F5, F7, F8, F9),
+**Collections** (F6), **Apps** (F4), **Images** (F10) and **Screenshots** (F12). One shows at a time. The
+others keep what was done in them and their jobs go on; a tab says when a job of it runs or waits for the
+user, and Apps how many were found (R475). The chosen tab stays for the next page. A page that isn't a
+store has no tabs: it shows Images and Screenshots, one below the other. History (F13) is folded at the
+bottom, whichever tab is open.
 
 ---
 
@@ -415,6 +442,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Seed data for the DB:** `feracommerce/shopify_app_detector` (Apache-2.0, ~300 apps) — usable
   with attribution. Wappalyzer forks (`enthec/webappanalyzer`, `HTTPArchive/wappalyzer`) are
   **GPL-3.0** → learn from their approach, do not copy their data (or the extension becomes GPL).
+- **On screen (R476):** each app shows its name, maker, category and confidence; its evidence is one press
+  away, on a line that says how much there is.
 - **Acceptance:** zero network calls to any app-lookup server; every result has evidence; the
   "storefront apps only" notice is always visible with the results; app detection completes on a
   store where the catalog was never loaded.
@@ -694,7 +723,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   (R283).
 - **Sort:** store order (as received, F5), collection order (offered only while the collection
   filter has a collection chosen, F6 step 4, R283), newest/oldest (created/published), price ↑↓, title, discount %, variant count,
-  bestseller rank (F7b). A missing value (no date, no price, no discount) always sorts last,
+  bestseller rank (offered only once F7b's order was read, R454). A missing value (no date, no
+  price, no discount, no place in that order) always sorts last,
   whichever the direction; equal values keep store order; titles sort in the browser's language
   order, ignoring case and accents, with numbers in order ("Product 2" before "Product 10")
   (R280).
@@ -705,6 +735,21 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   pages (R216). **First page only by default**, labelled "Top N by the store's
   best-selling sort — not sales numbers"; more pages on request with an estimate. If both
   methods fail: hide the feature for that store and say why.
+  - **Only on a press, one page for each** (R453): Shopify's default robots rules keep crawlers off
+    sorted collection pages, so Store Scan never reads several in a row. Each button says what it
+    asks for: one request, about as many products as the first page listed. A page that adds nothing
+    is the end.
+  - **What the user sees** (R454): after the first page the list takes this order, and each product
+    says its place in it. Products without a place come last, in store order; how many of the
+    products read aren't in the loaded list is counted. A filter keeps each product's place, and an
+    export of the products shown keeps the order (R294). The order is kept in memory for that store
+    and market while the panel is open, with the time it was read; it is never saved, so it is in no
+    history or backup.
+  - **When it can't be read** (R455): the panel says when the order came from links, which may be
+    less exact; only links in the page's main part count, not those of menus, the cart or
+    suggestions. The button goes, with the reason, when the store sends the address elsewhere, has no
+    such page, or the page names no product. After a passing fault (offline, busy, blocked, a
+    password, no answer) it stays, as "Try again", and what was read before stays too.
 - **Detail view:** gallery, variants table (options, price, compare-at, SKU, barcode once F5's
   enrichment found one, available to buy), and when the product's `.js` was read (R286); tags. **Description:** plain text by default. A "Formatted" toggle shows sanitized HTML in a
   sandboxed frame (no scripts), with images **only from Shopify's image CDN and the store's own
@@ -721,6 +766,17 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   price, labelled so), on-sale share, vendors/types/tags top 10, **"Products created per month
   (store's records)"** — not launches: a bulk import at store setup shows as one big spike —, and
   the share of products not available to buy.
+  - **Of which products** (R451): of those the list shows, so filters and search narrow the numbers
+    too; it says so ("Of the 120 products shown, out of 1,400 loaded"), and also when the load is
+    still running or has gaps. It is folded, and worked out only while it is open.
+  - **Prices** (R451): each product counts once, at its lowest variant price, also for the lowest and
+    the highest. Both are the store's own text; only a median between two prices is worked out.
+    Products without a price, and those the store doesn't give an availability for, are counted
+    apart. A share under 1 % or over 99 % is written so, never as 0 % or 100 %.
+  - **Months** (R452): by the day in the store's own timestamp (R279), drawn as columns from the first
+    month with a product to the last, the empty ones too. The tallest month is named in words, and a
+    table gives every month. Products without a date, or with one outside 2000–2099, are counted
+    apart.
 - **Acceptance:** filters combine (AND); counts update within 100 ms (B8); selection survives
   filter changes and rescans; no screen says "in stock"; no price appears without its currency
   label; the partial-results banner shows whenever loading is unfinished.
@@ -831,8 +887,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Scopes:** one product / selection / collection / all — including "the products in this
   export", offered from F8 so images are saved before a migration (the source store may remove
   them before the target store's import fetches them).
-- **What is saved:** product images only. The dialog and the manifest say **"Images only — videos
-  and 3D models aren't in the store's public product data."**
+- **What is saved:** product images only. The dialog and the report say **"Images only — videos
+  and 3D models aren't in the store's public product data."** (The manifest is a table: a sentence
+  in it would break the sheet, R349.)
 - **Size label:** **"Largest size the store's CDN serves"** — never "original file". products.json
   `src` has no size parameter, but Shopify's CDN may re-encode what the merchant uploaded, so we
   can't promise the uploaded file. For page-scanned Shopify CDN URLs, a size-param/suffix rule —
@@ -856,10 +913,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Request rules:** no cookies (P9). Shopify's image CDN gets **its own limiter, at most 6 at
   once** (a CDN, not the store's server); images served from the store's own domain share the
   store's 2–4 limiter (F5).
-- **Output:** ZIP with a folder per product (`<handle>/01.jpg …`) or flat. **Duplicates** (one image
+- **Output:** ZIP with a folder per product (`<handle>/…`) or flat. The files keep the store's own
+  names (F14); the template `{position}` gives `<handle>/01.jpg …` (R350). **Duplicates** (one image
   used by several products): downloaded **once**, written into every product folder that uses it
   (default, so every folder is complete); "store once" stays as an option for smaller ZIPs, with
-  the manifest pointing to the shared file.
+  the manifest pointing to the shared file. An image with more copies than a ZIP part holds is
+  stored once in any case.
 - **Manifest (CSV, optional, on by default):** handle, product title, position, variant options,
   alt (where exposed), original URL, **local file path, status (saved / failed / skipped + reason),
   file type, size in bytes, SHA-256**. Enough to check the download or re-upload from it.
@@ -867,7 +926,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   and ZIP rules are **F11's**, shared with page images (F10): Windows-safe names, transparency
   background, animated images left unconverted, never enlarged, parts below ~2 GB and 10,000 files.
 - **Resume:** ZIP parts already finished stay finished (they're downloaded files); only the part in
-  progress restarts when the panel reopens (P7). The manifest is written per part.
+  progress restarts when the panel reopens (P7). The manifest is written per part. **Pause** saves
+  the part as it is first, so nothing already downloaded is lost (R352).
+- **When images fail** (R352): one image without an answer is listed as failed. **Five in a row**
+  pause the job — "Several images in a row didn't answer" — and Resume asks for them again. A store
+  that stops us (S5, S6) ends the job: what is there is saved, and every image not reached is listed
+  "the job was stopped before it". Cancelling keeps the ZIPs already saved, with a report. A job
+  that saved nothing says so, and still leaves its list and report.
 - **Edge cases:** very large job → parts or individual downloads into a subfolder (F11); failed
   images listed in the manifest and the job report, never silently dropped.
 - **Acceptance:** a 2,000-image job resumes after the panel is closed without re-downloading
@@ -877,6 +942,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 ### F10 — Page image scanner (any website)
 - **Modes:** (a) Scan page, (b) Pick element (hover outline, click a gallery/section), (c) CSS
   selector (with history), (d) Area (draw a rectangle).
+  - **Pick element:** the topmost part under the mouse that may show an image is outlined, so a link
+    laid over a picture doesn't hide it. Arrow up takes what is around it, arrow down goes back, also
+    while the panel has the keyboard (R381).
+  - **Area:** every image at least partly in it (R382).
+  - The page's own icons and sharing pictures are listed by "Scan page" only (R382).
+  - Until something was chosen and read, the list made before stays; cancelling changes nothing (R383).
 - **Sources:** `<img>` (+ `currentSrc`, `srcset`/`<picture>` candidates), CSS backgrounds
   (including `::before`/`::after` and `image-set()`), lazy attributes (`data-src`, `data-srcset`,
   `data-lazy`…), `<video poster>`, inline `<svg>` and sprite `<use>`, open shadow DOM, links to
@@ -891,14 +962,18 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **One entry per image:** all `srcset` / `<picture>` candidates of one element form **one entry**,
   using the largest (by `w` descriptor, or `x` descriptor × natural size); other sizes kept as
   alternates. CDN size parameters (from tested URL-rule presets) are ignored when matching
-  entries across elements. Identical bytes are saved once (F9 rule) — content is compared only at
+  entries across elements; until those presets are there, only Shopify's own (R371). Identical bytes are saved once (F9 rule) — content is compared only at
   save time, never by downloading during the scan.
-- **Sizes:** taken from images the page has already loaded (`naturalWidth` × `naturalHeight`).
-  Unknown sizes are measured only when the user asks ("Measure sizes: N requests"), by decoding
-  in a Worker after download. A size filter shows **"size unknown"** items separately — never
+- **Sizes:** taken from images the page has already loaded (`naturalWidth` × `naturalHeight`), from
+  what the page states in `srcset`, and from a drawing's own `width` and `height`.
+  Unknown sizes are measured only when the user asks ("Measure sizes: N requests"), from the start of
+  the downloaded file. Measuring never asks for access to a site: images on sites Store Scan can't
+  read are counted and said (R372). A size filter shows **"size unknown"** items separately — never
   silently hidden.
 - **What the list represents:** labelled with the page URL and scan time. A same-origin navigation
-  or in-page route change shows **"Page changed — rescan"**; the list is not silently replaced.
+  or in-page route change shows **"Page changed — rescan"**; the list is not silently replaced. Another
+  place on the same page (`#…`) is no change. Each tab has its own list, kept while the panel is open,
+  for the last five tabs scanned (R373).
   Selection is kept across rescans by normalized URL. Images that exist but aren't shown (carousel
   slides, collapsed sections, `display:none`, zero size) are **included and labelled "hidden on
   page"**; "visible" means rendered on the page (not only inside the current viewport).
@@ -911,7 +986,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Scrolls the page's inner container when the page scrolls inside one (same detection as F12).
   - Puts the page back at the user's scroll position afterwards, even on error — and if the panel
     closes, through F12's in-page undo list.
-  - Needs the tab visible: pauses if the user switches tabs (R7).
+  - Needs the tab visible: pauses if the user switches tabs (R7). That time doesn't count.
+  - However it ends — by its limits, the user's hand or "Stop scrolling and list the images" — the
+    images there by then are listed, with how far it went and why it stopped. "Cancel" lists nothing
+    (R384).
+  - Offered with "Scan page" and with a selector. Who points or draws scrolls themselves.
   - Before the first run: "Scrolling may make the page load more content or count as activity."
 - **Picker and area overlay (ISOLATED world):**
   - A transparent full-page layer catches every pointer event, so the page's links and buttons
@@ -921,11 +1000,20 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Esc cancels. The overlay is removed on cancel, finish, navigation, disconnect, or panel close.
   - Top frame only in v1 (F1), and the overlay says so when the page has iframes.
 - **CSS selector mode:** an invalid selector shows "Not a valid CSS selector", never an error;
-  results capped like the scan.
+  results capped like the scan. Open shadow parts are searched too. The last 50 valid ones are offered
+  again, with a button to forget them.
 - **URL rules (originals):** regex rules (max 5 active per page), scoped to: this site / listed
   sites / pages matching a CSS selector. Built-in presets (Shopify CDN, WordPress, …) ship only
-  after each is tested on real samples from the store matrix (M0 task). Preview + test before
-  saving. Safety:
+  after each is tested on real samples from the store matrix (M0 task); **none ships yet** (R386). Preview + test before
+  saving. How they work (R385):
+  - for saving a page's images only: a store's product images are at their full size already (F9);
+  - the rules are tried in the list's order, and the first that changes an address is the one for that
+    image. It replaces the first match, whether letters are capitals or not; `$1` is the first group;
+  - a site stands for its subdomains too. More than five that fit the page: the first five are used, and
+    the others say so;
+  - the files keep the names the page gives them (R388).
+
+  Safety:
   - Patterns run in a Web Worker with a **time limit per rule** and a pattern length cap (a
     badly written pattern can't freeze the panel); a rule that times out is switched off with a
     message.
@@ -933,7 +1021,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Hosts of rewritten URLs join the pre-flight host list (F11), so access is asked before the job.
   - Each rule is **tried on one sample image first**; if it fails there, the job uses originals
     without trying the rule on every image (no doubled requests). A rewrite that fails on a single
-    image falls back to the original.
+    image falls back to the original. The manifest and the report say which images that was (R387).
 - **Request rules when saving:** no cookies by default (P9). Limiters: the connected Shopify store
   shares F5's limiter; Shopify's image CDN has F9's (max 6); **any other host at most 4 at once**.
   30 s timeout (B7). A file over **100 MB** asks first; without a size header the download stops
@@ -944,22 +1032,29 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   **"Save the way right-click 'Save image as' does"** — Chrome's own downloader, individual files,
   no ZIP or conversion (F11 fallback). It carries the user's `SameSite=None` and `Lax` cookies
   for that site (spike 3, R185), so the offer says: "Chrome will send your cookies for this site,
-  as when you right-click and save."
+  as when you right-click and save." It is the ended job's "Let Chrome save them" (F11 "Retry
+  failed").
 - **SVG safety:** a saved SVG is cleaned — no `<script>`, no `on…` event attributes, no
   `javascript:` links, no external references — because an SVG opened from disk in a browser can
-  run scripts. Sprite `<use>` icons are resolved into standalone files. Note shown: "Colours set by
-  the page's CSS may differ in the saved file." Previews show SVG only as an image, so its code
+  run scripts. Sprite `<use>` icons are resolved into standalone files. **This holds for every SVG
+  saved, a store's product images included** (R374). The file's own `<style>` stays, unless it
+  reaches outside the file (R375). A drawing over 5 MB, or one that would draw more than 200,000
+  parts, is refused with the reason. An icon keeps the colour the page gives it (R376). Note shown:
+  "Colours set by the page's CSS may differ in the saved file." Previews show SVG only as an image, so its code
   never runs.
 - **Previews in the panel:** only for images the page itself loaded, and only rows on screen (B8).
   **Never a plain `<img>`:** it would send the user's `SameSite=None` cookies for that site, and
   every cookie once we have access to it (spike 17, R184). A preview loads either with
   `crossorigin="anonymous"` (works when the site allows it, as Shopify's image CDN does) or
   through our own request without cookies (needs access to the site, e.g. the page's own site
-  under the click's access). Otherwise the row says "preview not available".
+  under the click's access). Otherwise the row says "preview not available". For backgrounds, posters
+  and icons Chrome only remembers the page's first 250 files, so past those a row can lack its
+  preview though the page did load the image (R377).
 - **Edge cases:** `data:` images decoded locally, max 20 MB each (larger: "too large to read from
   the page"); `blob:` images are read in the page at save time by our page helper (the page's own
   JavaScript world only as a fallback), max 20 MB each (R175) — that save needs the page still
-  open, and a revoked blob is listed "no longer available on the page";
+  open, so they are saved first; one the page let go of, or whose page is gone, is listed "no longer
+  available on the page", and the job goes on (R378);
   cross-origin canvas (can't read → "canvas, not saveable"); closed shadow roots and cross-origin
   iframes (not reachable → say so).
 - **Acceptance:** scanning makes zero network requests (network-log test); the page's links never
@@ -968,7 +1063,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   hidden by a size filter just because its size is unknown.
 
 ### F11 — Download, convert, name
-- **Delivery:** ZIP (default for >1 file) or individual files.
+- **Delivery:** ZIP (default for >1 file) or individual files. One image, used once, is always saved
+  as it is (R362).
 - **Where files go:**
   - **One folder per job:** `StoreScan/<site>/<YYYY-MM-DD_HHmm>_<scope>/` (site = store domain or
     the page's domain, sanitized), so jobs on the same site never mix.
@@ -976,7 +1072,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     (`showDirectoryPicker`, needs a click). Files and ZIPs are written straight to disk — **no
     in-memory ZIP, no download entry per file**; ZIPs are still split into parts (ZIP rules below)
     so a resume only redoes the part in progress (R181). We never write outside that folder.
-    A remembered folder asks Chrome's permission again when needed.
+    A remembered folder asks Chrome's permission again when needed. A job keeps the folder it
+    started with; a second job of the same minute gets a folder ending in `-2` (R365).
   - **Otherwise:** Chrome's Downloads folder via the downloads API (rules below).
 - **Naming:** keep original names, or a template. Duplicates within a job get `-2`, `-3`.
   - **Variables per source:** product images (F9) — `{handle}`, `{title}`, `{position}`,
@@ -996,7 +1093,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
       transliterated;
     - the whole relative path kept under **150 characters** (Windows' classic limit is 260 for
       the full path, and the Downloads folder already uses part of it); long names are shortened
-      with a short hash so they stay unique.
+      with a short hash so they stay unique. **Inside a ZIP the limit is 100** (R351): unpacking
+      puts the job's folder and the ZIP's own name in front. For single files the 150 are shared
+      out: 40 at most for the store, 32 for what is saved, the rest for the image's own path (R366).
 - **Conversion rules (F9 and F10):**
   - Image with transparency → JPG: the user picks a background colour (**default white**) and the
     dialog warns that transparency is lost.
@@ -1007,9 +1106,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     conversion" keeps the server's bytes exactly.
   - **Same format and no resize → no re-encode** (no quality loss for nothing).
   - Formats Chrome can't decode (e.g. HEIC, TIFF) and images beyond the browser's canvas limits
-    are **saved unconverted, with the reason** in the manifest.
+    are **saved unconverted, with the reason** in the manifest and the report. The limits (R358):
+    40 megapixels, and for WebP 16,383 px a side.
+  - **Only made smaller, an image keeps its type** — so a GIF, AVIF, BMP or ICO, which Chrome can't
+    write, stays at its own size, with the reason (R356).
+  - A photo that its file says to turn is saved the right way up (R357).
   - Default quality for JPG/WebP: **90 %** (a setting, F14); PNG is lossless.
-  - SVG → PNG: at the chosen scale; an SVG with no size uses **1024 px wide**, stated in the dialog.
+  - SVG → PNG, JPG or WebP: at its own size; an SVG with no size in pixels uses **1024 px wide**, stated
+    in the dialog. The longest side chosen only shrinks it, as with any image (R379).
 - **ZIP rules:** streamed; a part closes before ~2 GB **or at 10,000 files**, whichever comes
   first, on every route — through the downloads API because of the Blob memory limit, in a chosen
   folder so a resume keeps finished parts (R181). The file limit keeps memory small: the ZIP
@@ -1027,7 +1131,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Settings (F14) lists every site we have access to, each with **Revoke**.
   - **Before asking, the dialog says what refusing means:** "Without access, files download one
     by one into folders: no ZIP, no conversion."
-  - **If denied → fallback:** individual downloads via the downloads API (no ZIP/conversion).
+  - **The user may leave those images out** instead: the dialog names the sites and offers both (R364).
+  - **If denied → fallback:** individual downloads via the downloads API (no ZIP/conversion), for the
+    images on the sites refused; the others go on as asked (R363).
     They need no site access; Chrome's downloader sends the user's `SameSite=None` and `Lax`
     cookies for each site, not `Strict` ones (spike 3, R185), and the dialog says so. The same
     route serves F10's "Save the way right-click 'Save image as' does" for images that refuse our
@@ -1040,7 +1146,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - **At most 3 downloads at once**, each tracked to the end with `downloads.onChanged`.
   - The manifest records the **name Chrome actually used** (`uniquify` may make it
     `name (1).jpg`), and Chrome's failure reason in plain words (no disk space, network failed,
-    server refused, blocked by Safe Browsing, …). A **"Retry failed"** button.
+    server refused, blocked by Safe Browsing, …). A **"Retry failed"** button: a new job with only
+    what is missing, into the same folder, its files named `…_retry` (R367).
   - **A blob URL stays alive until Chrome reports the download complete or interrupted**, then is
     released. Only **one ZIP part** is held in memory at a time. A 1 GB part saves in about 9 s
     (spike 4).
@@ -1055,7 +1162,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   generic binary type — never HTML, JSON or text. SVG must be declared as SVG and read as valid SVG
   (R180). Anything else — e.g. an HTML error page behind a `.jpg` URL — is **not saved** and listed "not an image (server sent text/html)". In the
   downloads-API fallback we can't look before Chrome saves: afterwards Chrome reports the type,
-  non-image files are flagged in the report, and the user may choose to delete them.
+  non-image files are flagged in the report, and the user may choose to delete them. An SVG saved this
+  way counts as one: it was never cleaned (R363).
 - **Insecure `http://` images:** Chrome doesn't block them from the panel — reading, showing and
   downloading all work (spike 6, R187). They are saved like any other image, and the manifest
   marks each one "fetched over plain http".
@@ -1084,11 +1192,17 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   without the panel (R195), so this mode can't save to a chosen folder or copy to the clipboard.
   The panel can't reopen itself — Chrome needs a click — so the dialog says first: "The panel
   will close. The screenshot is saved to Downloads; click the Store Scan icon to see it." The
-  icon's badge shows progress and then "done"; the next click opens the panel with the result.
-  The page is restored as in every mode.
+  icon's badge shows progress and then "done", or "!" if there is no picture; the next click opens the
+  panel with the result, once (R419). The page is restored as in every mode.
+  - **A click on the icon before that ends the picture there** (R415): it opens the panel, and the page
+    gets narrower. What there is by then is saved, as for any picture that is ended early.
+  - **One at a time,** in all windows together, since there is one icon to show it on. A running job in
+    the panel that closes pauses (P7), and the option says so while there is one (R416).
+  - **A page that isn't shown any more** is waited for as in every mode, but five minutes at most, and
+    then the picture ends with what there is (R417).
 - **Scale:** the real pixel scale is **measured from each capture** (image width ÷ page width),
   never assumed — on a 150 % Windows display images come out 1.5× larger. It is recorded with the
-  file. Option **"1× size"** scales the result down to page pixels. Parts are split by real pixel
+  file: in the panel, and in the file itself as its pixels per inch (R394). Option **"1× size"** scales the result down to page pixels. Parts are split by real pixel
   height.
 - **Page restore, even if the panel closes:** every change we make to the page (scroll position,
   hidden elements, paused animations, smooth scrolling turned off) goes on an **undo list kept in
@@ -1100,15 +1214,15 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - Smooth scrolling (`scroll-behavior`) is turned off during the capture; after each scroll we
     read the **actual** position and crop overlaps from it.
   - Inner scroll container: detected and scrolled (same detection as F10 auto-scroll).
-  - If the page won't scroll where told (scroll-snap, scrolling scripts), fall back to a
-    visible-only capture with a message.
+  - If the page won't scroll where told (scroll-snap, scrolling scripts), the picture ends with the
+    last screen that fits, with a message: for a page that won't scroll at all, its one screen (R400).
   - If the page height changes **above** the part already captured (content loaded in), restart
-    once; if it happens again, finish and warn "The page changed during capture — there may be
-    seams."
+    once; if it happens again, or a file is saved already, go on where that content is now, finish and
+    warn "The page changed while it was taken: there may be seams." (R401)
 - **Fixed and sticky elements:** re-checked **every frame** (catches headers that become sticky on
   scroll) and hidden after the first frame by default. Option **"Hide fixed elements in every
-  frame"**, including the first — removes cookie banners and chat bubbles. We never click consent
-  banners (F4 rule).
+  frame"**, including the first, and in the visible part (R403) — removes cookie banners and chat
+  bubbles. We never click consent banners (F4 rule).
 - **Speed and interruptions:** Chrome allows 2 captures per second, so a time estimate is shown
   ("about 40 s for this page") with progress. A "too many captures" error waits and retries. The
   capture **stops at once on any user scroll, click or key** (page restored). Switching tabs or
@@ -1118,12 +1232,18 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   "Chrome ended Store Scan's access to this page. Click the Store Scan icon and capture again."
   Like any stopped capture, it keeps the parts already saved and saves the rest as an incomplete
   last part (R194).
-- **Animations:** CSS animations and transitions are paused during capture and restored after.
+- **Animations:** CSS animations without an end are paused during capture and restored after; those
+  that end, and transitions, are waited for (R404).
   The dialog says: "Animations run by scripts and videos can't be paused; parallax effects may
   look different."
-- **Element mode:** picked with the F10 picker. An element taller than the screen is
-  scroll-captured and cropped to its box. **Area mode:** drawn on the visible screen; for anything
-  bigger, capture the full page, then crop. Top frame only (F1).
+- **Element mode:** picked with the F10 picker, which here takes whatever is on top at the pointer
+  (R408). An element taller than the screen is scroll-captured and cropped to its box; one that is all
+  on the screen is taken as it is, without scrolling. What stays in place and only lies over it is
+  hidden from the first screen on (R409). What the page itself hides of it, or what is beside the
+  window, isn't in the picture, and the panel says so (R410). **Area mode:** drawn on the visible
+  screen; for anything bigger, capture the full page, then crop. What was scrolled out of the window
+  while drawing isn't in it, and the panel says so (R410). Both are saved as a file (R411). Top frame
+  only (F1).
 - **Memory and length:** frames are stitched into parts in a Worker **as they arrive**, and each
   part is saved as soon as it is complete — all frames are never held at once. Length cap **100
   screens** by default (a setting, F14). Part height **16,384 px**, confirmed by spike 19: parts up
@@ -1131,9 +1251,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Privacy:** a screenshot shows whatever is on screen, including the user's own data on signed-in
   pages. It is **saved straight to a file**, not kept in history unless the user chooses, and
   never leaves the browser (P3).
-- **Output:** names follow F11's rules — `<site>_<page title>_<date-time>[_partN].png`. PNG by
-  default; above 20 MB the dialog suggests JPG. Optional **caption strip** with the page URL and
-  capture time (off by default). **Copy to clipboard** for a visible-part capture.
+- **Output:** names follow F11's rules — `<site>_<page title>_<date-time>[_partN].png`, all of a
+  site's in `StoreScan/<site>/screenshots/` (R393). PNG by
+  default; above 20 MB the dialog suggests JPG (at 90 %, whatever the setting for images says, R396).
+  Optional **caption strip** above the picture with the page URL and
+  capture time (off by default, R395). **Copy to clipboard** for a visible-part capture, always as a PNG.
 - **Acceptance:** the page looks exactly as before after finish, cancel, error and panel close;
   every capture states its width and scale; no seam or repeated strip on the matrix sites; our
   overlay never appears in an image; a capture stops on user input.
@@ -1148,7 +1270,28 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   can be **exported and imported** as a backup; Settings warns that **uninstalling the extension
   deletes all history**. **Deleting all history** deletes what existed when the user confirmed: a
   running scan or export finishes first, and the panel says it is waiting; paused or queued jobs
-  on the deleted data are cancelled (R253).
+  on the deleted data are cancelled (R253). **Deleting one store** works the same way. With a store
+  go its jobs that are over, and the diagnostics entries that name it (R422); files already saved to
+  the computer stay. The list shows each store's visits and loads, and **one load can be deleted by
+  itself** (R423).
+- **Backup** (R443–R449): "Save a backup" and "Import a backup" stand in the History section, each with
+  its progress and Cancel. No request is made for either.
+  - **The file** is one ZIP with every saved store: its visits, with their apps, and its loads, with their
+    products and collections, pins included. It never holds settings, jobs, site access, the chosen
+    folder or the diagnostics log, nor data that is only kept for a day because history is off (R444). A
+    load that is being saved at that moment is left out, and the panel says so. The file has no password:
+    the panel says that anyone who has it can read it.
+  - **Importing adds and never replaces.** A visit or load that is here already stays as it is, and is
+    counted as "here already"; a store known in both keeps its first visit and the newer facts (R445).
+    It works with the history setting off too, and what it brings is kept until the user deletes it.
+  - **All or nothing** (R446): until the whole file is read nothing of it shows, and Cancel, a full disk,
+    a closed panel or a damaged file leaves the history as it was.
+  - **The file isn't trusted** (R447): it can have been changed or cut on its way. Every value is checked
+    as one from a store is. A product whose data isn't what the backup says it was is left out, and its
+    load is marked as incomplete, so that no comparison calls it "no longer public". A visit or load that
+    can't be read is left out whole, and so is a collection list with any part missing. The panel counts
+    each of these. A file that is no backup, or can't be read to its end, imports nothing.
+  - A backup made by a **newer** Store Scan with another file format is refused with that reason (R448).
 - **History off:** nothing is added to the stores list and no profile or catalog snapshots are
   kept. Loaded catalog data is **no longer used 24 h after its last use**, and is deleted the next
   time Store Scan opens — long enough to finish, export and resume a job (F5's resume window).
@@ -1169,6 +1312,14 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     look (F4) and not cut short. One snapshot holds at most 10 pages.
     Theme and app changes come from these; before comparing, both visits are re-matched with the
     same app list, so an app-list update never shows as a store change (F15).
+  - **What changed between visits** (R435, R436): the theme (another one, another version or another
+    name), the apps, the store's own product and collection counts, its name, domain, myshopify.com
+    address, country and base currency. What is the visitor's own is left out: market, viewing currency
+    and language. So is a theme that was only being previewed. A value a visit didn't get is no change:
+    the next visit that has it is held against the last one that had it, and the panel says when that
+    was. An app is **newly seen** only if no earlier visit saw it on any page, or one said it was gone;
+    it is **no longer seen** only if it is missing from a page that showed it and from every other page
+    of that visit.
   - **Catalog snapshot** — saved when a catalog load (F5) finishes, never automatically started
     (it costs requests). A single-collection load (F6) is a **collection snapshot**, compared only
     with the same collection.
@@ -1186,7 +1337,12 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     from a product's `.js` (F5) is compared only when both snapshots have that product enriched;
     otherwise it is left out, like a value a source never gives.
   - **"No longer public" needs two complete scans.** If either scan finished with gaps, a product
-    missing from the newer one shows as **"not seen (scan had gaps)"**, never as gone.
+    missing from the newer one shows as **"not seen (scan had gaps)"**, never as gone. The same for
+    one missing from the older one, and never "newly public". Between two markets or two sources it
+    is **"only in the earlier load"** or "only in the later load": the store can offer another choice
+    there (R428).
+  - **The market stands for the language** (R432): a prefix decides both, and a load keeps no other
+    record of its language.
 - **Matching:** products and variants by **id**. A changed handle → **"handle renamed"**, not
   removed + added. A product re-created with the same handle (new id) → shown as no longer public
   + newly public, with the note "same handle".
@@ -1194,26 +1350,47 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Change | Rule |
   |---|---|
   | Newly public / No longer public | Product id appears / disappears (complete scans only). Shows created and published dates where known. Wording never says "new" or "removed": we only see the public store, and a product may have been unpublished, archived or restricted to wholesale buyers. |
-  | Price / compare-at price | Compared as exact decimal amounts, digit by digit — never floating point; zeros a source adds after the point don't count (`"1500"` = `"1500.00"`, R270). |
+  | Price / compare-at price | Compared as exact decimal amounts, digit by digit — never floating point; zeros a source adds after the point don't count (`"1500"` = `"1500.00"`, R270). A compare-at price of `"0.00"` is none, as in F7 (R429). |
   | Sale starts / ends | F7 definition of "on sale", per variant. |
   | Not available to buy ↔ available again | F7 definition, per variant. |
-  | Images, title, description, tags | Shown as "changed" (no text comparison in v1). Images matched by image id, then URL. |
-  | Collections | New / no longer public collections; membership changes only if both snapshots built membership (F6). |
+  | Images, title, description, tags | Shown as "changed" (no text comparison in v1); a title with its old and new text, tags with those added and gone. Images matched by image id, then by file name, since a store's addresses for one file differ: added, no longer there, replaced (the same id, another file) or in another order (R430). Descriptions only between loads from the same source: each source writes them in its own way (R430). |
+  | Variants | Newly listed / no longer listed, by id. Not told for a product whose variants past 250 weren't read; the comparison counts those (R429). |
+  | Vendor, type, options, published date, a variant's name, SKU, barcode, weight, stock tracker, picture, "needs shipping" and "taxed", the variants' order | "Other details", each with its old and new value (R429). |
+  | Collections | Two collection lists: newly / no longer public, as for products; handle, title, description, image, published date, and the store's own product count (R437). Which products came in or went out, only if both snapshots built membership (F6), and only for a collection read in full in both; the comparison counts the others and says so (R438). |
   | Theme, apps | From profile snapshots; apps High and Medium matches only (F4). |
   | `updated_at` alone | **Never reported** — it can move for reasons that aren't public (reportedly including stock updates). |
 - **Time:** the comparison states the window — "Changes between <scan A finish> and <scan B
   start>"; we see what changed, not when it happened.
 - **Comparison output:** summary counts first, then a virtualized list. Runs in a **Web Worker**
-  with progress (two 25,000-product snapshots).
+  with progress (two 25,000-product snapshots). Each count is a button that narrows the list; a
+  product opens to its changes, its own first and then each variant's (R433).
+- **Where:** under the store's latest load, under its collections, and in History for any saved store.
+  What changed since the last visit stands under the store's profile, and in History under each visit
+  (R439). The user picks the
+  later load and then an earlier one of the same thing; the two newest are chosen already. It reads
+  only what is saved: no request is made, and the result isn't saved (R433). For a collection's loads
+  a product is **"now in this collection"** or "no longer in this collection": it may have been
+  public all along (R431).
 - **Comparison export (CSV and JSON):** type of change, product id, variant id, handle, title,
   variant options, field, old value, new value, currency, scan A and scan B times. Same rules as
   the analysis CSV (UTF-8 BOM, formula-injection-safe).
+  - All changes, or only the kind the list shows, in the list's order. One row per change; tags and
+    images take a row for what came and one for what went. The currency stands beside prices only, or
+    "not confirmed" (R440).
+  - Collection lists have collection id, handle, title, field, old and new value, and one row for each
+    product that came in or went out, with its id, handle and title. A membership run keeps ids only, so
+    the names come from the store's saved product lists, the newest that has the product; without one
+    the row has the id alone (R441).
+  - A report is saved beside it, as with every export (F8): both loads, how each ended, every count,
+    and why some of the changes may mean nothing.
 - **Storage:**
   - **Unchanged product records are stored once** and shared between snapshots (a snapshot lists
     which records it holds), so most later snapshots cost little.
-  - Size shown before saving a catalog snapshot; "storage used" meter per store and in total.
+  - Size shown before saving a catalog snapshot; "storage used" meter per store and in total. Both
+    are **"about"**: counted from what is saved, not from Chrome's own figure (R424).
   - Retention: last 5 catalog snapshots per store by default (setting). **Pin** a snapshot to keep
-    it out of clean-up. Clean-up never deletes without asking (B7).
+    it out of clean-up. Clean-up never deletes without asking (B7): older ones are listed with their
+    dates, under the store's latest load and in History, with one button that asks first (R425).
 - **Acceptance:** a scan with gaps never produces "no longer public"; a handle change never shows
   as removed + added; `updated_at` alone never shows as a change; price comparisons never use
   floating point; deleting a store removes all its records.
@@ -1248,8 +1425,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Delivery | ZIP for more than 1 file | ZIP / Individual files | F11 |
   | Save location | Downloads/StoreScan | Downloads / A folder you choose | F11 |
   | File names | Original names | Original / Template | F11 |
+  | Name template | `{position}` | Up to 200 characters (F11's variables) | F11 |
+  | Name template for a page's images | `{page}-{index}` | Up to 200 characters (F11's variables) | F11 |
+  | Folders in the ZIP | One for each product | One for each product / None | F9 |
   | Duplicate images | Written into every product folder | Every folder / Store once | F9 |
   | Manifest | On | On / Off | F9 |
+  | File type | As the store sends them | As sent / JPG / PNG / WebP | F11 |
+  | Longest side | Full size | Full size / 1–16,383 px | F11 |
   | JPG/WebP quality | 90 % | 50–100 % | F11 |
   | Background for transparent → JPG | White | Any colour | F11 |
   | URL rules | None active (presets off) | Max 5 active per page | F10 |
@@ -1270,29 +1452,52 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Appearance | Follow system | System / Light / Dark | F14 |
   | Diagnostics log | On | On / Off | F14 |
 
+- **Settings is a view of the panel** (R458): a "Settings" button at the top opens it, and "Back to the
+  page" returns. The page's own view waits behind it as it was: an open dialog, a search and running
+  jobs go on. Each control says what it is, with a line of explanation where the name isn't enough.
+- **What two of the limits mean** (R460):
+  - "Ask before a job of more than N requests" covers the fallbacks and the collections of every
+    product, where the number of requests can be counted ahead. The few requests that find that number
+    go out first. The normal catalog load still never asks (R258).
+  - "Ask before a file larger than": an image over it isn't saved. It is listed with the reason, and the
+    finished job offers to let Chrome save it (R353, F11).
 - **Panels in Settings that are not settings:**
-  - **Site access:** every site the extension has access to, each with **Revoke** (F11).
-  - **History:** storage used, delete one store / all history, export/import history — with the
-    warning that uninstalling deletes all history (F13).
+  - **Site access:** every site the extension has access to, each with **Revoke** (F11); with none, it
+    says that Store Scan can read only the page you click its icon on (R459).
+  - **History:** the setting, how many loads are kept, and a button to the panel's History section, which
+    holds the rest: storage used, delete one store / all history, export/import history — with the
+    warning that uninstalling deletes all history (F13, R459).
+  - **URL rules and used CSS selectors:** the saved rules, each with its switch and Remove, and
+    "Clear" for the selectors (F10).
   - **Keyboard shortcut:** an extension can't change its own shortcut, and a suggested one may be
     left unassigned if another extension uses it. So Settings **shows the current shortcut (or
     "none assigned")** and a button that opens Chrome's shortcut page.
   - **Diagnostics:** a local log the user can **view, export or clear**. Capped at **1 MB** and
     **7 days**. It never contains page content, product data, cookies or request headers; it does
     contain store domains and error messages, and says so. Nothing is sent anywhere — sharing an
-    exported log with us is always the user's choice (P3).
+    exported log with us is always the user's choice (P3). The newest 100 entries are shown; the
+    saved file has them all (R465).
   - **About:** version; a plain privacy statement ("Everything stays in your browser. The only
-    request outside the sites you use is the optional fingerprint update."); licence credits —
-    including the Apache-2.0 app list we seed from, which requires attribution; a link to reopen
-    the first-run notice (F0).
+    request outside the sites you use is the optional fingerprint update."); the host the update asks
+    and what it sees (F15); the app list's version and last check; the licences of the software inside
+    Store Scan (R464: no app list was seeded from, so none is credited); a link to reopen the first-run
+    notice (F0).
 - **Where settings live:** `chrome.storage.local` on this computer only — **never
   `chrome.storage.sync`** (sync would send them through Google's servers, P3). To move them,
   export and import a file.
-- **Import is untrusted input:** schema version check (older versions migrated), size cap, unknown
-  keys ignored, every value **held to the allowed range and hard limits above**; imported URL
-  rules get F10's safety checks. **Never imported:** site access, a chosen folder (both need a
-  click in Chrome) and history (its own export).
-- **Reset:** "Reset to defaults" for everything or one section, with a confirmation.
+  The file holds the settings and the URL rules (R461).
+- **Import is untrusted input:** schema version check (older versions migrated; a newer one is
+  refused), size cap (3 MB, R462), unknown keys and unusable values ignored, every value **held to the
+  allowed range and hard limits above**; imported URL
+  rules get F10's safety checks. **Never imported:** site access, a chosen folder and with it the save
+  location (both need a click in Chrome), the used CSS selectors, and history (its own export).
+  - **It never applies unseen:** first a list of what the file changes, with the new and the present
+    value, the riskier changes first and what each one means. "Cancel" has the focus.
+  - **URL rules are added** (R463): a rule that is here already takes the file's form, the others stay.
+    Rules that can't be used, or that there is no room for, are counted.
+- **Reset:** "Reset to defaults" for everything or one section, with a confirmation that lists the
+  changes the same way. It leaves URL rules, site access, the used selectors and the history alone
+  (R466).
 - **Changed safety choices are always visible where they matter**, e.g. the export dialog shows
   "Status: Active — products go live when imported"; a lowered threshold isn't a warning, a
   raised risk is.
@@ -1370,9 +1575,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | Shopify | Store returns HTML with 200 OK instead of JSON | Classified per F5 step 3 (password → S5, challenge → S6, else failed page); never read as an empty result. |
 | Shopify | Endpoint behaviour changes in future | Each endpoint behind an adapter with contract tests on recorded fixtures; a failing adapter disables only its feature. |
 | Browser | Panel closed mid-job | Job paused, resumable from IndexedDB (catalog scans within 24 h, F5). |
-| Browser | Service worker restarted | Holds no state; panel re-registers. A full-width screenshot in progress stops: parts already saved stay, and the page restores itself (F12). |
+| Browser | Service worker restarted | Holds no state; panel re-registers. A full-width screenshot in progress stops: parts already saved stay, the page restores itself, and the next panel says so (F12, R419). |
 | Browser | Memory pressure on 25k+ products | Stream from IndexedDB, virtualized UI, chunked CSV generation. |
-| Browser | Storage quota exceeded | Warn at 80 %, prune old snapshots with consent, never silently drop. |
+| Browser | Storage quota exceeded | Warn at 80 %, or with less than 1 GB free on the disk (R426), prune old snapshots with consent, never silently drop. |
 | Browser | Disk full while saving files | Job pauses: "Free some space, then Resume"; finished parts kept (F11). |
 | Security | Server sends a non-image behind an image URL | Not saved; in the downloads-API fallback flagged afterwards, deletion is the user's choice (F11). |
 | Data | Unicode, RTL, emoji in titles | UTF-8 everywhere; tested in fixtures. |
@@ -1399,7 +1604,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   fingerprint GET (only after opt-in, F15). The F10 scan itself makes none. Verified by a
   network-log test.
 - **Reliability:** every job ends in one of the defined final states with a report.
-- **Accessibility:** full keyboard use, visible focus, WCAG AA contrast, `aria-live` progress.
+- **Accessibility:** full keyboard use, visible focus, WCAG AA contrast in light and dark, for the edges
+  of controls too (R479), `aria-live` progress.
+- **Ease of use (R474–R478):** one thing at a time, in plain words; one main button per card, and it is
+  the coloured one. What the user must know shows by itself: warnings, gaps, costs before they are caused,
+  and each value's source. What only explains is folded.
 - **Maintainability:** endpoint adapters, column catalog shared with upload tool, ≥ 80 % unit-test
   coverage on parsers/exporters, recorded fixtures for 10+ real store types.
 - **Language:** English UI in v1; all strings in one catalog so translation is possible later.
@@ -1830,6 +2039,138 @@ max 1 MB, 7 days.
 | R345 | The same slice builds the "Unrecognised" export; F4 didn't say what the file holds | F4 "Unknown": what is in it and what isn't. It is meant to be sent to us, so it doesn't name the store (agreed by the user, D84). |
 | R346 | The same slice: the panel says "send it to us", and there is no address to send it to yet | Open: a support address or page is needed before release. |
 | R347 | The same slice | F4 is complete in M3. Its comparison of two visits, and history's export, come with F13 (M6). Apps that load only after a cookie choice can read as added or removed between two visits; the comparison has to say so. Signals 6 and 7 still haven't run on a live store. |
+| R348 | M4 planning: F9–F11 are too much for one step | M4 is built in slices: **A** the catalog's images as ZIP files; **B** conversion and resizing; **C** single files, a folder you choose, access to other sites, "Retry failed"; **D** the page image scan (F10); **E** its picker, area, selector, auto-scroll and URL rules. |
+| R349 | M4 slice A: F9 wanted a sentence in the manifest, which is a CSV | F9: the dialog and the report say it. |
+| R350 | The same slice: F9's example names (`01.jpg`) and F14's default ("Original names") disagreed | F9, F14: the store's own names are the default; the template `{position}` gives F9's. F14 gets the rows "Name template" and "Folders in the ZIP". |
+| R351 | The same slice: a ZIP's paths grow when it is unpacked | F11: at most 100 characters inside a ZIP, so a path unpacked in the job's folder normally stays within Windows' 260. |
+| R352 | The same slice: F9 didn't say what Pause, a lost connection, a store that stops us, or Cancel does to a half-built ZIP | F9 "When images fail" and "Resume". |
+| R353 | The same slice: what isn't saved yet | Images on another site than the store's or Shopify's CDN (they need F11's access question, slice C) and SVG drawings (they need F10's cleaning, slice D) are skipped and listed with the reason. An image over 100 MB is listed as failed, not asked about. An image that redirects is listed "this image moves to another address". |
+| R354 | The same slice: F8's Shopify CSV export | It offers "Save these products' images…" for the products it exports, as F9 asks. |
+| R355 | The same slice: still open | No live store was asked for images yet. F9's acceptance (a 2,000-image job resumed after the panel is closed) holds in tests with made-up answers; by hand on a store it belongs to M4's manual check. |
+| R356 | M4 slice B: F11 didn't say what "max dimension" does to a type Chrome can't write | F11: with the file type "as sent", a GIF, AVIF, BMP or ICO isn't made smaller, and says so. Turning it into a PNG would change a type the user asked to keep. |
+| R357 | The same slice: a photo's rotation is one of the details a converted file loses | F11: the new file is turned instead. |
+| R358 | The same slice: Chrome doesn't refuse a WebP over 16,383 px a side, it cuts it off without a word | F11: such an image is saved unconverted, with the reason. Every converted file's size is checked before it is saved. |
+| R359 | The same slice: F14 had the quality and the background, but not the choices they belong to | F14: the rows "File type" and "Longest side". The dialog keeps what was chosen, as it does for names and folders. |
+| R360 | The same slice: is a job "finished with gaps" when some images couldn't be converted? | No: every image was saved. The dialog says beforehand that animated ones stay as they are; the manifest and the report name each one, and count them. |
+| R361 | The same slice: still open | SVG → PNG waits for SVG saving (slice D). No real HEIC file was tried: Chrome has no decoder for it, and it is kept as it came like a TIFF, which was tried. No live store was asked yet. |
+| R362 | M4 slice C: F11's "ZIP (default for >1 file)" left one image open | F11: one image, used once, is saved as it is, whatever the setting. One image that several products use still goes in a ZIP, with a folder for each. |
+| R363 | The same slice: "If denied" spoke of the whole job | F11: only the images on the refused sites are downloaded by Chrome, beside the ZIP with the rest. Each is saved once, however many products use it: every copy would be another request, with the user's cookies. An SVG saved so counts as not saved and can be deleted: it was never cleaned (F10 "SVG safety"). |
+| R364 | The same slice: refusing Chrome's question was the only way to say no to other sites, and it still sends them a request with cookies | F11: the dialog names the sites, and "Leave them out" is a choice beside "Save those too". Images left out are listed as "on another site" and never offered again. |
+| R365 | The same slice: in a folder the user chose, nothing keeps two jobs of one minute apart (Chrome does so in Downloads) | F11: the second gets `-2`, so nothing there is ever written over. A paused job keeps its own folder when another is chosen meanwhile. |
+| R366 | The same slice: a long store address and collection name could use up the 150 letters | F11: at most 40 letters for the store and 32 for what is saved, which leaves at least 45 for the image's folder and name. |
+| R367 | The same slice: F11 names "Retry failed" and says no more | F11: a new job with only the images that failed, into the first job's folder, its files named `…_retry`, `…_retry2`. It isn't offered for images left out on purpose, bad addresses or SVGs. Beside it, "Let Chrome save n of them" for those a second try can't help: refused, moved to another address, or over 100 MB. |
+| R368 | The same slice: can a file Chrome downloads itself be stopped before it is saved, if it isn't an image? | No, F11 stays as it is. Chrome has an event for it, but listening to it makes Chrome drop the file names that this and other extensions ask for (measured). So the type is checked afterwards, and the job's row offers to delete what isn't an image. |
+| R369 | The same slice: F11 and F14 promise a list of sites with Revoke, and Settings is M6 | F14: until then the list is in the panel, shown only while there is a site in it. |
+| R370 | The same slice: still open | Tests can't click Chrome's own permission question or folder picker, so both are to be tried by hand with M4's manual check, as is "Ask where to save each file". "Give lasting access to this store" (DESIGN D56) isn't built: a paused job is shown only beside its store, where a click on the icon already gives access. No live store was asked yet. |
+| R371 | M4 slice D: F10 matches the same image across the page by "tested URL-rule presets", which come with slice E | F10: until then only Shopify's size parameters and size names are ignored, on `cdn.shopify.com` and a store's `/cdn/shop/`. On any other site two addresses that differ are two entries; if their bytes are the same they are still saved once. |
+| R372 | The same slice: "Measure sizes" would need access to other sites | F10: it measures what Store Scan can read by then (the page's own site, Shopify's CDN, sites with lasting access) and says how many it can't. Asking for access is for saving only. Nothing is decoded: a file's first bytes hold its size. |
+| R373 | The same slice: how long a list lasts, and what counts as a change | F10 "What the list represents". The selection is kept with it, also across rescans. |
+| R374 | The same slice: SVG product images were skipped (R353) | F9, F10, F11: they are cleaned and saved like a page's. This ends R353's second half; the first ended with slice C. |
+| R375 | The same slice: DESIGN's cleaning took out every `<style>`, and many drawings get their colours from one | F10 "SVG safety": it stays when it names nothing outside the file. Limits added: 5 MB, and 200,000 drawn parts, because a tiny file whose icons point at each other can draw millions and freeze the panel. |
+| R376 | The same slice: most icons are coloured by the page's CSS, and would all be black | F10: the page's `fill`, `stroke` and `color` of a drawing are written into the file. Rules deeper inside it are not, so the note stays. |
+| R377 | The same slice: "images the page itself loaded" isn't always known | F10 "Previews". The page is never asked to remember more: that would change the page. |
+| R378 | The same slice: DESIGN had a job wait "until the page is back" for `blob:` images | F10 "Edge cases": they end with their page for good, so there is nothing to wait for. |
+| R379 | The same slice: F11's "at the chosen scale" had no choice behind it | F11: a drawing's own size. F14 gets "Name template for a page's images", since a page has other words to name with than a product. |
+| R380 | The same slice: still open (its first point is done with slice E) | Slice E: picker, area, CSS selector, auto-scroll and URL rules, with the manifest's "rewritten URL + rule". No live site was scanned yet: the tests use a made-up page with every kind of image F10 names. Pages inside the page (iframes) are said, not read (F1). |
+| R381 | M4 slice E: F10 has the user click "a gallery/section", but what lies under the mouse is often a link, or one picture of it | F10 "Pick element": what may show an image is found through what covers it, and the arrow keys widen or narrow the choice. |
+| R382 | The same slice: which images an area has, and whose the page's icons are | F10: those at least partly in it, whatever the page is scrolled to; images that aren't shown are in no area. Icons and sharing pictures are in no part of the page, so only "Scan page" lists them. |
+| R383 | The same slice: what happens to the list while the user is still choosing | F10: it stays until the page is read again. Leaving the page, or the page moving to another address of its own, ends the choosing. |
+| R384 | The same slice: F10 says when scrolling stops, not what is listed then | F10 "Auto-scroll". Known limit, said beside the choice: a page that removes images again once they are scrolled past lists only those still there. |
+| R385 | The same slice: F10 leaves open which of several rules is used, and what "pages of a site" are | F10 "URL rules". |
+| R386 | The same slice: presets ship "only after each is tested on real samples" | None was, so none ships: that needs live sites, and the user's go-ahead. R371 stands until then: addresses of the same picture are matched on Shopify's CDN only. |
+| R387 | The same slice: which is the "one sample image" | F10: the first image of the job the rule is for. The others wait for it. Once a rule failed there it isn't tried again in that job, also after a pause; "Retry failed" tries it anew. "Try it on one image: 1 request" in the rule's form is for the user to see it work, and needs access to the site it leads to. |
+| R388 | The same slice: `photo-300x200.jpg` may now be the large original | F10: the page's names stay. A name is given before anything is fetched, and must also be right for an image whose rule fell back. The manifest has both addresses and the real size. |
+| R389 | The same slice: a rule that leads to another site, when the user leaves that site out or refuses access | F10, F11: the page's own address is used, and the manifest says why. Chrome's own downloader isn't tried for an address nobody has seen work. |
+| R390 | The same slice: a page may forbid scripts, styles and HTML made from text (Trusted Types) | F10 holds: choosing works there, tried with a page that forbids all three. A page can still notice that something was added to it, but not what or by whom. |
+| R391 | M4's building is done: still open | M4 is reached when "matrix sites pass manual QA". No live site was scanned yet: that needs the user's go-ahead. By hand as well: R370's points. |
+| R392 | M5 planning: F12 is too much for one step | M5 is built in slices: **A** the visible part, to a file or the clipboard, with the options every screenshot has; **B** the full page: scrolling, stitching, page changes and their undoing; **C** area and element; **D** "Capture at full width". |
+| R393 | M5 slice A: F11 gives each job a folder of its own; a folder for each single screenshot would only be in the way | F12 "Output": one folder per site. The name has the time to the second, so two never mix; in a folder the user chose, a second one of the same second gets `-2`. Nothing is written over. |
+| R394 | The same slice: "recorded with the file", but a job record may not say what page it was (F12 "Privacy") | F12 "Scale": the file carries it as its pixels per inch (96 for each time the page's own size), so a program that reads it shows the page at its real size. Where the page's own ratio agrees with the measured one it is used, because it is exact: at 150 % the measured one came out as 1.501. |
+| R395 | The same slice: where the caption goes, and a long address | F12 "Output": a white strip above the picture, which stays whole. The address takes up to four lines, then ends with "…"; the time is the user's own, with its distance from UTC. |
+| R396 | The same slice: which quality a JPG has | F12: 90 %, fixed. The setting for images may be far lower, and text suffers first. |
+| R397 | The same slice: "not kept in history unless the user chooses" | F12 "Privacy": nothing is kept, and no such choice is offered. The file's name is shown until the panel closes or the tab does. |
+| R398 | The same slice: a page may move on, or the user may go to another tab, in the moment the picture is taken | F12: it is thrown away and the panel says so. The page has to be the tab its window shows. While Store Scan scrolls the page for F10, no screenshot is offered. |
+| R399 | The same slice: still open | "Hide fixed elements in every frame" comes with slice B, which has the means to change the page, and will hold for the visible part too. No live site was tried, and Chrome's own side panel beside the page is checked by hand: the tests have the panel in a tab. |
+| R400 | M5 slice B: "fall back to a visible-only capture" for a page that won't scroll where told | F12 "Stitching": what fits together so far is kept instead, marked `_incomplete`, and the panel says why it ends there. A page that can't be scrolled at all gives its one screen, which is the same as before; one that stops half-way gives more. |
+| R401 | The same slice: "restart once" when content comes in above, but the first file may be saved already | F12 "Stitching": no restart once a file is saved, or it would be there twice. The second time, the picture goes on where the content is now, so nothing is missing or there twice; the warning stays, since what came in above isn't in it. |
+| R402 | The same slice: "stops on any scroll, click or key" also at the very moment of a picture | F12: after each picture the page is asked whether it is still where it was and still ours. If not, that picture is thrown away. |
+| R403 | The same slice: what "fixed" covers | F12 "Fixed and sticky elements": what is fixed to the window goes, except what is fixed inside a part that moves with the page, lies behind everything (a background), or holds most of the page. What sticks isn't hidden but put back in its own place in the page, or it would be missing. "In every frame" holds for the visible part too, the clipboard included. |
+| R404 | The same slice: "animations and transitions are paused", which leaves a part that fades in half-way for good | F12 "Animations": only those without an end stand still. The others are waited for, 1.5 s at most. |
+| R405 | The same slice: the window gets another width while a page is taken (the panel is dragged wider) | F12 "Scale": the same as another scale: begun once more, then ended. Another height does no harm. |
+| R406 | The same slice: the name of a picture that ends early, and one that is as long as allowed | F12 "Output": `_incomplete` where something ended it; not where the user's own length does (F14), which the panel says. A page in one file has no `_part1`. |
+| R407 | The same slice: still open | No live site was tried: "no seam or repeated strip on the matrix sites" is checked by hand, like the page beside Chrome's own side panel. What is inside other pages' frames (F1) moves as it likes. |
+| R408 | M5 slice C: the F10 picker prefers a picture under the pointer to the link laid over it | F12 "Element mode": for a screenshot the topmost part is meant, whatever it is. The arrow keys take more or less, as in F10. |
+| R409 | The same slice: "hidden after the first frame" would leave a header lying over the element in the first one | F12 "Element mode": what stays in place and isn't part of the element, or around it, is hidden from the first screen on. What stays in place inside it follows the rule for the whole page. An element that itself stays in place is taken where it is, and the page isn't scrolled. |
+| R410 | The same slice: an element may be larger than what can be seen of it (a slider's row, a box with its rest cut off, a page wider than the window) | F12: the part that can be seen, and the panel says that some is missing. Store Scan opens nothing and scrolls nothing sideways. A box that scrolls by itself, picked as the element, is taken as it stands there; what is in such a box is scrolled to. |
+| R411 | The same slice: "Copy to clipboard" for an element or an area | Not offered, as F12 "Output" has it: Chrome allows it only within a click in the panel, and here the last click is on the page. |
+| R412 | The same slice: the pointer rests on the page after choosing, so menus and buttons there would show their pointed-at look | F12 "Page restore": while a picture of an element, an area or the whole page is taken, the page doesn't feel the pointer. A click, a key or the wheel still ends it. |
+| R413 | The same slice: still open | No live site was tried. An element that goes from the page meanwhile ends the picture with what there is of it, and the panel says so. |
+| R414 | M5 slice D: "Capture at full width" beside the buttons that are there already | F12: one more option of the screenshots, "Take it at the window's full width", for what is shown and for the whole page. While it is ticked, a part, an area and a copy can't be chosen (they need the panel), and a folder the user chose isn't used. |
+| R415 | The same slice: the user clicks the icon while the picture is taken | F12: that ends it there. The panel narrows the page, so the rest would no longer fit what there is. |
+| R416 | The same slice: two windows, and jobs in the panel that closes | F12: one at a time; a second one is refused with a message. Jobs pause as at any other closing (P7), and that is said before. |
+| R417 | The same slice: another tab is brought to the front and stays there. With the panel open the user sees that Store Scan waits; without it, the page would begin to scroll by itself hours later | F12: five minutes, then it ends with what there is. |
+| R418 | The same slice: B4 said the capture keeps the service worker awake by calling Chrome "every half second" | B4: it doesn't while it waits for the page to be shown: Chrome ended the service worker after about half a minute then (measured). So Chrome is called every 20 seconds as well. |
+| R419 | The same slice: how long the result is kept for the next panel | F12: until a panel has shown it, its tab is closed, or Chrome is; in Chrome's memory only, never on disk (P3). It holds the file names, sizes and why it ended, no picture. If Chrome ends the service worker meanwhile, the page puts itself back, files already saved stay, and the next panel says that it was interrupted. |
+| R420 | The same slice: still open | M5's four slices are built. No live site was tried, and this option has been used in the test browser only, with its real side panel (spike 18 tried the closing in branded Chrome). M5's own check, "full-page on 5 matrix sites, page restored", is still to be done by hand. |
+| R421 | M6 planning: comparisons, history, statistics, settings and the store listing are too much for one step | M6 is built in slices: **A** the saved stores: what is kept of each, the space it takes, pins, deleting; **B** what changed between two loads; **C** what changed between visits, and saving a comparison as a file; **D** history backup and import; **E** product statistics and bestsellers (F7, F7b); **F** Settings with About (F14); **G** Web Store readiness. |
+| R422 | M6 slice A: "deleting a store removes all its records" (F13), but its jobs stayed for a day and the diagnostics log named it for a week | F13: both go with it, also with "Delete all history". Jobs of a site that isn't a saved store (its page's images) stay for their day, and so does a job still running. |
+| R423 | The same slice: what can be deleted by itself, and what a pin is for | F13: every load (product list, collection, collection list, which products each collection holds) can be deleted by itself; a visit only with its store. Only product lists have a Pin button, because only those are ever offered for clean-up. With history off nothing can be pinned: it goes after a day (R177). |
+| R424 | The same slice, measured: Chrome's figure for the space used **grew** from 32 to 60 MB when everything was deleted, and stayed there | F13: Store Scan counts what it has saved, in the background, and says "about". A product that two stores or two loads share counts for each store, and once in the total; a load's confirm step says what deleting it frees. Before a load: the store's own count × the average size of its products in the last load, or 5 KB. |
+| R425 | The same slice: where the offer and the number of product lists kept are | F13, F14: both in History, the offer also under the store's latest load. Changing the number deletes nothing. Data kept for a day while history was off is listed too and can be deleted at once; the panel no longer says "Nothing is saved" while history is off, as a load is, for a day. |
+| R426 | The same slice: 80 % of what Chrome allows is only reached when the disk is almost full (DESIGN V325) | B7, F13: a warning also with less than 1 GB free, in History and beside "Load all products", counting what the load would add. Agreed 2026-12-28, DESIGN D88. |
+| R427 | The same slice: still open | Slices B–G. Tried in the test browser only; the largest history timed was 88 MB (two loads of 25,000 made-up products). |
+| R428 | M6 slice B: F13 let two loads of different markets or sources be compared, but a store can offer other products in another market, and a sitemap leaves some out that the product list has | F13: between such loads a product in only one of them is "only in the earlier/later load". With gaps, one missing from the older load is "not seen" too, and never "newly public". |
+| R429 | The same slice: the table of changes left out variants that come and go, vendor, type, SKU, barcode, weight and the rest, though R290 speaks of comparing some of them | F13's table: "Variants" and "Other details". Variants of a product whose list was cut at 250 don't come or go; those products are counted. A compare-at price of `"0.00"` is none. |
+| R430 | The same slice: "matched by image id, then URL" would make every picture new between two sources, whose addresses for one file differ; and each source writes a description in its own way | F13: by id, then by file name. Descriptions are compared only within one source, and the panel says so. |
+| R431 | The same slice: a product that leaves a collection isn't "no longer public" | F13: "now in this collection", "no longer in this collection". |
+| R432 | The same slice: F13 labels a load with its language, but a load keeps none | F13: the market prefix stands for it. |
+| R433 | The same slice: F13 didn't say where a comparison is opened or whether it is kept | F13 "Where": under the latest load and in History; made from saved data only, and not saved. |
+| R434 | The same slice: still open | Saving a comparison as a file, new and gone collections, theme and app changes: slice C. The badge "14 prices changed since your last scan" stays in the backlog (B13b). Tried with made-up stores in the test browser only. |
+| R435 | M6 slice C: F13 said theme and app changes come from the saved visits, not what else is compared, nor what a missing value means | F13 "What changed between visits": the list of facts; the visitor's own and a previewed theme are left out; a value a visit didn't get is no change. |
+| R436 | The same slice: a visit sees only the pages the user opened, so an app on another page than last time would look new | F13: newly seen only if no earlier visit saw it on any page, or one said it was gone; no longer seen only if none of the visit's pages shows it. |
+| R437 | The same slice: F13's row for collections spoke only of new and gone ones | F13's table: also handle, title, description, image, published date and the store's own count. |
+| R438 | The same slice: "only if both snapshots built membership" says nothing of a run with gaps | F13: a collection not read in full in both isn't compared for its products; the panel counts those. |
+| R439 | The same slice: F13 didn't say where changes between visits are shown | F13 "Where": under the profile, against the visit before, and under each visit in History. |
+| R440 | The same slice: the comparison file's choices and rows | F13 "Comparison export": all or the kind shown; one row per change; the currency beside prices only. |
+| R441 | The same slice: a product that moved between collections has only an id in a membership run (D77) | F13: its name comes from the newest saved product list that has it. |
+| R442 | The same slice: still open | The badge "14 prices changed since your last scan" stays in the backlog (B13b). Tried with made-up stores in the test browser only. History's backup and import are slice D's. |
+| R443 | M6 slice D: F13 said the history can be exported and imported, not where, what the file is or what it holds | F13 "Backup": in the History section; one ZIP with every saved store. Named "Save a backup" and "Import a backup", as "export" already means product files (F8). |
+| R444 | The same slice: a load kept for a day while history is off would become permanent through a backup | F13: whatever has a day to go is left out, not only what is past it (DESIGN §7.5 said the second). |
+| R445 | The same slice: what happens to what is here already | F13: importing never replaces or deletes. The same visit or load is known by its id; a store in both keeps the first visit and the newer facts. |
+| R446 | The same slice: an import that ends in the middle | F13: all or nothing. |
+| R447 | The same slice: a damaged product must not become "no longer public" | F13: left out, and its load says it has a gap; half a collection list is no list, so it is left out whole. |
+| R448 | The same slice: a backup from a newer Store Scan | F13: refused with its own message, apart from "isn’t a backup". |
+| R449 | The same slice: a backup is a browsing record in one readable file | F13: the panel says it has no password. Encrypting it isn’t in v1: a forgotten password would lose the history. |
+| R450 | The same slice: still open | F0’s "export your history" after a failed data upgrade isn’t built: the database has had one layout so far, so no upgrade can fail. It is due with the first release that changes the layout. F13’s acceptance list is now tested. A backup was only made of made-up stores in the test browser. |
+| R451 | M6 slice E: F7 didn’t say which products the statistics are of, nor which price is a product’s highest | F7: of the products the list shows, and it says so; each product counts once, at its lowest variant price, for all three prices. What the store doesn’t say (no price, no availability) is counted apart. |
+| R452 | The same slice: a single wrong date, year 1 or 9999, would draw thousands of empty months | F7: months from the first with a product to the last, empty ones too; dates outside 2000–2099 count as none. A table gives the same numbers in words. |
+| R453 | The same slice: Shopify’s default robots rules keep crawlers off `/collections/*sort_by*` (web search, 2026-12-28) | F7b: a sorted page is asked for only when the user presses the button, one page for each press; never several in a row, never by itself. |
+| R454 | The same slice: F7b didn’t say what an order read for some products does to the list | F7, F7b: the sort is offered once there is an order; each product shows its place; the others come last. It is kept while the panel is open and never saved. |
+| R455 | The same slice: "hide the feature" would also hide it after a passing fault, and a page has product links that aren’t its list | F7b: the button goes only when the store has no such page or it names no product; otherwise "Try again". Only links in the page’s main part count, and the panel says when the order came from links. |
+| R456 | The same slice: `var meta` on collection pages isn’t documented anywhere (searched 2026-12-28) | F7b stays as it is, with its fallback. Shopify’s documented Storefront API can sort products by best-selling and is already used for headless stores (F5-FB): a sturdier way, if the page’s data goes away. Not built. |
+| R457 | The same slice: still open | The sorted page was only read from a made-up store in the test browser: whether real stores’ pages still carry that data is a live check, which waits for the user’s OK. |
+| R458 | M6 slice F: F14 doesn’t say where Settings is | F14: a view of the panel, not a page of its own. A page would be one more place to follow what is changed in the panel, and one more tab. The page’s view stays behind it, so an open dialog or a running job loses nothing. |
+| R459 | The same slice: F14 lists "Site access", "History" and the app list in Settings, and the panel had them already | F14: site access and the app list moved into Settings, which ends R369’s stopgap. The history stays on the panel’s front, where the saved stores are used from; Settings has its two settings and a button that goes there. The two settings are in both places and always agree. |
+| R460 | The same slice: four rows of the table had no effect yet | Both "Ask before" limits (requests and file size), the description view and the appearance now do what they say; F14 says what the two limits cover. A lower limit than the few requests needed to find the number can’t hold those back: they are what the question is asked with. |
+| R461 | The same slice: what the settings file holds | F14: every setting except the save location, which means nothing without the folder chosen on that computer, and the URL rules. The used CSS selectors aren’t in it: they say which sites’ pages someone worked on. |
+| R462 | The same slice: DESIGN’s cap of 256 KB is smaller than a file Store Scan itself can write | F14: 3 MB. A hundred URL rules with everything at its longest make about 2 MB. |
+| R463 | The same slice: does a file’s list of URL rules replace the list here? | F14: no, it adds to it. Replacing would delete rules without a word. The same rule in another form is replaced, and the list says so. |
+| R464 | The same slice: F14 and F15 promise attribution for an Apache-2.0 app list we seed from | F14: nothing was seeded. Every entry of our app list was found at a source of its own (R322, R335, `docs/qa/app-list-v3.md`), so there is nothing to credit. If that list is ever used, its notice comes with it. |
+| R465 | The same slice: how much of the log is shown | F14: the newest 100 entries, the newest first. The saved file has all of them, up to F14’s 1 MB and 7 days. |
+| R466 | The same slice: what a reset leaves alone | F14: URL rules, site access, used selectors and the history. They aren’t settings, and each has its own way to be removed. |
+| R467 | The same slice: "Follow system" and the formatted description | F14, F7: a colour chosen in Settings holds in the panel, on the welcome page and inside the formatted description’s frame, which takes nothing from the page around it. |
+| R468 | M6 slice G: the manifest had no description | The Web Store shows one of at most 132 characters, and so does Chrome's list of extensions: "Save a website’s content: Shopify product data, images and screenshots. What it reads stays on your computer." It is B14 item 6's single purpose. |
+| R469 | The same slice: a privacy policy is needed although nothing leaves the computer | Chrome asks for one, and for the kinds of data on the store's form, also when data is only kept locally (its user-data FAQ, read 2026-12-28). `docs/store/privacy-policy.md` says what is read, who gets a request, what is kept and how to delete it, and that the use of it meets the Limited Use rules. The form's "website content" and "web history" are ticked: the second for the history (F13). |
+| R470 | The same slice: pictures of a real store would show its owner's content | The store's pictures come from a made-up shop with drawings of our own, never from a real one (F0's notice). The listing says that Store Scan isn't made by or connected with Shopify. |
+| R471 | The same slice: the store icon filled its square | Chrome wants 96 × 96 drawn, with 16 clear pixels on each side, in the 128 × 128 file. Only that size changed. |
+| R472 | The same slice: a first upload with a `key` is refused | A release has two ZIPs: the team's, with the key, and the Web Store's, without. The store's item has an ID of its own. When the team moves to it, everyone's history and settings move by backup and settings file (F13, F14). |
+| R473 | The same slice: nobody could install Store Scan from its own documents | `docs/install.md` for the team, and a README that says what Store Scan is today. Chrome switches off an extension from a folder when Developer mode is off, so the guide says to leave it on. |
+| R474 | The user asked for a friendlier design, as easy as the ShopScan extension's (2026-12-28). The panel showed every flow of a store in one long page: to reach the screenshots meant to scroll past products, collections and apps | B5: the store's name and state on top, then six tabs, one section at a time. Learnt from ShopScan's public pictures: tabs, a tile per app with a short line and a label, one clear button. Not taken: its name, logo, texts, colours, pictures and advertisements. |
+| R475 | The new look: a hidden section can hold a job that waits for an answer, and the user wouldn't see it | B5: the tab has a mark, "…" while a job of it runs and "!" while one waits, also in words for a screen reader and on hover. Jobs and what was typed or chosen in a section go on as they were. |
+| R476 | The new look: the evidence took more room than the apps | F4: folded under each app, with its number. Every result still has it, and the file of unrecognised apps is unchanged. |
+| R477 | The new look: facts about how something was read (addresses, times, the way a picture is put together) stood between the user and the next button | Folded under "About this load", "About this list", "About screenshots" and "What points to Shopify". What is missing, what failed and what a button will cost stay in view (P1, P2). |
+| R478 | The new look: the text was smaller than meant. Chrome's own style for an extension's pages sets 75 %, and nothing undid it | B8: 14 px text, 12.6 px for notes. |
+| R479 | The new look: axe checks the contrast of text only, and only of what a test shows | B8: a test works out the contrast of every pair of the panel's colours, in light and dark: 4.5 to 1 for text and 3 to 1 for the edges of controls. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -1842,7 +2183,7 @@ max 1 MB, 7 days.
 | M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
 | M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |
-| M6 | F13 snapshots/diff, F7's stats panel and F7b bestsellers (R249), polish, Web Store readiness (About page with privacy statement and licence credits, F14) | Privacy test passes; listing draft |
+| M6 | In slices A–G (R421): F13 snapshots/diff, F7's stats panel and F7b bestsellers (R249), polish, Web Store readiness (About page with privacy statement and licence credits, F14; listing, privacy policy and pictures, B14 item 6) | Privacy test passes; listing draft |
 
 **M0.5 spike list** (each `[spike]` in the flows points here; the flow in brackets is updated with
 the answer). Answers so far, with their evidence: `docs/spikes.md` (runs 1–8, 2026-12-10 and 11;

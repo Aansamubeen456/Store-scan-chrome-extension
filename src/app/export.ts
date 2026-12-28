@@ -3,6 +3,7 @@
 // load's lock in shared mode for its whole run, so a scan or a delete waits and the file never
 // mixes two states. An export that stops early leaves no file behind; Resume starts it again.
 import type { ExportContent, ExportCounts, ExportFormat } from '../core/export/build';
+import { isImageJob } from '../core/images/job';
 import { importProblems, problemLines, type ImportCheck } from '../core/export/import-check';
 import { exportNames } from '../core/export/names';
 import { listNeedsAnyway } from '../core/export/collections';
@@ -62,9 +63,10 @@ export const isCollectionsExport = (job: Pick<JobRecord, 'type' | 'scope'>): boo
   job.type === 'export' &&
   (readExportScope(job.scope)?.kind === 'collection' || readListExportScope(job.scope) !== null);
 
-/** The files an export saved, by the names Chrome gave them; empty until the first is saved. */
+/** The files a job saved, by the names Chrome gave them; empty until the first is saved. */
 export function savedFilesOf(job: Pick<JobRecord, 'type' | 'cursor'>): string[] {
-  const files = job.type === 'export' ? job.cursor?.['files'] : undefined;
+  const saves = job.type === 'export' || isImageJob(job);
+  const files = saves ? job.cursor?.['files'] : undefined;
   return Array.isArray(files) ? files.filter((name) => typeof name === 'string') : [];
 }
 

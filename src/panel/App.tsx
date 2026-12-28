@@ -1,23 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ClickAccess } from '../app/access';
 import { CatalogJobs } from '../app/catalog';
 import { ExportJobs } from '../app/export';
+import { FullWidthResults } from '../app/full-width-panel';
+import { PageImages } from '../app/page-images';
+import { ImageJobs } from '../app/product-images';
 import { JobEngine } from '../app/jobs';
 import { watchPage, type PageState, type PageWatch } from '../app/page';
+import { SiteAccess } from '../app/site-access';
+import { Screenshots } from '../app/shots';
 import { followStartup, type StartupState } from '../app/startup';
-import type { FingerprintList } from '../core/fingerprints/list';
+import { EMPTY_LIST, type FingerprintList } from '../core/fingerprints/list';
 import type { StoreScanDb } from '../db/open';
 import { extensionVersion } from '../platform/storage';
+import { followClosedTabs } from '../platform/tabs';
 import { STRINGS } from '../shared/strings';
 import { CatalogContext, type CatalogTools } from './catalog';
+import { copyPicture } from './dom/clipboard';
 import { inlineScripts } from './dom/scripts';
+import { cleanSvg, drawingSize, drawSvg } from './dom/svg';
 import { htmlToText } from './dom/text';
 import { readSitemapXml } from './dom/xml';
 import { FingerprintsContext } from './fingerprints';
-import { AppListView } from './views/AppListView';
 import { HistoryView } from './views/HistoryView';
+import { Icon } from './views/Icon';
 import { Message } from './views/Message';
 import { PageView } from './views/PageView';
+import { SettingsView } from './views/SettingsView';
 
 /** The start-up tasks' state, run once per panel (docs/DESIGN.md §4.6). */
 function useStartup(): StartupState {
@@ -31,15 +41,23 @@ function usePage(
   db: StoreScanDb,
   fingerprintVersion: number,
   access: ClickAccess,
+  engine: JobEngine,
 ): { state: PageState; scanAnyway(): void; recheck(): void } {
   const [state, setState] = useState<PageState>({ kind: 'starting' });
   const watch = useRef<PageWatch | null>(null);
 
   useEffect(() => {
-    const next = watchPage(setState, { db, inlineScripts, fingerprintVersion, access });
+    const next = watchPage(setState, {
+      db,
+      inlineScripts,
+      fingerprintVersion,
+      access,
+      // What follows the jobs follows what is saved: an open History lists the visit.
+      onSaved: () => engine.changed(),
+    });
     watch.current = next;
     return () => next.stop();
-  }, [db, fingerprintVersion, access]);
+  }, [db, fingerprintVersion, access, engine]);
 
   return {
     state,
@@ -100,7 +118,34 @@ function jobToolsFor(db: StoreScanDb): JobTools {
       extensionVersion: version,
       plainText: htmlToText,
     });
-    made = { access, tools: { db, engine, catalog, exports, access } };
+    // Access a job asked for goes once no job needs it, whichever window or panel ended the last one.
+    const sites = new SiteAccess(db);
+    sites.follow(({ added, removed }) => {
+      for (const origin of added) access.given(origin);
+      for (const origin of removed) void access.takenAway(origin);
+    });
+    const sweep = (): void => void sites.sweep().catch(() => undefined);
+    engine.follow(sweep);
+    sweep();
+    const pages = new PageImages({ access, sites, drawingSize });
+    const shots = new Screenshots({ copyPicture });
+    const fullWidth = new FullWidthResults(shots);
+    followClosedTabs((tabId) => {
+      pages.forget(tabId);
+      shots.forget(tabId);
+      fullWidth.closed(tabId);
+    });
+    // Drawings are read and drawn here for the same reason.
+    const images = new ImageJobs(engine, {
+      db,
+      access,
+      sites,
+      extensionVersion: version,
+      drawings: { clean: cleanSvg, draw: drawSvg },
+      readBlob: pages.readBlob,
+    });
+    const work = { engine, catalog, exports, images, pages, shots, fullWidth };
+    made = { access, tools: { db, ...work, sites, access } };
     jobTools.set(db, made);
   }
   return made;
@@ -108,35 +153,70 @@ function jobToolsFor(db: StoreScanDb): JobTools {
 
 function ConnectView({ db, fingerprints }: { db: StoreScanDb; fingerprints: FingerprintList }) {
   const { access, tools } = useMemo(() => jobToolsFor(db), [db]);
-  const { state, scanAnyway, recheck } = usePage(db, fingerprints.version, access);
+  const { state, scanAnyway, recheck } = usePage(db, fingerprints.version, access, tools.engine);
   return (
-    <FingerprintsContext value={fingerprints}>
-      <CatalogContext value={tools}>
-        <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />
-      </CatalogContext>
-    </FingerprintsContext>
+    <CatalogContext value={tools}>
+      <PageView state={state} onScanAnyway={scanAnyway} onRecheck={recheck} />
+    </CatalogContext>
   );
 }
 
 export function App() {
   const startup = useStartup();
+  const list = startup.kind === 'ready' ? startup.fingerprints : EMPTY_LIST;
+  const [inSettings, setInSettings] = useState(false);
+  const history = useRef<HTMLDetailsElement>(null);
+
+  // Settings' way to the saved stores: it opens them and puts the keyboard there.
+  const openHistory = (): void => {
+    flushSync(() => setInSettings(false));
+    if (history.current === null) return;
+    history.current.open = true;
+    history.current.querySelector('summary')?.focus();
+  };
 
   return (
-    <main className="panel">
-      <h1 className="panel__title">{STRINGS.appName}</h1>
-      <section className="panel__state" aria-live="polite">
-        {startup.kind === 'ready' ? (
-          <ConnectView db={startup.db} fingerprints={startup.fingerprints} />
-        ) : (
-          <StartupMessage state={startup} />
-        )}
-      </section>
-      {startup.kind === 'ready' ? (
-        <>
-          <HistoryView db={startup.db} />
-          <AppListView db={startup.db} inUse={startup.fingerprints.version} />
-        </>
-      ) : null}
-    </main>
+    <FingerprintsContext value={list}>
+      <main className="panel">
+        <div className="panel__top">
+          <img
+            className="panel__logo"
+            src="/icons/48.png"
+            alt=""
+            crossOrigin="anonymous"
+            referrerPolicy="no-referrer"
+          />
+          <h1 className="panel__title">{STRINGS.appName}</h1>
+          {startup.kind === 'ready' ? (
+            <button type="button" className="quiet" onClick={() => setInSettings((on) => !on)}>
+              <Icon name={inSettings ? 'back' : 'settings'} />
+              {inSettings ? STRINGS.settings.close : STRINGS.settings.open}
+            </button>
+          ) : null}
+        </div>
+        {startup.kind === 'ready' && inSettings ? (
+          <SettingsView
+            tools={jobToolsFor(startup.db).tools}
+            inUse={startup.fingerprints.version}
+            onHistory={openHistory}
+          />
+        ) : null}
+        {/* Hidden, not gone: its jobs, and what is open or typed in it, go on meanwhile. */}
+        <div hidden={inSettings}>
+          <section className="panel__state stack" aria-live="polite">
+            {startup.kind === 'ready' ? (
+              <ConnectView db={startup.db} fingerprints={startup.fingerprints} />
+            ) : (
+              <div className="card empty">
+                <StartupMessage state={startup} />
+              </div>
+            )}
+          </section>
+          {startup.kind === 'ready' ? (
+            <HistoryView ref={history} tools={jobToolsFor(startup.db).tools} />
+          ) : null}
+        </div>
+      </main>
+    </FingerprintsContext>
   );
 }

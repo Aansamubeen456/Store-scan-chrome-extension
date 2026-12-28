@@ -52,6 +52,23 @@ export async function listDiagnostics(db: StoreScanDb): Promise<DiagnosticEntry[
   return db.getAllFromIndex('diagnostics', 'time');
 }
 
+/** A deleted store isn't named in the log either (F13); null: no store is. */
+export async function forgetStoresInLog(
+  db: StoreScanDb,
+  storeKeys: ReadonlySet<string> | null,
+): Promise<void> {
+  const tx = db.transaction('diagnostics', 'readwrite');
+  let cursor = await tx.store.openCursor();
+  while (cursor !== null) {
+    const { storeDomain } = cursor.value;
+    if (storeDomain !== undefined && (storeKeys === null || storeKeys.has(storeDomain))) {
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+}
+
 export async function clearDiagnostics(db: StoreScanDb): Promise<void> {
   await db.clear('diagnostics');
 }
