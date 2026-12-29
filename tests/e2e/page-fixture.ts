@@ -16,7 +16,7 @@ export const PAGE_SWITCHES = [
   '--enable-unsafe-extension-debugging',
 ];
 
-export const test = base.extend<{ panel: Page }, { server: PageServer }>({
+export const test = base.extend<{ panel: Page; forgetRequests: void }, { server: PageServer }>({
   server: [
     // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
     async ({}, use) => {
@@ -25,6 +25,14 @@ export const test = base.extend<{ panel: Page }, { server: PageServer }>({
       await server.close();
     },
     { scope: 'worker' },
+  ],
+  // The server lasts for many test files: each test starts with no request seen, whatever ran before.
+  forgetRequests: [
+    async ({ server }, use) => {
+      server.seen.length = 0;
+      await use();
+    },
+    { auto: true },
   ],
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take an object pattern.
   context: async ({}, use) => {

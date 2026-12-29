@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.68 · **Date:** 2026-12-28 · **Implements:** SRS v1.58
+**Version:** 1.69 · **Date:** 2026-12-28 · **Implements:** SRS v1.58
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, and the short live check with F15's acceptance in V532–V536.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first run of GitHub's checks in V537–V539.
 
 ---
 
@@ -2757,6 +2757,8 @@ panel gets the focus back, so a change made there shows on return.
   requests per click). So the fixture turns it off with `chrome.sidePanel.setOptions({enabled:
   false})` once the panel tab is open: the service worker's `sidePanel.open` is then refused, and
   its hand-off still goes out (V174).
+- **Each test starts with no request seen** (`forgetRequests` in `tests/e2e/page-fixture.ts`, V537): the
+  server lasts for many test files, so a test would otherwise count what an earlier one asked for.
 - **Test pages** come from a local server (`tests/e2e/server.ts`, pages in `tests/e2e/pages/`)
   under `.test` names mapped with `--host-resolver-rules`. Outside script addresses are written
   with `type="text/plain"`: the page names them, Chrome never fetches them. They include a
@@ -3314,8 +3316,12 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
   `npm run package` (§14.4).
 - **`.github/workflows/checks.yml`**, on Windows, where Store Scan is built and used: one job for
   the code, `npm run check:audit` and `npm run package`, and four that share the end-to-end tests. In a
-  clean copy on our own computer each step passed, and one of the four shares (V518). **It hasn't run on
-  GitHub yet**: speed limits and window sizes there are open (§17).
+  clean copy on our own computer each step passed, and one of the four shares (V518). Its first run on
+  GitHub, on 2026-12-28, failed in two of the four shares (V537, V538).
+- **Slower there:** GitHub's machines took 1.6 times as long as ours, so a test may take 120 s there
+  instead of 45 s, and wait 10 s for a thing to show instead of 5 s (`playwright.config.ts`, V538).
+- **A failed end-to-end test is named on the run's own page**, with its reason (Playwright's `github`
+  reporter, V539): the log itself can be read only with an account.
 - **Never in CI:** the live check (§13.7), recording fixtures (§13.3), and signing the app list
   (§11.5).
 - **Locked down:**
@@ -3512,7 +3518,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Constructed stylesheets aren't blocked by a strict page CSP (right, inside our own shadow root, V424), and the ISOLATED world can add one next to the page's own | §10.3 | M5 |
 | A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
 | An empty `externally_connectable` blocks every other extension (yes, for messages and connections, V516) | §11.8 | M6 — answered |
-| The checks on GitHub pass on its machines: speed limits, window sizes, time (§14.5) | §14.5 | The first push with the workflow |
+| The checks on GitHub pass on its machines: speed limits, window sizes, time (§14.5; the first run failed in two of five jobs, V537, V538) | §14.5 | The next push |
 | A test can grant and remove an optional host permission without Chrome's prompt (no: the question waits for a person, so tests put a stand-in in `chrome.permissions`' place, V397) | §13.2 | M4 — answered |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
 | A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M2 |
@@ -4060,3 +4066,6 @@ R numbers.
 | V534 | Found while building it: §6.3 says another Storefront API version than the pinned one goes to the diagnostics log, and nothing read `X-Shopify-API-Version` | The fallback load reads it now and notes `graphql.other-version`, once a load. The load goes on as before. |
 | V535 | The trace check: five acceptance items carried no tag | F15's three points had their tests, which now carry `[F15-acceptance]`: M3 is 10 of 10. The other four wait for a check by hand or on live stores, and stay open: F5, F6 and F8 for `docs/qa/m2-acceptance.md`, F12 for its full-page pictures on matrix stores. |
 | V536 | `smoke:live` had asked no live store yet (V532) | Run on 2026-12-28 at the user's word: all eleven readers passed on every store they were tried on, 22 passes with 20 requests, nobody turned us away, and Shopify answered as the pinned API version. One store gave 11 weights in part grams, left blank as §6.2 says and as V254 found there. No reader needed a change; `docs/qa/release.md` now says what such a note means. |
+| V537 | The first run of GitHub's checks (V518), share 4: the best-selling test counted a request that the new test of `smoke:live` had made | The two run one after the other there, with one server; our own runs had them in different groups. Every test now starts with no request seen (§13.2). Shown both ways on our computer: the pair fails without the change and passes with it. |
+| V538 | The same run, share 1: it failed there and passes here, also in GitHub's order and with the browser's clock on UTC | Probably time: GitHub took 674 s for it and ours 425 s, and its longest test takes 31 s here with a limit of 45 s. On GitHub the limit is 120 s now, and 10 s for a thing to show. **Not proven:** the log needs an account; the next run tells. |
+| V539 | The same: why a test failed there could be read only when signed in | Playwright's `github` reporter notes each failure on the run's public page (§14.5). It names our own tests and made-up stores, nothing else. |
