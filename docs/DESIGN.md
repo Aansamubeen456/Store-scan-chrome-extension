@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.71 · **Date:** 2026-12-29 · **Implements:** SRS v1.58
+**Version:** 1.72 · **Date:** 2026-12-29 · **Implements:** SRS v1.58
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, and deleting on such a disk in V544–V546.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549.
 
 ---
 
@@ -520,7 +520,8 @@ once. There is no heartbeat yet: a worker that hangs shows a count that stands s
   3. Mark any `running` job whose `job:<id>` lock nobody holds as **paused** (§5.2) and offer
      Resume; then end every paused job that can no longer resume — past its window, or saved in
      an older cursor format (§5.3). A failure is logged (`jobs.startup-failed`, §11.7) and
-     start-up goes on; the next start-up tries again.
+     start-up goes on; the next start-up tries again. A job that a full disk has no room to mark is
+     handed to the panel's job engine, which speaks for it (§7.4, V547).
   4. Clean-up, at most once an hour (§7.4), including deletes left unfinished (§7.2).
   5. The weekly check for a newer app list (`app/updates.ts`, §11.5), only if the user allowed it.
      The panel doesn't wait for it, and a list it stores is used from the next opening (D82).
@@ -1400,8 +1401,11 @@ What we do:
   the user), stops the run and frees its locks. The panel asks the engine for a store's jobs
   (`JobEngine.jobsOf`), so it shows the job as paused at once. The engine tries to save that every 5 s and
   on a Resume click, until it is saved or the panel closes; the database says `running` meanwhile, so
-  another window does too, and after a closed panel the next start-up with room pauses the job as usual
-  (§4.6; V546). A
+  another window that was open already does too. A panel opened later finds the job without a lock (§4.6
+  step 3): with room it pauses it as usual, and without, its engine keeps that end in the same way, with
+  "disk full" as the reason, since that is what stands in the way now (V547). Two windows can then hold
+  the same end, so an end belongs to **one run**, known by the job's `lastUsedAt`, which every start
+  changes: a job resumed meanwhile is neither shown as paused nor stopped (V548). A
   job whose last step alone couldn't be saved ends the same way, and Resume finishes it. A delete of the
   store's data cancels such a job like a paused one (§7.2).
 - `navigator.storage.estimate()` feeds the "storage used" meter; the panel warns at 80 % (B7).
@@ -3540,7 +3544,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | An empty `externally_connectable` blocks every other extension (yes, for messages and connections, V516) | §11.8 | M6 — answered |
 | The checks on GitHub pass on its machines: speed limits, window sizes, time (yes: all five jobs in one run on 2026-12-29, V545) | §14.5 | M6 — answered |
 | "Delete" works on a disk with no room at all (yes, V544) | §7.2, §7.4 | M6 — answered |
-| A job left `running` by a closed panel, when the next panel opens on a disk that is still full: nothing can save that it paused, so it shows as running until a panel opens with room (V546) | §4.6, §7.4 | Before the first release |
+| A job left `running` by a closed panel is shown as paused when the next panel opens on a disk that is still full (yes, V547) | §4.6, §7.4 | M6 — answered |
 | A test can grant and remove an optional host permission without Chrome's prompt (no: the question waits for a person, so tests put a stand-in in `chrome.permissions`' place, V397) | §13.2 | M4 — answered |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
 | A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M2 |
@@ -4098,3 +4102,6 @@ R numbers.
 | V544 | V543's fault: what still works when Chrome refuses a write of 100 bytes? (3 of 3 tries, with Chrome's own storage limit; not on a physically full disk) | The panel starts, every transaction that only removes goes through, and small writes fit again right after the first of them. Only the delete's two notes failed: the mark on the load and cancelling its jobs. §7.2: without the mark a load goes in one transaction, and a job that can't be cancelled never stops the delete. Tests: each case, also one cut off halfway, in `history.test.ts`; the real limit in `full-disk.test.ts`. Five of the six new ones fail on the old code (the sixth checks that any other error still stops a delete); 20 of 20 runs passed under V540's strain. |
 | V545 | The third run of GitHub's checks (2026-12-29, `dae7d35`) | All five jobs passed, for the first time in one run: 2.8 minutes for the code, unit and browser tests, 4.1 to 11.3 for the end-to-end shares. |
 | V546 | Found while reading start-up for V544: it pauses the jobs of a closed panel with a write, which a full disk refuses | Open (§17). Start-up itself goes on, the job can be deleted with its store, and a later start-up with room pauses it. |
+| V547 | V546's fault | §4.6, §7.4: start-up hands the jobs it couldn't mark to the engine, which shows them as paused (disk full) and saves that once there is room, as for a run of its own (V540). Tests: `jobs.test.ts`, `startup.test.ts`, the real limit in `full-disk.test.ts`, and in the panel itself `catalog.spec.ts`, which reads "Running" on the old code. |
+| V548 | Two windows that remember the same paused job: one resumes it, and the other's late try to save the pause stops it | Possible for up to 5 s, since V540 too: the try asked only whether the job was running, not whether it was the same run. An end now names its run (`onlyRun`, §7.4). The test fails without that. 20 of 20 runs of the three files passed under V540's strain. |
+| V549 | Can the end-to-end tests fill the disk with Chrome's own limit, as the browser tests do? | No: with a limit of 4 MB the extension's database still took 250 MB, though `estimate()` says the limit; probably its `unlimitedStorage`. The end-to-end test refuses the panel's writes itself. |

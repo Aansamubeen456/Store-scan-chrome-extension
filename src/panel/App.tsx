@@ -11,7 +11,7 @@ import { watchPage, type PageState, type PageWatch } from '../app/page';
 import { SiteAccess } from '../app/site-access';
 import { Screenshots } from '../app/shots';
 import { followStartup, type StartupState } from '../app/startup';
-import { EMPTY_LIST, type FingerprintList } from '../core/fingerprints/list';
+import { EMPTY_LIST } from '../core/fingerprints/list';
 import type { StoreScanDb } from '../db/open';
 import { extensionVersion } from '../platform/storage';
 import { followClosedTabs } from '../platform/tabs';
@@ -87,6 +87,8 @@ function StartupMessage({ state }: { state: Exclude<StartupState, { kind: 'ready
   }
 }
 
+type Started = Extract<StartupState, { kind: 'ready' }>;
+
 interface JobTools {
   access: ClickAccess;
   tools: CatalogTools;
@@ -99,12 +101,12 @@ const jobTools = new WeakMap<StoreScanDb, JobTools>();
  * per open database, living as long as the panel page — Chrome frees their locks when it goes
  * (§5.2, §12.3).
  */
-function jobToolsFor(db: StoreScanDb): JobTools {
+function jobToolsFor({ db, stopped }: Started): JobTools {
   let made = jobTools.get(db);
   if (made === undefined) {
     const version = extensionVersion();
     const access = new ClickAccess();
-    const engine = new JobEngine({ db, extensionVersion: version });
+    const engine = new JobEngine({ db, extensionVersion: version, stopped });
     // Sitemaps are XML, and collections' descriptions HTML, parsed here: only the panel has a DOM
     // (§6.5).
     const catalog = new CatalogJobs(engine, {
@@ -151,8 +153,9 @@ function jobToolsFor(db: StoreScanDb): JobTools {
   return made;
 }
 
-function ConnectView({ db, fingerprints }: { db: StoreScanDb; fingerprints: FingerprintList }) {
-  const { access, tools } = useMemo(() => jobToolsFor(db), [db]);
+function ConnectView({ started }: { started: Started }) {
+  const { db, fingerprints } = started;
+  const { access, tools } = useMemo(() => jobToolsFor(started), [started]);
   const { state, scanAnyway, recheck } = usePage(db, fingerprints.version, access, tools.engine);
   return (
     <CatalogContext value={tools}>
@@ -196,7 +199,7 @@ export function App() {
         </div>
         {startup.kind === 'ready' && inSettings ? (
           <SettingsView
-            tools={jobToolsFor(startup.db).tools}
+            tools={jobToolsFor(startup).tools}
             inUse={startup.fingerprints.version}
             onHistory={openHistory}
           />
@@ -205,7 +208,7 @@ export function App() {
         <div hidden={inSettings}>
           <section className="panel__state stack" aria-live="polite">
             {startup.kind === 'ready' ? (
-              <ConnectView db={startup.db} fingerprints={startup.fingerprints} />
+              <ConnectView started={startup} />
             ) : (
               <div className="card empty">
                 <StartupMessage state={startup} />
@@ -213,7 +216,7 @@ export function App() {
             )}
           </section>
           {startup.kind === 'ready' ? (
-            <HistoryView ref={history} tools={jobToolsFor(startup.db).tools} />
+            <HistoryView ref={history} tools={jobToolsFor(startup).tools} />
           ) : null}
         </div>
       </main>

@@ -108,7 +108,7 @@ export const reportOf = async (saved: readonly SavedFile[]): Promise<string> =>
 export async function closePanel(test: TestDb, { engine }: Panel): Promise<void> {
   engine.stopAll();
   await vi.waitFor(async () => {
-    expect(await pauseOrphanedJobs(test.db, Date.now())).toBe(1);
+    expect(await pauseOrphanedJobs(test.db, Date.now())).toMatchObject({ changed: 1 });
   });
 }
 

@@ -58,11 +58,15 @@ const settled = (states: StartupState[]): Promise<StartupState> =>
     return last;
   });
 
-async function ready(): Promise<{ states: StartupState[]; db: StoreScanDb; close(): void }> {
+type Ready = Extract<StartupState, { kind: 'ready' }>;
+
+async function ready(): Promise<
+  { states: StartupState[]; close(): void } & Pick<Ready, 'db' | 'stopped'>
+> {
   const panel = await openPanel();
   const state = await settled(panel.states);
   if (state.kind !== 'ready') throw new Error(state.kind);
-  return { ...panel, db: state.db };
+  return { ...panel, db: state.db, stopped: state.stopped };
 }
 
 const kinds = (states: StartupState[]): string[] => states.map(({ kind }) => kind);
@@ -199,7 +203,7 @@ describe('settings at start-up (DESIGN §12.1)', () => {
 });
 
 describe('what a closed panel left (DESIGN §4.6 steps 3 and 4)', () => {
-  it('[D37] its running job is paused, and offers Resume', async () => {
+  async function leaveRunning(): Promise<void> {
     const before = await openTestDb();
     await before.put('jobs', {
       ...newJob({
@@ -215,11 +219,26 @@ describe('what a closed panel left (DESIGN §4.6 steps 3 and 4)', () => {
       state: 'running',
     });
     before.close();
-    const { db } = await ready();
+  }
+
+  it('[D37] its running job is paused, and offers Resume', async () => {
+    await leaveRunning();
+    const { db, stopped } = await ready();
     expect(await db.get('jobs', 'left')).toMatchObject({
       state: 'paused',
       stateReason: 'panel-closed',
     });
+    expect(stopped).toEqual([]);
+  });
+
+  it('[D37] on a disk with no room to save that, the panel is told of it and opens all the same', async () => {
+    await leaveRunning();
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('no room', 'QuotaExceededError');
+    });
+    const { db, stopped } = await ready();
+    expect(stopped).toMatchObject([{ id: 'left' }]);
+    expect(await db.get('jobs', 'left')).toMatchObject({ state: 'running' });
   });
 
   it('[D44] clean-up runs by itself, at most once an hour', async () => {

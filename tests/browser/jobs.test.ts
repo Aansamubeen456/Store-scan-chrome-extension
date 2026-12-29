@@ -6,6 +6,7 @@ import {
   JOBS_CHANNEL,
   JobEngine,
   pauseOrphanedJobs,
+  type EngineOptions,
   type JobContext,
   type JobRun,
 } from '../../src/app/jobs';
@@ -46,8 +47,8 @@ afterEach(async () => {
   });
 });
 
-function engine(): JobEngine {
-  const made = new JobEngine({ db, extensionVersion: '0.0.1' });
+function engine(options: Partial<EngineOptions> = {}): JobEngine {
+  const made = new JobEngine({ db, extensionVersion: '0.0.1', ...options });
   engines.push(made);
   return made;
 }
@@ -568,6 +569,48 @@ describe('a disk with no room even to note that a job stopped (DESIGN §7.4)', (
     await expect.poll(() => getJob(db, job.id)).toMatchObject(cancelled);
   });
 
+  it('[D37] jobs a closed panel left are shown as paused, then saved; one that runs is left alone', async () => {
+    const later = ownClock();
+    const left = [stored({ state: 'running' }), stored({ state: 'running' })];
+    const elsewhere = stored({ state: 'running' });
+    const late = stored({ state: 'paused', checkpointAt: -RESUME_WINDOW_MS });
+    for (const job of [...left, elsewhere, late]) await addJob(db, job);
+    const other = await tryHold(`job:${elsewhere.id}`);
+    if (other === null) throw new Error('lock taken');
+    held.push(other);
+    const disk = fullDisk();
+    const { changed, stopped } = await pauseOrphanedJobs(db, 10);
+    expect(changed).toBe(0);
+    expect(new Set(stopped.map(({ id }) => id))).toEqual(new Set(left.map(({ id }) => id)));
+    const panel = engine({ stopped });
+    for (const { id } of left) expect(await panel.job(id)).toMatchObject(PAUSED);
+    expect(await panel.job(elsewhere.id)).toMatchObject({ state: 'running' });
+    disk.free();
+    await later();
+    for (const { id } of left) await expect.poll(() => getJob(db, id)).toMatchObject(PAUSED);
+    expect(await stateOf(elsewhere.id)).toBe('running');
+  });
+
+  it('[D36] [D37] two windows know of the same one: resumed in one, the other doesn’t stop it', async () => {
+    const later = ownClock();
+    const job = stored({ state: 'running' });
+    await addJob(db, job);
+    const disk = fullDisk();
+    const { stopped } = await pauseOrphanedJobs(db, 10);
+    const [one, two] = [engine({ stopped }), engine({ stopped })];
+    expect(await two.job(job.id)).toMatchObject(PAUSED);
+    disk.free();
+    const { run, finish, contexts } = gatedRun();
+    expect(await one.resume(job.id, run)).toEqual({ kind: 'running' });
+    expect(await two.job(job.id)).toMatchObject({ state: 'running' });
+    await later();
+    // Its own try is over by now: whatever it did, it did before this answer.
+    expect(await two.job(job.id)).toMatchObject({ state: 'running' });
+    expect(contexts[0]?.signal.aborted).toBe(false);
+    finish();
+    await expect.poll(() => stateOf(job.id)).toBe('completed');
+  });
+
   it('[D42] the database closing meanwhile ends the tries, and is noted', async () => {
     const noted: string[] = [];
     attachDiagnosticsWriter((entry) => {
@@ -598,7 +641,7 @@ describe('start-up step 3 (DESIGN §4.6, §5.2)', () => {
     const other = await tryHold(`job:${elsewhere.id}`);
     if (other === null) throw new Error('lock taken');
     held.push(other);
-    expect(await pauseOrphanedJobs(db, 10)).toBe(1);
+    expect(await pauseOrphanedJobs(db, 10)).toEqual({ changed: 1, stopped: [] });
     expect(await getJob(db, orphan.id)).toMatchObject({
       state: 'paused',
       stateReason: 'panel-closed',
@@ -612,7 +655,7 @@ describe('start-up step 3 (DESIGN §4.6, §5.2)', () => {
     const older = stored({ state: 'paused', checkpointAt: RESUME_WINDOW_MS, cursor: { v: 0 } });
     const fresh = stored({ state: 'paused', checkpointAt: RESUME_WINDOW_MS, cursor });
     for (const job of [stale, older, fresh]) await addJob(db, job);
-    expect(await pauseOrphanedJobs(db, RESUME_WINDOW_MS + 1)).toBe(2);
+    expect(await pauseOrphanedJobs(db, RESUME_WINDOW_MS + 1)).toMatchObject({ changed: 2 });
     expect(await getJob(db, stale.id)).toMatchObject({
       state: 'completed_with_gaps',
       stateReason: 'not-resumed-in-time',

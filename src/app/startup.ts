@@ -5,6 +5,7 @@
 // step 3 (pausing the jobs of a closed panel, M2), step 4 (clean-up) and step 5 (the weekly check
 // for a newer app list, only if the user allowed it).
 import type { FingerprintList } from '../core/fingerprints/list';
+import type { JobRecord } from '../core/jobs/job';
 import { addDiagnostic, pruneDiagnostics } from '../db/diagnostics';
 import { openForStartup, type StoreScanDb } from '../db/open';
 import {
@@ -30,8 +31,16 @@ export type StartupState =
   | { kind: 'starting' }
   /** Another window still has the old database open (§7.3). */
   | { kind: 'blocked' }
-  /** `fingerprints`: the app and theme list in use (F15). */
-  | { kind: 'ready'; db: StoreScanDb; fingerprints: FingerprintList }
+  /**
+   * `fingerprints`: the app and theme list in use (F15). `stopped`: jobs of a closed panel that the
+   * full disk had no room to save as paused (§7.4).
+   */
+  | {
+      kind: 'ready';
+      db: StoreScanDb;
+      fingerprints: FingerprintList;
+      stopped: readonly JobRecord[];
+    }
   /** A newer Store Scan made this data: nothing starts, nothing is deleted (D62). */
   | { kind: 'newer-data'; madeBy: string | null }
   /** The upgrade was rolled back; the old data is open read-only, if there was any (§7.3). */
@@ -112,8 +121,9 @@ async function runStartup(onState: (state: StartupState) => void): Promise<Start
   const fingerprints = await activeFingerprints(db);
 
   // Step 3: a job left running by a closed or crashed panel is paused, and offers Resume.
+  let stopped: readonly JobRecord[] = [];
   try {
-    await pauseOrphanedJobs(db, Date.now());
+    ({ stopped } = await pauseOrphanedJobs(db, Date.now()));
   } catch (error) {
     logDiagnostic({ area: 'startup', code: 'jobs.startup-failed', detail: errorName(error) });
   }
@@ -124,7 +134,7 @@ async function runStartup(onState: (state: StartupState) => void): Promise<Start
   // Step 5: app-list updates (F15), off until the user allows them; never blocks the panel.
   void checkAtStartup({ db });
 
-  return { kind: 'ready', db, fingerprints };
+  return { kind: 'ready', db, fingerprints, stopped };
 }
 
 function attachWriter(db: StoreScanDb, enabled: boolean): void {

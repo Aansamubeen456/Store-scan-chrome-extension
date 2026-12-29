@@ -74,7 +74,8 @@ export async function allJobs(db: StoreScanDb): Promise<JobRecord[]> {
 
 /**
  * Moves a job (§5.6). Returns the job as saved, or null if it is gone or the move isn't allowed
- * from the state it is in now. `touch`: a person did this (Pause, Resume, Cancel).
+ * from the state it is in now. `touch`: a person did this (Pause, Resume, Cancel). `onlyRun`: only
+ * the run that began then, not one resumed since: a job's `lastUsedAt` changes with every start.
  */
 export async function moveJob(
   db: StoreScanDb,
@@ -82,7 +83,7 @@ export async function moveJob(
   to: JobState,
   reason: JobReason | undefined,
   now: number,
-  options: { touch?: boolean; onlyFrom?: JobState } = {},
+  options: { touch?: boolean; onlyFrom?: JobState; onlyRun?: number } = {},
 ): Promise<JobRecord | null> {
   const tx = moveTx(db);
   const jobs = tx.objectStore('jobs');
@@ -90,7 +91,8 @@ export async function moveJob(
   let next: JobRecord | null = null;
   if (
     current !== undefined &&
-    (options.onlyFrom === undefined || current.state === options.onlyFrom)
+    (options.onlyFrom === undefined || current.state === options.onlyFrom) &&
+    (options.onlyRun === undefined || current.lastUsedAt === options.onlyRun)
   ) {
     next = moved(current, to, reason, now);
     if (next !== null) {

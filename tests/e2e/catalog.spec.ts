@@ -3,7 +3,7 @@
 // cookies or referrer (P9), the job listed and the report shown.
 import { expect, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
+import { clickIcon, heading, openTab, stored, test, unique, showSection } from './page-fixture';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
@@ -91,6 +91,56 @@ test('[F5] [D37] a page cut off by Pause was sent without cookies or referrer; R
     '/products.json',
   ]);
   for (const seen of asked) expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+});
+
+test('[D37] a load cut off by closing the panel is shown as paused on a full disk too, and goes on once there is room', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  const before = server.seen.length;
+  const release = server.hold(STORES.online, '/products.json');
+  await showSection(panel, 'products');
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect
+    .poll(() => server.seen.slice(before).some((seen) => seen.path === '/products.json'))
+    .toBe(true);
+
+  // The panel closes, and opens where nothing can be written. A stand-in: Chrome's own storage limit
+  // for tests doesn't hold for an extension's data (tests/browser/full-disk.test.ts has the real one).
+  await panel.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (document.documentElement.dataset['room'] !== 'yes')
+        throw new DOMException('no room', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  await panel.reload();
+  release();
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
+  const jobs = panel.locator('.jobs');
+  await expect(
+    panel.getByText(`${STRINGS.jobs.catalog} — ${STRINGS.jobs.state.paused}`),
+  ).toBeVisible();
+  await expect(jobs.getByText(STRINGS.jobs.reason['disk-full'])).toBeVisible();
+  const saved = async (): Promise<string[]> =>
+    ((await stored(panel, 'jobs', null)) as { state: string }[]).map(({ state }) => state);
+  expect(await saved()).toEqual(['running']);
+
+  await panel.evaluate(() => (document.documentElement.dataset['room'] = 'yes'));
+  await expect.poll(saved, { timeout: 15_000 }).toEqual(['paused']);
+  await jobs.getByRole('button', { name: STRINGS.jobs.resume }).click();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  const total = FIXTURE_PRODUCTS.length;
+  await expect(panel.getByText(STRINGS.catalog.count(total, total))).toBeVisible();
 });
 
 test('[F5] a complete load whose count isn’t the store’s own says why', async ({

@@ -84,10 +84,13 @@ interface Waiting {
 interface Running {
   controller: AbortController;
   locks: HeldLock[];
+  /** The job's `lastUsedAt` since it started: tells this run from a later one of the same job. */
+  run: number;
 }
 
 /** How a run ended that the full disk had no room to note. */
 interface UnsavedEnd {
+  run: number;
   to: 'paused' | 'cancelled';
   reason: JobReason;
   at: number;
@@ -100,6 +103,8 @@ export interface EngineOptions {
   locks?: LockManager;
   /** Every panel's "jobs changed" messages; null where there is no BroadcastChannel. */
   channel?: BroadcastChannel | null;
+  /** Jobs of a closed panel that start-up had no room to save as paused (`pauseOrphanedJobs`). */
+  stopped?: readonly JobRecord[];
 }
 
 /** One per panel page. */
@@ -114,8 +119,9 @@ export class JobEngine {
   private readonly listeners = new Set<() => void>();
   private readonly ownsChannel: boolean;
   /**
-   * Runs that stopped here while the disk had no room even to say so (§7.4): the database still calls
-   * them running. This panel shows how they ended, and saves it once there is room.
+   * Runs that stopped here, or with a closed panel, while the disk had no room even to say so (§7.4):
+   * the database still calls them running. This panel shows how they ended, and saves it once there is
+   * room.
    */
   private readonly unsaved = new Map<string, UnsavedEnd>();
   private saveAgain: ReturnType<typeof setTimeout> | undefined;
@@ -136,6 +142,9 @@ export class JobEngine {
           ? new BroadcastChannel(JOBS_CHANNEL)
           : null;
     this.channel?.addEventListener('message', this.onMessage);
+    // Not "the panel was closed": it is the disk that keeps them from going on now.
+    for (const { id, lastUsedAt } of options.stopped ?? [])
+      this.keepUnsaved(id, lastUsedAt, 'paused', 'disk-full');
   }
 
   private readonly onMessage = (): void => {
@@ -217,15 +226,15 @@ export class JobEngine {
       this.unsaved.delete(jobId);
       return saved !== null;
     } catch (error) {
-      const ours = this.running.has(jobId) || this.unsaved.has(jobId);
-      if (!isQuotaError(error) || !ours) throw error;
-      this.keepUnsaved(jobId, to, reason);
+      const run = (this.running.get(jobId) ?? this.unsaved.get(jobId))?.run;
+      if (!isQuotaError(error) || run === undefined) throw error;
+      this.keepUnsaved(jobId, run, to, reason);
       return true;
     }
   }
 
-  private keepUnsaved(jobId: string, to: UnsavedEnd['to'], reason: JobReason): void {
-    this.unsaved.set(jobId, { to, reason, at: this.now() });
+  private keepUnsaved(jobId: string, run: number, to: UnsavedEnd['to'], reason: JobReason): void {
+    this.unsaved.set(jobId, { run, to, reason, at: this.now() });
     this.saveAgain ??= setTimeout(() => void this.saveEnds(), SAVE_END_AGAIN_MS);
   }
 
@@ -250,8 +259,11 @@ export class JobEngine {
   private async saveEnd(jobId: string): Promise<void> {
     const end = this.unsaved.get(jobId);
     if (end === undefined) return;
-    // Moved or deleted in another window meanwhile: that stands.
-    await moveJob(this.db, jobId, end.to, end.reason, end.at, { onlyFrom: 'running' });
+    // Moved, deleted or even resumed in another window meanwhile: that stands.
+    await moveJob(this.db, jobId, end.to, end.reason, end.at, {
+      onlyFrom: 'running',
+      onlyRun: end.run,
+    });
     if (this.unsaved.get(jobId) === end) this.unsaved.delete(jobId);
   }
 
@@ -273,7 +285,7 @@ export class JobEngine {
 
   private known(job: JobRecord): JobRecord {
     const end = this.unsaved.get(job.id);
-    if (end === undefined || job.state !== 'running') return job;
+    if (end === undefined || job.state !== 'running' || job.lastUsedAt !== end.run) return job;
     return moved(job, end.to, end.reason, end.at) ?? job;
   }
 
@@ -342,7 +354,7 @@ export class JobEngine {
       return { kind: 'not-startable' };
     }
     const controller = new AbortController();
-    this.running.set(job.id, { controller, locks: taken.locks });
+    this.running.set(job.id, { controller, locks: taken.locks, run: started.lastUsedAt });
     void this.execute(started, waiting.run, controller);
     return { kind: 'running' };
   }
@@ -377,7 +389,7 @@ export class JobEngine {
       }
     } catch (error) {
       // No room to note the end: paused, and Resume finishes it (§7.4).
-      if (isQuotaError(error)) this.keepUnsaved(job.id, 'paused', 'disk-full');
+      if (isQuotaError(error)) this.keepUnsaved(job.id, job.lastUsedAt, 'paused', 'disk-full');
       else this.giveUp(job.id, error);
     } finally {
       const entry = this.running.get(job.id);
@@ -469,15 +481,17 @@ export class JobEngine {
  * Start-up step 3 (§4.6, §5.2): a `running` job whose panel closed or crashed holds no lock any
  * more. Taking its `job:<id>` lock proves nobody runs it — a window that does still holds it — and
  * holding it while the job is marked paused means no window can start it in between. Paused jobs
- * past their window, or with an older cursor, end with gaps (§5.6, R220). Returns the number of
- * jobs changed.
+ * past their window, or with an older cursor, end with gaps (§5.6, R220).
+ *
+ * `stopped`: those the full disk had no room to mark, for the panel's engine to speak for (§7.4).
  */
 export async function pauseOrphanedJobs(
   db: StoreScanDb,
   now: number,
   locks: LockManager = navigator.locks,
-): Promise<number> {
+): Promise<{ changed: number; stopped: JobRecord[] }> {
   let changed = 0;
+  const stopped: JobRecord[] = [];
   for (const job of await jobsInState(db, 'running')) {
     const own = await tryHold(`job:${job.id}`, 'exclusive', locks);
     if (own === null) continue;
@@ -486,12 +500,20 @@ export async function pauseOrphanedJobs(
         onlyFrom: 'running',
       });
       if (paused !== null) changed += 1;
+    } catch (error) {
+      if (!isQuotaError(error)) throw error;
+      stopped.push(job);
     } finally {
       own.release();
     }
   }
-  changed += (await settleWaitingJobs(db, now)).length;
-  return changed;
+  try {
+    changed += (await settleWaitingJobs(db, now)).length;
+  } catch (error) {
+    // No room for that either: Resume ends such a job as well (§5.6).
+    if (!isQuotaError(error)) throw error;
+  }
+  return { changed, stopped };
 }
 
 /** Whether a job type is heavy (D34): one per store, two across all stores. */

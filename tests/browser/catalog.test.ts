@@ -283,7 +283,7 @@ describe('catalog load (SRS F5)', () => {
     );
     expect((await getJob(db, job.id))?.state).toBe('running');
 
-    expect(await pauseOrphanedJobs(db, Date.now())).toBe(1);
+    expect(await pauseOrphanedJobs(db, Date.now())).toMatchObject({ changed: 1 });
     expect(await getJob(db, job.id)).toMatchObject({
       state: 'paused',
       stateReason: 'panel-closed',

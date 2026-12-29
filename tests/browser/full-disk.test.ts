@@ -4,9 +4,11 @@
 // for that one line, and the panel then saves it later (V540).
 import { expect, it, vi } from 'vitest';
 import type { CatalogJobs } from '../../src/app/catalog';
+import { JobEngine, pauseOrphanedJobs } from '../../src/app/jobs';
 import { deleteLoads, deleteStoreHistory } from '../../src/app/history';
+import { newJob } from '../../src/core/jobs/job';
 import { clampSettings } from '../../src/core/settings/schema';
-import { getJob } from '../../src/db/jobs';
+import { addJob, getJob } from '../../src/db/jobs';
 import { madeUpStore } from './made-up-store';
 import {
   catalogPanel,
@@ -171,4 +173,23 @@ it('[F13] [D37] with no room at all, a whole store goes with its paused load', a
   ] as const)
     expect(await test.db.count(table)).toBe(0);
   expect(await engine.jobsOf(STORE_KEY)).toEqual([]);
+});
+
+it('[D37] with no room at all, a load that a closed panel left running is shown as paused', async () => {
+  await fillDisk(12_000_000);
+  const input = {
+    type: 'catalog',
+    storeKey: STORE_KEY,
+    scope: {},
+    settings,
+    unit: 'products',
+  } as const;
+  const left = newJob({ ...input, id: 'left', extensionVersion: '0.0.1', now: 1 });
+  await addJob(test.db, { ...left, state: 'running' });
+  await useUpTheRest();
+  const { stopped } = await pauseOrphanedJobs(test.db, Date.now());
+  const engine = new JobEngine({ db: test.db, extensionVersion: '0.0.1', stopped });
+  test.onClose(() => engine.close());
+  // Chrome sometimes finds room for that one line after all: then the database says it itself.
+  expect(await engine.jobsOf(STORE_KEY)).toMatchObject([{ id: 'left', state: 'paused' }]);
 });
