@@ -19,6 +19,7 @@ import {
 } from '../db/history';
 import { allJobs, deleteJob, jobsOfStore, moveJob } from '../db/jobs';
 import type { StoreScanDb } from '../db/open';
+import { isQuotaError } from '../shared/quota';
 import { heldLockNames, hold, tryHold } from './locks';
 
 export interface DeleteProgress {
@@ -71,7 +72,8 @@ async function deleteOf(
 ): Promise<void> {
   const asked = now();
   // First, so that no window starts one of them while the delete is under way.
-  for (const storeKey of storeKeys) await cancelWaitingJobsOf(db, storeKey, asked, now(), locks);
+  for (const storeKey of storeKeys)
+    await cancelWaitingJobsOf(db, storeKey, asked, now(), locks, 'leave');
   await deleteSnapshots(db, snapshots, onProgress, locks);
   await deleteStores(db, [...storeKeys]);
   for (const storeKey of storeKeys) await forgetJobsOf(db, storeKey, asked, now(), locks);
@@ -91,8 +93,9 @@ export async function deleteLoads(
   await deleteSnapshots(db, loads, onProgress, locks);
   const deleted = new Set(loads.map(({ id }) => id));
   for (const job of await allJobs(db)) {
+    // Left waiting, it says that its data was deleted when the user resumes it.
     if (job.snapshotId !== undefined && deleted.has(job.snapshotId))
-      await cancelIfWaiting(db, job, now(), locks);
+      await cancelIfWaiting(db, job, now(), locks, 'leave');
   }
 }
 
@@ -139,11 +142,18 @@ async function deleteUnderLock(
   }
 }
 
+/**
+ * What becomes of a job when the disk has no room to say that it was cancelled (§7.2): a delete never
+ * stops at that. Nor could a window start the job then, which has to be saved too.
+ */
+type NoRoom = 'leave' | 'delete';
+
 async function cancelIfWaiting(
   db: StoreScanDb,
   job: JobRecord,
   now: number,
   locks: LockManager,
+  noRoom: NoRoom,
 ): Promise<void> {
   if (FINAL_STATES.has(job.state)) return;
   // Called running, and nobody runs it: its panel closed, or the disk had no room to say that it
@@ -152,6 +162,9 @@ async function cancelIfWaiting(
   if (job.state === 'running' && own === null) return;
   try {
     await moveJob(db, job.id, 'cancelled', 'data-deleted', now, { onlyFrom: job.state });
+  } catch (error) {
+    if (!isQuotaError(error)) throw error;
+    if (noRoom === 'delete') await deleteJob(db, job.id, { onlyFrom: job.state });
   } finally {
     own?.release();
   }
@@ -163,9 +176,10 @@ async function cancelWaitingJobsOf(
   asked: number,
   now: number,
   locks: LockManager,
+  noRoom: NoRoom,
 ): Promise<void> {
   for (const job of await jobsOfStore(db, storeKey)) {
-    if (job.createdAt <= asked) await cancelIfWaiting(db, job, now, locks);
+    if (job.createdAt <= asked) await cancelIfWaiting(db, job, now, locks, noRoom);
   }
 }
 
@@ -180,7 +194,7 @@ async function forgetJobsOf(
   now: number,
   locks: LockManager,
 ): Promise<void> {
-  await cancelWaitingJobsOf(db, storeKey, asked, now, locks);
+  await cancelWaitingJobsOf(db, storeKey, asked, now, locks, 'delete');
   for (const { id, state, createdAt } of await jobsOfStore(db, storeKey)) {
     if (createdAt <= asked && FINAL_STATES.has(state)) await deleteJob(db, id);
   }

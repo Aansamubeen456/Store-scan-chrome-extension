@@ -4,6 +4,7 @@
 // for that one line, and the panel then saves it later (V540).
 import { expect, it, vi } from 'vitest';
 import type { CatalogJobs } from '../../src/app/catalog';
+import { deleteLoads, deleteStoreHistory } from '../../src/app/history';
 import { clampSettings } from '../../src/core/settings/schema';
 import { getJob } from '../../src/db/jobs';
 import { madeUpStore } from './made-up-store';
@@ -27,7 +28,22 @@ const noise = (length: number): string =>
     String.fromCharCode(
       ...crypto.getRandomValues(new Uint8Array(60_000)).map((n) => 33 + (n % 90)),
     ),
-  ).join('');
+  )
+    .join('')
+    .slice(0, length);
+
+/** Another job's rows, ever smaller, until Chrome refuses even 60 letters. */
+async function useUpTheRest(): Promise<void> {
+  let seq = 0;
+  for (let size = 1_000_000; size >= 60; size = Math.floor(size / 4)) {
+    const fits = (): Promise<boolean> =>
+      test.db.put('jobItems', { jobId: 'other', seq, rest: noise(size) }).then(
+        () => true,
+        () => false,
+      );
+    while (await fits()) seq += 1;
+  }
+}
 
 const at = { storeKey: STORE_KEY, origin: ORIGIN, prefix: '/', reported: null };
 const settings = clampSettings({ keepHistory: true });
@@ -116,3 +132,43 @@ it.each(LISTS)(
     expect(new Set(await count())).toEqual(new Set([260]));
   },
 );
+
+/** A load of 260 products that pauses at 250, on a disk that then has no room left at all. */
+async function pausedWithNoRoom() {
+  await fillDisk(12_000_000);
+  const large = noise(1_500_000);
+  const { request } = madeUpStore({ products: 260, body: (n) => (n > 250 ? large : '') });
+  const { engine, catalog } = catalogPanel(test, request);
+  await catalog.start(at, settings);
+  const { id } = await newestJob(test.db);
+  const { state, snapshotId = '' } = await stopped(engine, id);
+  expect(state).toBe('paused');
+  await useUpTheRest();
+  return { engine, catalog, id, snapshotId };
+}
+
+it('[F13] [D37] with no room at all, a load is still deleted, and its job says so', async () => {
+  const { engine, catalog, id, snapshotId } = await pausedWithNoRoom();
+  await deleteLoads(test.db, [{ id: snapshotId, storeKey: STORE_KEY }], Date.now);
+  expect(await test.db.count('snapshots')).toBe(0);
+  expect(await test.db.count('productRecords')).toBe(0);
+  // At once if there was room for that by then, else when the user resumes it.
+  await vi.waitFor(async () => {
+    if ((await engine.job(id))?.state === 'paused') await catalog.resume(id);
+    expect(await engine.job(id)).toMatchObject({ stateReason: 'data-deleted' });
+  });
+});
+
+it('[F13] [D37] with no room at all, a whole store goes with its paused load', async () => {
+  const { engine } = await pausedWithNoRoom();
+  await deleteStoreHistory(test.db, STORE_KEY, Date.now);
+  for (const table of [
+    'stores',
+    'snapshots',
+    'snapshotProducts',
+    'productRecords',
+    'jobs',
+  ] as const)
+    expect(await test.db.count(table)).toBe(0);
+  expect(await engine.jobsOf(STORE_KEY)).toEqual([]);
+});

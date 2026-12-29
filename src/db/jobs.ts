@@ -174,11 +174,18 @@ function checkpointTx<S extends StoreName>(db: StoreScanDb, stores: readonly S[]
   return db.transaction(['jobs', ...stores] as ('jobs' | S)[], 'readwrite');
 }
 
-/** Deletes a job and every one of its items. */
-export async function deleteJob(db: StoreScanDb, id: string): Promise<void> {
+/** Deletes a job and every one of its items; with `onlyFrom`, unless it moved meanwhile. */
+export async function deleteJob(
+  db: StoreScanDb,
+  id: string,
+  { onlyFrom }: { onlyFrom?: JobState } = {},
+): Promise<void> {
   const tx = db.transaction(['jobs', 'jobItems'], 'readwrite');
-  await tx.objectStore('jobItems').delete(itemsOf(id));
-  await tx.objectStore('jobs').delete(id);
+  const jobs = tx.objectStore('jobs');
+  if (onlyFrom === undefined || (await jobs.get(id))?.state === onlyFrom) {
+    await tx.objectStore('jobItems').delete(itemsOf(id));
+    await jobs.delete(id);
+  }
   await tx.done;
 }
 

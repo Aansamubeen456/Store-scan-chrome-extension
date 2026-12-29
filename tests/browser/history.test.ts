@@ -1,6 +1,6 @@
 // Deleting saved data in chunks under the snapshot lock, and hiding expired or half-deleted data
 // (docs/DESIGN.md §7.2, §7.4; D44, D46), against a real IndexedDB and real Web Locks.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   cleanUpSavedData,
   deleteAllHistory,
@@ -324,6 +324,91 @@ describe('Deleting one store or some of its loads (SRS F13)', () => {
       stateReason: 'data-deleted',
     });
     expect(await getJob(db, 'other')).toMatchObject({ state: 'paused' });
+  });
+});
+
+describe('a disk with no room even for the delete’s own notes (DESIGN §7.2)', () => {
+  /** Every write is refused; removing still works, as Chrome does it (full-disk.test.ts). */
+  function noRoom(): void {
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('no room', 'QuotaExceededError');
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+
+  it('[F13] [D46] a store goes with its waiting jobs; one that runs stays, and so does another store', async () => {
+    await seedSnapshot('one', 0, 700, 20);
+    await seedSnapshot('two', 690, 20);
+    await db.put('snapshots', catalogSnapshot('two', { storeKey: 'two.example' }));
+    await store('one.example');
+    await store('two.example');
+    await addJob(db, job('paused', { state: 'paused', snapshotId: 'one' }), [{ status: 'done' }]);
+    await addJob(db, job('nobody', { state: 'running', snapshotId: 'one' }));
+    await addJob(db, job('done', { state: 'completed', snapshotId: 'one' }));
+    await addJob(db, job('newer', { state: 'paused', createdAt: 6 }));
+    await addJob(db, job('running', { state: 'running' }));
+    await addJob(db, job('two', { state: 'paused', storeKey: 'two.example' }));
+    const own = await tryHold('job:running', 'exclusive');
+    if (own === null) throw new Error('lock taken');
+    held.push(own);
+    noRoom();
+    await deleteStoreHistory(db, 'one.example', () => 5);
+    expect(await db.getAllKeys('stores')).toEqual(['two.example']);
+    expect(await db.getAllKeys('snapshots')).toEqual(['two']);
+    expect(await db.count('snapshotProducts')).toBe(20);
+    expect(await db.count('productRecords')).toBe(20);
+    expect(await db.count('memberships')).toBe(0);
+    expect((await db.getAll('collections')).map((row) => row.snapshotId)).toEqual(['two']);
+    expect(await db.getAllKeys('jobs')).toEqual(['newer', 'running', 'two']);
+    expect(await db.count('jobItems')).toBe(0);
+  });
+
+  it('[F13] some loads go; a job waiting on them stays as it was', async () => {
+    await seedSnapshot('old', 0, 10);
+    await seedSnapshot('new', 5, 10);
+    await addJob(db, job('enrich', { state: 'paused', snapshotId: 'old', type: 'enrich' }));
+    noRoom();
+    await deleteLoads(db, [{ id: 'old', storeKey: 'one.example' }], () => 5);
+    expect(await db.getAllKeys('snapshots')).toEqual(['new']);
+    expect(await db.count('productRecords')).toBe(10);
+    expect(await getJob(db, 'enrich')).toMatchObject({ state: 'paused' });
+  });
+
+  it('[F13] cut off halfway, the load is whole: nothing shows it with products missing', async () => {
+    await seedSnapshot('s1', 0, 1_200, 20);
+    noRoom();
+    const remove = IDBObjectStore.prototype.delete;
+    const cut = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (
+      this: IDBObjectStore,
+      key,
+    ) {
+      const request = remove.call(this, key);
+      // The header goes last: every other row is gone by now.
+      if (this.name === 'snapshots') this.transaction.abort();
+      return request;
+    });
+    onTestFinished(() => cut.mockRestore());
+    await expect(deleteSnapshotRows(db, 's1')).rejects.toThrow();
+    expect(cut.mock.calls.length).toBeGreaterThan(1_200);
+    cut.mockRestore();
+    expect(await db.get('snapshots', 's1')).toMatchObject({ status: 'complete' });
+    expect(await db.count('snapshotProducts')).toBe(1_200);
+    expect(await db.count('productRecords')).toBe(1_200);
+    expect(await db.count('memberships')).toBe(20);
+
+    await deleteSnapshotRows(db, 's1');
+    expect(await db.count('snapshots')).toBe(0);
+    expect(await db.count('productRecords')).toBe(0);
+  });
+
+  it('[F13] any other error still stops the delete', async () => {
+    await seedSnapshot('s1', 0, 10);
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('closing', 'InvalidStateError');
+    });
+    onTestFinished(() => spy.mockRestore());
+    await expect(deleteStoreHistory(db, 'one.example', () => 5)).rejects.toThrow('closing');
+    expect(await db.count('snapshotProducts')).toBe(10);
   });
 });
 

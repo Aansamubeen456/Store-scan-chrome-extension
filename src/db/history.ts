@@ -2,6 +2,7 @@
 // D44, V179). The browser lock `snapshot:<id>` that makes a delete wait for an export or a scan is
 // taken by the caller (`app/history.ts`): this module only touches the database.
 import { DELETE_CHUNK_ROWS } from '../shared/limits';
+import { isQuotaError } from '../shared/quota';
 import type { StoreScanDb } from './open';
 import type { SnapshotRow } from './schema';
 
@@ -24,20 +25,16 @@ export async function markDeleting(db: StoreScanDb, snapshotId: string): Promise
   return row !== undefined;
 }
 
+/** All a snapshot has but its header. */
+const ROWS = ['snapshotProducts', 'productRecords', 'memberships', 'collections'] as const;
+type RowsTx = ReturnType<typeof rowsTx>;
+const rowsTx = (db: StoreScanDb) => db.transaction(ROWS, 'readwrite');
+
 /**
- * Step 2: removes up to `max` of the snapshot's rows in one transaction, with the product records
- * no other snapshot uses any more (found through the `hash` index). Returns how many rows it
- * removed: 0 means none are left.
+ * Removes up to `max` of the snapshot's rows, with the product records no other snapshot uses any
+ * more (found through the `hash` index). Returns how many rows it removed: 0 means none are left.
  */
-export async function deleteSnapshotChunk(
-  db: StoreScanDb,
-  snapshotId: string,
-  max: number = DELETE_CHUNK_ROWS,
-): Promise<number> {
-  const tx = db.transaction(
-    ['snapshotProducts', 'productRecords', 'memberships', 'collections'],
-    'readwrite',
-  );
+async function removeRows(tx: RowsTx, snapshotId: string, max: number): Promise<number> {
   // Asked for together, not row by row: a store of 25,000 products goes in seconds (V462).
   const products = tx.objectStore('snapshotProducts');
   const rows = await products.getAll(rowsOf(snapshotId), max);
@@ -63,6 +60,17 @@ export async function deleteSnapshotChunk(
     await Promise.all(keys.map((key) => store.delete(key)));
     removed += keys.length;
   }
+  return removed;
+}
+
+/** Step 2: one chunk, in a transaction of its own. */
+export async function deleteSnapshotChunk(
+  db: StoreScanDb,
+  snapshotId: string,
+  max: number = DELETE_CHUNK_ROWS,
+): Promise<number> {
+  const tx = rowsTx(db);
+  const removed = await removeRows(tx, snapshotId, max);
   await tx.done;
   return removed;
 }
@@ -82,9 +90,32 @@ export async function removeSnapshotHeader(db: StoreScanDb, snapshotId: string):
   return left === 0;
 }
 
+/**
+ * All of a snapshot in one transaction, for a disk with no room to mark it first (§7.2): Chrome still
+ * removes there, and one cut off halfway changes nothing, so no half-deleted load is ever shown.
+ */
+async function deleteAtOnce(db: StoreScanDb, snapshotId: string): Promise<void> {
+  const tx = db.transaction(['snapshots', ...ROWS], 'readwrite');
+  // A request that fails reports it; the transaction's own promise must not do so a second time.
+  tx.done.catch(() => undefined);
+  // The same four stores and one more, which idb's types take for another kind of transaction.
+  const rows = tx as unknown as RowsTx;
+  while ((await removeRows(rows, snapshotId, DELETE_CHUNK_ROWS)) > 0) {
+    // In steps all the same: a load of 25,000 products isn't read into memory whole.
+  }
+  await tx.objectStore('snapshots').delete(snapshotId);
+  await tx.done;
+}
+
 /** Steps 1–3 for one snapshot. Safe to run again after being cut off at any point. */
 export async function deleteSnapshotRows(db: StoreScanDb, snapshotId: string): Promise<void> {
-  if (!(await markDeleting(db, snapshotId))) return;
+  try {
+    if (!(await markDeleting(db, snapshotId))) return;
+  } catch (error) {
+    if (!isQuotaError(error)) throw error;
+    await deleteAtOnce(db, snapshotId);
+    return;
+  }
   while ((await deleteSnapshotChunk(db, snapshotId)) > 0) {
     // One transaction per chunk: a delete cut off here is finished by the next clean-up.
   }
