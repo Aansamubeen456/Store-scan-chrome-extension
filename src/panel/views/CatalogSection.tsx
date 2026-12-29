@@ -11,7 +11,6 @@ import { catalogLines, enrichmentLines } from '../../core/catalog/lines';
 import type { CatalogReport, FallbackReader } from '../../core/catalog/load';
 import type { JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
-import { jobsOfStore } from '../../db/jobs';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
@@ -36,7 +35,7 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
   const [snapshots, setSnapshots] = useState<CatalogSnapshotRow[]>([]);
 
   const refresh = useCallback(() => {
-    void jobsOfStore(tools.db, storeKey).then(
+    void tools.engine.jobsOf(storeKey).then(
       (all) =>
         setJobs(
           all

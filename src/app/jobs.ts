@@ -3,6 +3,7 @@
 // closes (found at the next start-up, `pauseOrphanedJobs`). Each job type brings its own `run`.
 import {
   JOB_KINDS,
+  moved,
   newJob,
   resumeCheck,
   type JobCursor,
@@ -19,6 +20,7 @@ import {
   getJob,
   JobNotRunning,
   jobsInState,
+  jobsOfStore,
   moveJob,
   settleWaitingJobs,
 } from '../db/jobs';
@@ -26,6 +28,8 @@ import type { StoreScanDb } from '../db/open';
 import type { StoreName } from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
 import { errorName } from '../shared/diagnostics';
+import { SAVE_END_AGAIN_MS } from '../shared/limits';
+import { isQuotaError } from '../shared/quota';
 import { releaseAll, takeJobLocks, tryHold, type BlockedBy, type HeldLock } from './locks';
 
 /** The channel every panel hears "jobs changed" on (§5.7). */
@@ -82,6 +86,13 @@ interface Running {
   locks: HeldLock[];
 }
 
+/** How a run ended that the full disk had no room to note. */
+interface UnsavedEnd {
+  to: 'paused' | 'cancelled';
+  reason: JobReason;
+  at: number;
+}
+
 export interface EngineOptions {
   db: StoreScanDb;
   extensionVersion: string;
@@ -102,6 +113,12 @@ export class JobEngine {
   private readonly running = new Map<string, Running>();
   private readonly listeners = new Set<() => void>();
   private readonly ownsChannel: boolean;
+  /**
+   * Runs that stopped here while the disk had no room even to say so (§7.4): the database still calls
+   * them running. This panel shows how they ended, and saves it once there is room.
+   */
+  private readonly unsaved = new Map<string, UnsavedEnd>();
+  private saveAgain: ReturnType<typeof setTimeout> | undefined;
   private draining = false;
   /** A lock freed up while the queue was being tried: try it again before stopping (§5.7). */
   private drainAgain = false;
@@ -174,22 +191,90 @@ export class JobEngine {
   }
 
   async pause(jobId: string, reason: JobReason = 'user-paused'): Promise<boolean> {
-    const moved = await moveJob(this.db, jobId, 'paused', reason, this.now(), {
-      touch: reason === 'user-paused',
-    });
+    const done = await this.end(jobId, 'paused', reason, reason === 'user-paused');
     this.running.get(jobId)?.controller.abort(reason);
     this.changed();
-    return moved !== null;
+    return done;
   }
 
   async cancel(jobId: string, reason: JobReason = 'user-cancelled'): Promise<boolean> {
-    const moved = await moveJob(this.db, jobId, 'cancelled', reason, this.now(), {
-      touch: reason === 'user-cancelled',
-    });
+    const done = await this.end(jobId, 'cancelled', reason, reason === 'user-cancelled');
     this.running.get(jobId)?.controller.abort(reason);
     this.dequeue(jobId);
     this.changed();
-    return moved !== null;
+    return done;
+  }
+
+  /** Pauses or cancels a job; one of this panel's own also when the disk has no room to save it. */
+  private async end(
+    jobId: string,
+    to: UnsavedEnd['to'],
+    reason: JobReason,
+    touch: boolean,
+  ): Promise<boolean> {
+    try {
+      const saved = await moveJob(this.db, jobId, to, reason, this.now(), { touch });
+      this.unsaved.delete(jobId);
+      return saved !== null;
+    } catch (error) {
+      const ours = this.running.has(jobId) || this.unsaved.has(jobId);
+      if (!isQuotaError(error) || !ours) throw error;
+      this.keepUnsaved(jobId, to, reason);
+      return true;
+    }
+  }
+
+  private keepUnsaved(jobId: string, to: UnsavedEnd['to'], reason: JobReason): void {
+    this.unsaved.set(jobId, { to, reason, at: this.now() });
+    this.saveAgain ??= setTimeout(() => void this.saveEnds(), SAVE_END_AGAIN_MS);
+  }
+
+  /** Tries again to save how runs ended, until each is saved or the panel closes. */
+  private async saveEnds(): Promise<void> {
+    let saved = false;
+    for (const jobId of [...this.unsaved.keys()]) {
+      try {
+        await this.saveEnd(jobId);
+        saved = true;
+      } catch (error) {
+        if (!isQuotaError(error)) this.giveUp(jobId, error);
+      }
+    }
+    this.saveAgain =
+      this.unsaved.size === 0
+        ? undefined
+        : setTimeout(() => void this.saveEnds(), SAVE_END_AGAIN_MS);
+    if (saved) this.changed();
+  }
+
+  private async saveEnd(jobId: string): Promise<void> {
+    const end = this.unsaved.get(jobId);
+    if (end === undefined) return;
+    // Moved or deleted in another window meanwhile: that stands.
+    await moveJob(this.db, jobId, end.to, end.reason, end.at, { onlyFrom: 'running' });
+    if (this.unsaved.get(jobId) === end) this.unsaved.delete(jobId);
+  }
+
+  /** The database closed (§7.3): the next start-up pauses the job (§4.6 step 3). */
+  private giveUp(jobId: string, error: unknown): void {
+    this.unsaved.delete(jobId);
+    logDiagnostic({ area: 'jobs', code: 'jobs.finish-failed', detail: errorName(error) });
+  }
+
+  /** A store's jobs as this panel knows them: also how one ended that isn't saved yet. */
+  async jobsOf(storeKey: string): Promise<JobRecord[]> {
+    return (await jobsOfStore(this.db, storeKey)).map((job) => this.known(job));
+  }
+
+  async job(jobId: string): Promise<JobRecord | null> {
+    const job = await getJob(this.db, jobId);
+    return job === null ? null : this.known(job);
+  }
+
+  private known(job: JobRecord): JobRecord {
+    const end = this.unsaved.get(job.id);
+    if (end === undefined || job.state !== 'running') return job;
+    return moved(job, end.to, end.reason, end.at) ?? job;
   }
 
   /** Something would pause if this panel were closed. */
@@ -209,6 +294,8 @@ export class JobEngine {
   /** Stops the runs, forgets the queue and stops listening, as when the panel's page goes away. */
   close(): void {
     this.stopAll();
+    this.unsaved.clear();
+    clearTimeout(this.saveAgain);
     this.queue.splice(0);
     this.listeners.clear();
     this.channel?.removeEventListener('message', this.onMessage);
@@ -217,6 +304,8 @@ export class JobEngine {
 
   private async tryStart(waiting: Waiting): Promise<StartResult> {
     const now = this.now();
+    // The disk may have room by now; if not, it can't start either.
+    await this.saveEnd(waiting.jobId);
     const job = await getJob(this.db, waiting.jobId);
     if (job === null || (job.state !== 'queued' && job.state !== 'paused')) {
       this.dequeue(waiting.jobId);
@@ -273,20 +362,23 @@ export class JobEngine {
     };
     let outcome: JobOutcome | null = null;
     let threw = false;
+    let full = false;
     try {
       outcome = await run(context);
     } catch (error) {
+      full = isQuotaError(error);
       threw = !(error instanceof JobNotRunning) && !controller.signal.aborted;
     }
     try {
       if (!controller.signal.aborted) {
         if (outcome !== null) await this.finish(job.id, outcome);
+        else if (full) await this.pause(job.id, 'disk-full');
         else if (threw) await this.finishAfterError(job.id);
       }
     } catch (error) {
-      // The database closed under the job (an upgrade asked for in another window, §7.3): it
-      // stays `running` in the database, and the next start-up pauses it (§4.6 step 3).
-      logDiagnostic({ area: 'jobs', code: 'jobs.finish-failed', detail: errorName(error) });
+      // No room to note the end: paused, and Resume finishes it (§7.4).
+      if (isQuotaError(error)) this.keepUnsaved(job.id, 'paused', 'disk-full');
+      else this.giveUp(job.id, error);
     } finally {
       const entry = this.running.get(job.id);
       this.running.delete(job.id);

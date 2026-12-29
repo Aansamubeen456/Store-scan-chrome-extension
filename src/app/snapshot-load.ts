@@ -34,6 +34,7 @@ import type {
 import { logDiagnostic } from '../platform/diagnostics';
 import type { DiagnosticCode } from '../shared/diagnostics';
 import { RESUME_WINDOW_MS } from '../shared/limits';
+import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome } from './jobs';
 import { storeRequest, type StoreRequestOptions } from './net';
 
@@ -128,9 +129,6 @@ export function stepOf(outcome: Outcome, now: number): Step {
 
 /** What the run returns once it has paused itself: the engine records the pause, not this. */
 export const PAUSED: JobOutcome = { state: 'completed_with_gaps', reason: 'finished-with-gaps' };
-
-const isQuotaError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'QuotaExceededError';
 
 export interface AskOptions {
   expect: Expect;

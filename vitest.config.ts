@@ -1,6 +1,7 @@
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 import { UPLOAD_CORE_ALIAS } from './scripts/upload-core.ts';
+import { PATIENCE_MS } from './tests/patience.ts';
 
 /** What the coverage limit holds for. */
 const COVERED = ['src/core/shopify', 'src/core/export', 'src/app', 'src/db'];
@@ -45,6 +46,8 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: ['tests/browser/**/*.test.ts'],
+          setupFiles: ['tests/browser/patience.ts'],
+          expect: { poll: { timeout: PATIENCE_MS } },
           browser: {
             enabled: true,
             headless: true,

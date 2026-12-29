@@ -71,10 +71,10 @@ async function deleteOf(
 ): Promise<void> {
   const asked = now();
   // First, so that no window starts one of them while the delete is under way.
-  for (const storeKey of storeKeys) await cancelWaitingJobsOf(db, storeKey, asked, now());
+  for (const storeKey of storeKeys) await cancelWaitingJobsOf(db, storeKey, asked, now(), locks);
   await deleteSnapshots(db, snapshots, onProgress, locks);
   await deleteStores(db, [...storeKeys]);
-  for (const storeKey of storeKeys) await forgetJobsOf(db, storeKey, asked, now());
+  for (const storeKey of storeKeys) await forgetJobsOf(db, storeKey, asked, now(), locks);
 }
 
 /**
@@ -92,7 +92,7 @@ export async function deleteLoads(
   const deleted = new Set(loads.map(({ id }) => id));
   for (const job of await allJobs(db)) {
     if (job.snapshotId !== undefined && deleted.has(job.snapshotId))
-      await cancelIfWaiting(db, job, now());
+      await cancelIfWaiting(db, job, now(), locks);
   }
 }
 
@@ -139,9 +139,22 @@ async function deleteUnderLock(
   }
 }
 
-async function cancelIfWaiting(db: StoreScanDb, job: JobRecord, now: number): Promise<void> {
-  if (job.state !== 'paused' && job.state !== 'queued') return;
-  await moveJob(db, job.id, 'cancelled', 'data-deleted', now, { onlyFrom: job.state });
+async function cancelIfWaiting(
+  db: StoreScanDb,
+  job: JobRecord,
+  now: number,
+  locks: LockManager,
+): Promise<void> {
+  if (FINAL_STATES.has(job.state)) return;
+  // Called running, and nobody runs it: its panel closed, or the disk had no room to say that it
+  // paused (§7.4).
+  const own = job.state === 'running' ? await tryHold(`job:${job.id}`, 'exclusive', locks) : null;
+  if (job.state === 'running' && own === null) return;
+  try {
+    await moveJob(db, job.id, 'cancelled', 'data-deleted', now, { onlyFrom: job.state });
+  } finally {
+    own?.release();
+  }
 }
 
 async function cancelWaitingJobsOf(
@@ -149,9 +162,10 @@ async function cancelWaitingJobsOf(
   storeKey: string,
   asked: number,
   now: number,
+  locks: LockManager,
 ): Promise<void> {
   for (const job of await jobsOfStore(db, storeKey)) {
-    if (job.createdAt <= asked) await cancelIfWaiting(db, job, now);
+    if (job.createdAt <= asked) await cancelIfWaiting(db, job, now, locks);
   }
 }
 
@@ -164,8 +178,9 @@ async function forgetJobsOf(
   storeKey: string,
   asked: number,
   now: number,
+  locks: LockManager,
 ): Promise<void> {
-  await cancelWaitingJobsOf(db, storeKey, asked, now);
+  await cancelWaitingJobsOf(db, storeKey, asked, now, locks);
   for (const { id, state, createdAt } of await jobsOfStore(db, storeKey)) {
     if (createdAt <= asked && FINAL_STATES.has(state)) await deleteJob(db, id);
   }

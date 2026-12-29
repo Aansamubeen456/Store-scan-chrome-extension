@@ -33,6 +33,7 @@ import {
 } from '../db/enrich';
 import { countJobItems } from '../db/jobs';
 import { STORE_REQUESTS_MAX } from '../shared/limits';
+import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
 import { storeRequest } from './net';
 import { PAUSED, stepOf, type CatalogDeps, type Step } from './snapshot-load';
@@ -61,9 +62,6 @@ export function readEnrichScope(value: unknown): EnrichScope | null {
   }
   return { snapshotId, origin, prefix };
 }
-
-const isQuotaError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'QuotaExceededError';
 
 export function enrichRun(deps: CatalogDeps): JobRun {
   return async (ctx) => {

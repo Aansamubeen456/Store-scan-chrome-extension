@@ -14,7 +14,6 @@ import { listLines, membershipLines } from '../../core/catalog/lines';
 import type { JobRecord } from '../../core/jobs/job';
 import type { Settings } from '../../core/settings/schema';
 import { collectionSnapshotsOf, collectionsOf, listSnapshotsOf } from '../../db/collections';
-import { jobsOfStore } from '../../db/jobs';
 import type {
   CollectionListSnapshotRow,
   CollectionRow,
@@ -49,7 +48,7 @@ function useCollectionsData(tools: CatalogTools, storeKey: string) {
   const [loads, setLoads] = useState<CollectionSnapshotRow[]>([]);
 
   const refresh = useCallback(() => {
-    void jobsOfStore(tools.db, storeKey).then(
+    void tools.engine.jobsOf(storeKey).then(
       (all) =>
         setJobs(
           all

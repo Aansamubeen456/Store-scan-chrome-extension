@@ -16,7 +16,6 @@ import {
 import { originalName } from '../../core/images/naming';
 import { TYPE_NAMES } from '../../core/images/type';
 import type { JobRecord } from '../../core/jobs/job';
-import { jobsOfStore } from '../../db/jobs';
 import { SCAN_IMAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { CatalogContext, type CatalogTools } from '../catalog';
@@ -464,7 +463,7 @@ function usePageJobs(tools: CatalogTools, hosts: string): JobRecord[] {
   useEffect(() => {
     let live = true;
     const refresh = (): void => {
-      void Promise.all(hosts.split(' ').map((host) => jobsOfStore(tools.db, host))).then(
+      void Promise.all(hosts.split(' ').map((host) => tools.engine.jobsOf(host))).then(
         (found) => {
           if (!live) return;
           setJobs(

@@ -66,11 +66,14 @@ export function testDb(): TestDb {
 }
 
 /** The panel's catalog jobs over a made-up store that answers through `request`. */
-export function catalogJobs(
+export const catalogJobs = (...of: Parameters<typeof catalogPanel>): CatalogJobs =>
+  catalogPanel(...of).catalog;
+
+export function catalogPanel(
   test: TestDb,
   request: NonNullable<CatalogDeps['request']>,
   deps: Partial<CatalogDeps> = {},
-): CatalogJobs {
+): { engine: JobEngine; catalog: CatalogJobs } {
   const engine = new JobEngine({ db: test.db, extensionVersion: '0.0.1' });
   const catalog = new CatalogJobs(engine, {
     db: test.db,
@@ -85,7 +88,7 @@ export function catalogJobs(
     catalog.close();
     engine.close();
   });
-  return catalog;
+  return { engine, catalog };
 }
 
 const STOPPED: readonly JobState[] = [
@@ -96,11 +99,11 @@ const STOPPED: readonly JobState[] = [
   'cancelled',
 ];
 
-/** The job, once it has paused or ended. */
-export function stopped(db: StoreScanDb, jobId: string): Promise<JobRecord> {
+/** The job, once it has paused or ended: as saved, or as a panel's engine knows it. */
+export function stopped(from: StoreScanDb | JobEngine, jobId: string): Promise<JobRecord> {
   return vi.waitFor(
     async () => {
-      const job = await getJob(db, jobId);
+      const job = await (from instanceof JobEngine ? from.job(jobId) : getJob(from, jobId));
       if (job === null || !STOPPED.includes(job.state)) throw new Error('still going');
       return job;
     },

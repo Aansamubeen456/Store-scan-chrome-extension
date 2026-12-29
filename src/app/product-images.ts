@@ -324,7 +324,7 @@ export class ImageJobs {
 
   async cancel(jobId: string): Promise<boolean> {
     this.waits.forget(jobId);
-    const job = await getJob(this.deps.db, jobId);
+    const job = await this.engine.job(jobId);
     const cancelled = await this.engine.cancel(jobId);
     // A run says for itself what it saved; a paused job has none.
     if (cancelled && job?.state === 'paused') await this.endPaused(job);

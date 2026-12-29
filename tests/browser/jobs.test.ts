@@ -1,7 +1,7 @@
 // The job engine against a real IndexedDB, real Web Locks and real BroadcastChannels
 // (docs/DESIGN.md §5, §13.1). Two engines in one page stand for two panels in two windows: they
 // share the origin's locks and hear each other's "jobs changed" messages, as panels do.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   JOBS_CHANNEL,
   JobEngine,
@@ -16,7 +16,7 @@ import { addJob, getJob, JobNotRunning } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
 import { DB_NAME } from '../../src/db/schema';
 import { attachDiagnosticsWriter } from '../../src/platform/diagnostics';
-import { RESUME_WINDOW_MS } from '../../src/shared/limits';
+import { RESUME_WINDOW_MS, SAVE_END_AGAIN_MS } from '../../src/shared/limits';
 
 let db: StoreScanDb;
 const engines: JobEngine[] = [];
@@ -474,6 +474,118 @@ describe('what a panel hears of its jobs (DESIGN §5.7)', () => {
     finish();
     await expect.poll(() => noted).toEqual(['jobs.finish-failed']);
     await expect.poll(async () => (await heldLockNames()).has(`job:${job.id}`)).toBe(false);
+  });
+});
+
+describe('a disk with no room even to note that a job stopped (DESIGN §7.4)', () => {
+  const noRoom = () => new DOMException('no room', 'QuotaExceededError');
+  /** Jobs' records can't be written until `free`. */
+  function fullDisk(): { free(): void } {
+    const { put } = IDBObjectStore.prototype;
+    let full = true;
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (full && this.name === 'jobs') throw noRoom();
+      return put.apply(this, args);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return { free: () => (full = false) };
+  }
+  /** Only the panel's own waiting: the database and `expect.poll` keep real time. */
+  function ownClock(): () => Promise<unknown> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    return () => vi.advanceTimersByTimeAsync(SAVE_END_AGAIN_MS);
+  }
+  /** A run that waits for `go`, then finds the disk full, as a checkpoint does. */
+  function runIntoFull(): { run: JobRun; go(): void } {
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    return { run: () => gate.then(() => Promise.reject(noRoom())), go };
+  }
+  const PAUSED = { state: 'paused', stateReason: 'disk-full' };
+
+  it('[D37] the panel says it paused, frees the store, and saves it once there is room', async () => {
+    const later = ownClock();
+    const panel = engine();
+    const { run, go } = runIntoFull();
+    const { job } = await panel.start(catalogOf('one'), run);
+    const disk = fullDisk();
+    let told = 0;
+    panel.follow(() => (told += 1));
+    go();
+    await expect.poll(() => panel.job(job.id)).toMatchObject(PAUSED);
+    expect(await panel.jobsOf('one')).toMatchObject([PAUSED]);
+    expect(await stateOf(job.id)).toBe('running');
+    await expect.poll(async () => (await heldLockNames()).size).toBe(0);
+    expect(told).toBeGreaterThan(0);
+
+    await later();
+    await expect.poll(() => panel.job(job.id)).toMatchObject(PAUSED);
+    expect(await stateOf(job.id)).toBe('running');
+    disk.free();
+    await later();
+    await expect.poll(() => getJob(db, job.id)).toMatchObject(PAUSED);
+  });
+
+  it('[D37] all saved but its end: Resume finishes it at once, or says no while the disk is full', async () => {
+    const panel = engine();
+    const { run, finish } = gatedRun();
+    const { job } = await panel.start(catalogOf('one'), run);
+    await expect.poll(async () => (await getJob(db, job.id))?.checkpointAt).toBeDefined();
+    const disk = fullDisk();
+    finish();
+    await expect.poll(() => panel.job(job.id)).toMatchObject(PAUSED);
+    const done: JobRun = () => Promise.resolve({ state: 'completed' });
+    await expect(panel.resume(job.id, done)).rejects.toThrow('no room');
+    expect(await panel.job(job.id)).toMatchObject(PAUSED);
+    disk.free();
+    expect(await panel.resume(job.id, done)).toEqual({ kind: 'running' });
+    await expect.poll(() => stateOf(job.id)).toBe('completed');
+  });
+
+  it('[D37] Pause and Cancel stop a run also then, and the last word is what is saved', async () => {
+    const later = ownClock();
+    const panel = engine();
+    const { run, finish, contexts } = gatedRun();
+    const { job } = await panel.start(catalogOf('one'), run);
+    await expect.poll(async () => (await getJob(db, job.id))?.checkpointAt).toBeDefined();
+    const disk = fullDisk();
+    expect(await panel.pause(job.id)).toBe(true);
+    expect(contexts[0]?.signal.aborted).toBe(true);
+    expect(await panel.job(job.id)).toMatchObject({ state: 'paused', stateReason: 'user-paused' });
+    expect(await panel.cancel(job.id)).toBe(true);
+    const cancelled = { state: 'cancelled', stateReason: 'user-cancelled' };
+    expect(await panel.job(job.id)).toMatchObject(cancelled);
+    // Another window's job isn't this panel's to speak for.
+    await expect(engine().cancel(job.id)).rejects.toThrow('no room');
+    finish();
+    await expect.poll(async () => (await heldLockNames()).size).toBe(0);
+    disk.free();
+    await later();
+    await expect.poll(() => getJob(db, job.id)).toMatchObject(cancelled);
+  });
+
+  it('[D42] the database closing meanwhile ends the tries, and is noted', async () => {
+    const noted: string[] = [];
+    attachDiagnosticsWriter((entry) => {
+      noted.push(entry.code);
+      return Promise.resolve();
+    }, true);
+    const later = ownClock();
+    const panel = engine();
+    const { run, go } = runIntoFull();
+    const { job } = await panel.start(catalogOf('one'), run);
+    fullDisk();
+    go();
+    await expect.poll(() => panel.job(job.id)).toMatchObject(PAUSED);
+    db.close();
+    await later();
+    await expect.poll(() => noted).toEqual(['jobs.finish-failed']);
+    await later();
+    expect(noted).toHaveLength(1);
   });
 });
 

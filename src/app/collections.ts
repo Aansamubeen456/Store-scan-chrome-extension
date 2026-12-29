@@ -36,12 +36,10 @@ import {
 } from '../db/collections';
 import type { CollectionListSnapshotRow, CollectionRow } from '../db/schema';
 import { RESUME_WINDOW_MS } from '../shared/limits';
+import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
 import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './snapshot-load';
 import { storeRequest } from './net';
-
-const isQuotaError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'QuotaExceededError';
 
 export function collectionsListRun(deps: CatalogDeps): JobRun {
   return async (ctx) => {

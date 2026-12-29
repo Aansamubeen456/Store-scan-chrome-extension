@@ -220,6 +220,11 @@ describe('Delete all history (SRS F13, DESIGN §7.2)', () => {
     await addJob(db, job('done', { state: 'completed', snapshotId: 's1' }));
     await addJob(db, job('page', { state: 'paused', type: 'page-images' }));
     await addJob(db, job('running', { state: 'running' }));
+    const own = await tryHold('job:running', 'exclusive');
+    if (own === null) throw new Error('lock taken');
+    held.push(own);
+    // Its panel is gone, or the full disk had no room to say that it paused (DESIGN §7.4).
+    await addJob(db, job('nobody', { state: 'running', snapshotId: 's1' }));
     await addJob(db, job('newer', { state: 'paused', createdAt: 6 }));
     await addJob(db, job('elsewhere', { state: 'paused', storeKey: 'site.example' }));
     await deleteAllHistory(db, () => 5);

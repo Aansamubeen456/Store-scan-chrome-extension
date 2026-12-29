@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.69 · **Date:** 2026-12-28 · **Implements:** SRS v1.58
+**Version:** 1.70 · **Date:** 2026-12-29 · **Implements:** SRS v1.58
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first run of GitHub's checks in V537–V539.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk.
 
 ---
 
@@ -1387,6 +1387,13 @@ What we do:
 - **Running out of space:** a write that fails with `QuotaExceededError` is rolled back whole —
   nothing half-written. The job pauses with "Not enough disk space for Store Scan's data" and the
   panel offers clean-up (§5.6).
+- **No room even to note the pause** (V540): the engine keeps how the run ended (paused, or cancelled by
+  the user), stops the run and frees its locks. The panel asks the engine for a store's jobs
+  (`JobEngine.jobsOf`), so it shows the job as paused at once. The engine tries to save that every 5 s and
+  on a Resume click, until it is saved or the panel closes; the database says `running` meanwhile, so
+  another window does too, and after a closed panel the next start-up pauses the job as usual (§4.6). A
+  job whose last step alone couldn't be saved ends the same way, and Resume finishes it. A delete of the
+  store's data cancels such a job like a paused one (§7.2).
 - `navigator.storage.estimate()` feeds the "storage used" meter; the panel warns at 80 % (B7).
   **Measured** (2026-12-22, V325): with `unlimitedStorage`, `quota` is the disk's free space plus
   what we already use — 20.02 GiB on a disk with 20.03 GiB free, and still 20.02 GiB after 100 MiB
@@ -3317,9 +3324,12 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 - **`.github/workflows/checks.yml`**, on Windows, where Store Scan is built and used: one job for
   the code, `npm run check:audit` and `npm run package`, and four that share the end-to-end tests. In a
   clean copy on our own computer each step passed, and one of the four shares (V518). Its first run on
-  GitHub, on 2026-12-28, failed in two of the four shares (V537, V538).
+  GitHub, on 2026-12-28, failed in two of the four shares (V537, V538); in the second, on 2026-12-29, all
+  four passed and two browser tests failed (V540–V542).
 - **Slower there:** GitHub's machines took 1.6 times as long as ours, so a test may take 120 s there
-  instead of 45 s, and wait 10 s for a thing to show instead of 5 s (`playwright.config.ts`, V538).
+  instead of 45 s, and wait 10 s for a thing to show instead of 5 s (`playwright.config.ts`, V538). The
+  browser tests wait up to 10 s everywhere (`tests/patience.ts`, V542): a wait ends as soon as the thing is
+  there, so only a failing test takes longer.
 - **A failed end-to-end test is named on the run's own page**, with its reason (Playwright's `github`
   reporter, V539): the log itself can be read only with an account.
 - **Never in CI:** the live check (§13.7), recording fixtures (§13.3), and signing the app list
@@ -3518,7 +3528,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | Constructed stylesheets aren't blocked by a strict page CSP (right, inside our own shadow root, V424), and the ISOLATED world can add one next to the page's own | §10.3 | M5 |
 | A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
 | An empty `externally_connectable` blocks every other extension (yes, for messages and connections, V516) | §11.8 | M6 — answered |
-| The checks on GitHub pass on its machines: speed limits, window sizes, time (§14.5; the first run failed in two of five jobs, V537, V538) | §14.5 | The next push |
+| The checks on GitHub pass on its machines: speed limits, window sizes, time (§14.5; not all in one run yet, V537–V542) | §14.5 | The next push |
+| "Delete" on a disk with no room at all: it first notes what it is about to delete, which can fail too (V543) | §7.2, §7.4 | Before the first release |
 | A test can grant and remove an optional host permission without Chrome's prompt (no: the question waits for a person, so tests put a stand-in in `chrome.permissions`' place, V397) | §13.2 | M4 — answered |
 | Sharing one ID between team builds and the Web Store item | §14.3 | Before publishing |
 | A Playwright profile keeps the extension's data when its folder is swapped for a new build | §14.4 | M2 |
@@ -4069,3 +4080,7 @@ R numbers.
 | V537 | The first run of GitHub's checks (V518), share 4: the best-selling test counted a request that the new test of `smoke:live` had made | The two run one after the other there, with one server; our own runs had them in different groups. Every test now starts with no request seen (§13.2). Shown both ways on our computer: the pair fails without the change and passes with it. |
 | V538 | The same run, share 1: it failed there and passes here, also in GitHub's order and with the browser's clock on UTC | Probably time: GitHub took 674 s for it and ours 425 s, and its longest test takes 31 s here with a limit of 45 s. On GitHub the limit is 120 s now, and 10 s for a thing to show. **Not proven:** the log needs an account; the next run tells. |
 | V539 | The same: why a test failed there could be read only when signed in | Playwright's `github` reporter notes each failure on the run's public page (§14.5). It names our own tests and made-up stores, nothing else. |
+| V540 | The second run: "every load pauses" on a full disk was still going after 10 s. Not slowness: under strain on our computer it took 1.6 s or never ended (12 of 15 runs) | **A fault in the extension.** On a full disk the pause is itself a write, and it failed too: the job stayed `running` with nothing behind it, and the user never read why. §7.4: the engine keeps the end, the panel shows it, and it is saved once there is room. An error of a full disk that a run didn't catch itself pauses the job too, instead of ending it with gaps. **Also changed §7.2's delete.** Tests: each case in `jobs.test.ts`; the real limit in `full-disk.test.ts`, 60 of 60 runs under the same strain. |
+| V541 | The second run: did V537 and V538 help? | Yes: all 170 end-to-end tests passed there, the longest share in 10.8 minutes. |
+| V542 | The second run: a ZIP cut off by the panel closing had not let go of its job within 1 s; and under strain here, two jobs "of the same minute" fell into two | The first takes up to 0.17 s here; GitHub's disk is slower. The browser tests' waits, 1 s by default, are 10 s now. The second fixed its clock only after the panel had taken the real one; it does so before now. |
+| V543 | Found on the way: "Delete" on a completely full disk fails (2 of 3 tries), though it would make room | Open (§17): it is to delete without its note when there is no room for one. |

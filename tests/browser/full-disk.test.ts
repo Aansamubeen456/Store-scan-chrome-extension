@@ -1,13 +1,14 @@
 // A disk that fills up while loads are saving (docs/DESIGN.md §7.4): Chrome's own storage limit, set
-// low, against a real IndexedDB in a bucket of its own (see `ownBucket`).
+// low, against a real IndexedDB in a bucket of its own (see `ownBucket`). Each load starts with room and
+// runs out of it. The panel is asked how it ended, not the database: Chrome sometimes finds no room even
+// for that one line, and the panel then saves it later (V540).
 import { expect, it, vi } from 'vitest';
 import type { CatalogJobs } from '../../src/app/catalog';
-import type { JobRecord } from '../../src/core/jobs/job';
 import { clampSettings } from '../../src/core/settings/schema';
 import { getJob } from '../../src/db/jobs';
 import { madeUpStore } from './made-up-store';
 import {
-  catalogJobs,
+  catalogPanel,
   fillDisk,
   newestJob,
   ORIGIN,
@@ -31,74 +32,87 @@ const noise = (length: number): string =>
 const at = { storeKey: STORE_KEY, origin: ORIGIN, prefix: '/', reported: null };
 const settings = clampSettings({ keepHistory: true });
 
-it('[D37] every load pauses with nothing half-written, and finishes once there is space', async () => {
-  const makeSpace = await fillDisk(12_000_000);
-  const large = noise(1_500_000);
-  const huge = noise(8_000_000);
+type Start = (catalog: CatalogJobs) => Promise<unknown>;
 
-  async function run(start: (catalog: CatalogJobs) => Promise<unknown>, catalog: CatalogJobs) {
-    await start(catalog);
-    return stopped(test.db, (await newestJob(test.db)).id);
-  }
-
-  // Barcodes and weights: the catalog fits, but not a second copy of its one large product.
-  const one = catalogJobs(test, madeUpStore({ products: 1, body: () => huge }).request);
-  const loaded = await run((catalog) => catalog.start(at, settings), one);
-  expect(loaded.state).toBe('completed');
-  const enriched = await run(
-    (catalog) =>
-      catalog.startEnrich(
-        {
-          storeKey: STORE_KEY,
-          snapshotId: loaded.snapshotId ?? '',
-          origin: ORIGIN,
-          prefix: '/',
-          products: [{ id: '1', handle: 'product-1' }],
-        },
-        settings,
-      ),
-    one,
-  );
-
-  // Lists: the first page fits, the ten large ones after it don't.
-  const many = madeUpStore({
-    products: 260,
-    collections: 260,
-    body: (n) => (n > 250 ? large : ''),
+/** The load pauses at `before`; with room again, Resume brings it to `after`. */
+async function pausesAndFinishes(
+  { engine, catalog }: ReturnType<typeof catalogPanel>,
+  start: Start,
+  makeSpace: () => Promise<void>,
+  { before, after, halfWay }: { before: number; after: number; halfWay(): Promise<void> },
+): Promise<void> {
+  await start(catalog);
+  const { id } = await newestJob(test.db);
+  expect(await stopped(engine, id)).toMatchObject({
+    state: 'paused',
+    stateReason: 'disk-full',
+    progress: { done: before },
   });
-  const lists = catalogJobs(test, many.request);
-  const products = await run((catalog) => catalog.start(at, settings), lists);
-  const collections = await run((catalog) => catalog.startCollections(at, settings), lists);
-
-  const paused: [CatalogJobs, JobRecord, before: number, after: number][] = [
-    [one, enriched, 0, 1],
-    [lists, products, 250, 260],
-    [lists, collections, 250, 260],
-  ];
-  for (const [, job, before] of paused) {
-    expect(job).toMatchObject({
-      state: 'paused',
-      stateReason: 'disk-full',
-      progress: { done: before },
-    });
-  }
-  // What each saved is exactly what its position says.
-  expect(await test.db.count('collections')).toBe(250);
-  expect(await test.db.count('snapshotProducts')).toBe(251);
-  expect(await test.db.count('productRecords')).toBe(251);
-
+  // What it saved is exactly what its position says.
+  await halfWay();
   await makeSpace();
-  for (const [catalog, job, , after] of paused) {
-    await catalog.resume(job.id);
-    await vi.waitFor(
-      async () =>
-        expect(await getJob(test.db, job.id)).toMatchObject({
-          state: 'completed',
-          progress: { done: after },
-        }),
-      { timeout: 10_000 },
-    );
-  }
-  expect(await test.db.count('collections')).toBe(260);
-  expect(await test.db.count('snapshotProducts')).toBe(261);
+  await catalog.resume(id);
+  await vi.waitFor(
+    async () =>
+      expect(await getJob(test.db, id)).toMatchObject({
+        state: 'completed',
+        progress: { done: after },
+      }),
+    { timeout: 10_000 },
+  );
+}
+
+it('[D37] barcodes and weights: a full disk pauses them with nothing half-written, and they finish once there is space', async () => {
+  // The catalog fits, but not a second copy of its one large product.
+  const makeSpace = await fillDisk(12_000_000);
+  const huge = noise(8_000_000);
+  const panel = catalogPanel(test, madeUpStore({ products: 1, body: () => huge }).request);
+  await panel.catalog.start(at, settings);
+  const loaded = await stopped(panel.engine, (await newestJob(test.db)).id);
+  expect(loaded.state).toBe('completed');
+  const chosen = {
+    storeKey: STORE_KEY,
+    snapshotId: loaded.snapshotId ?? '',
+    origin: ORIGIN,
+    prefix: '/',
+    products: [{ id: '1', handle: 'product-1' }],
+  };
+  await pausesAndFinishes(panel, (catalog) => catalog.startEnrich(chosen, settings), makeSpace, {
+    before: 0,
+    after: 1,
+    halfWay: async () => expect(await test.db.count('productRecords')).toBe(1),
+  });
 });
+
+/** Lists of 260: the first page fits, the ten large ones after it don't. */
+const LISTS: { name: string; start: Start; count: () => Promise<number[]> }[] = [
+  {
+    name: 'products',
+    start: (catalog) => catalog.start(at, settings),
+    count: () => Promise.all([test.db.count('snapshotProducts'), test.db.count('productRecords')]),
+  },
+  {
+    name: 'collections',
+    start: (catalog) => catalog.startCollections(at, settings),
+    count: () => Promise.all([test.db.count('collections')]),
+  },
+];
+
+it.each(LISTS)(
+  '[D37] $name: a full disk pauses the load with nothing half-written, and it finishes once there is space',
+  async ({ start, count }) => {
+    const makeSpace = await fillDisk(12_000_000);
+    const large = noise(1_500_000);
+    const store = madeUpStore({
+      products: 260,
+      collections: 260,
+      body: (n) => (n > 250 ? large : ''),
+    });
+    await pausesAndFinishes(catalogPanel(test, store.request), start, makeSpace, {
+      before: 250,
+      after: 260,
+      halfWay: async () => expect(new Set(await count())).toEqual(new Set([250])),
+    });
+    expect(new Set(await count())).toEqual(new Set([260]));
+  },
+);

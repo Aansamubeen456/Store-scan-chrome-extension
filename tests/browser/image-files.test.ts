@@ -286,8 +286,9 @@ describe('a folder the user chose (F11 "Where files go", §9.4)', () => {
   it('[F11] [D49] a large job’s parts, and nothing written over by a job of the same minute', async () => {
     const source = await loadStore(6);
     const limits = { partLimits: { bytes: 1_000_000, files: 4 } };
-    const panel = openPanel(undefined, limits);
+    // Before the panel opens: its engine keeps the clock it starts with.
     const now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 23, 9, 30));
+    const panel = openPanel(undefined, limits);
     const first = await start(panel, source, {}, { folder: root });
     expect((await stopped(test.db, first)).state).toBe('completed');
     now.mockReturnValue(Date.UTC(2026, 11, 23, 9, 30, 20));

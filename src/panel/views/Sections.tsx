@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from 'react';
 import type { JobRecord } from '../../core/jobs/job';
-import { jobsOfStore } from '../../db/jobs';
 import { STRINGS } from '../../shared/strings';
 import { CatalogContext } from '../catalog';
 import { sectionOfJob } from '../job-sections';
@@ -40,7 +39,7 @@ function useMarks(storeKey: string): Partial<Record<SectionId, Mark>> {
     if (tools === null) return;
     let live = true;
     const refresh = (): void =>
-      void jobsOfStore(tools.db, storeKey).then(
+      void tools.engine.jobsOf(storeKey).then(
         (jobs) => {
           if (live) setMarks(marksOf(jobs));
         },

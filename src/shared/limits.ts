@@ -37,6 +37,9 @@ export const DIAGNOSTICS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** §11.7: diagnostics entries kept in memory until the database is open. */
 export const DIAGNOSTICS_BUFFER_MAX = 50;
 
+/** §7.4: how often a job's end is tried again that the full disk had no room for. */
+export const SAVE_END_AGAIN_MS = 5_000;
+
 /** §7.4: clean-up runs at most this often. */
 export const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
