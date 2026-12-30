@@ -9,13 +9,13 @@ import {
   fallbackReport,
   firstGraphqlCursor,
   firstSitemapCursor,
+  graphqlMarket,
   graphqlPagesLeft,
   languageCode,
   mustAsk,
   readFallbackCursor,
   settleGraphqlPage,
   settleItem,
-  visitMarket,
   withMoreVariants,
   type GraphqlCursor,
   type GraphqlPageRead,
@@ -63,17 +63,29 @@ function sitemapCursor(listed: number, extra: Partial<SitemapCursor> = {}): Site
 
 describe('the market GraphQL names (§6.3)', () => {
   it('[D40] takes the visit’s country, and a language the schema has', () => {
-    expect(visitMarket('FR', 'en')).toEqual({ country: 'FR', language: 'EN' });
+    expect(graphqlMarket('/en-fr/', 'FR', 'en')).toEqual({
+      prefix: '/en-fr/',
+      market: { country: 'FR', language: 'EN' },
+    });
     // `EN_US` isn't a LanguageCode: the language alone (Shopify's validator, 2026-12-15).
     expect(languageCode('en-US')).toBe('EN');
     expect(languageCode('pt-BR')).toBe('PT_BR');
     expect(languageCode('zh-TW')).toBe('ZH_TW');
     expect(languageCode('fr')).toBe('FR');
     expect(languageCode('not a locale')).toBeNull();
+    expect(graphqlMarket('/en-gb/', 'GB', null)).toEqual({
+      prefix: '/en-gb/',
+      market: { country: 'GB', language: null },
+    });
+    // The store's default is asked for by naming none.
+    expect(graphqlMarket('/', 'FR', 'fr')).toEqual({ prefix: '/' });
+  });
+
+  it('[F5] [D40] without the visit’s country the load is the store’s default, never one named after the prefix', () => {
     // A country that isn't two capital letters names no market: the store's default answers.
-    expect(visitMarket('fr', 'en')).toBeNull();
-    expect(visitMarket(null, 'en')).toBeNull();
-    expect(visitMarket('GB', null)).toEqual({ country: 'GB', language: null });
+    expect(graphqlMarket('/en-fr/', 'fr', 'en')).toEqual({ prefix: '/' });
+    expect(graphqlMarket('/en-fr/', null, 'en')).toEqual({ prefix: '/' });
+    expect(graphqlMarket('/en-eu/', undefined, undefined)).toEqual({ prefix: '/' });
   });
 });
 

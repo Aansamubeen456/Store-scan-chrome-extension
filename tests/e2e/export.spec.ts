@@ -208,10 +208,22 @@ test('[F8] [D11] the Shopify import CSV: its warnings, the import check, "Save a
   const row = panel.locator('.jobs__row', { hasText: STRINGS.jobs.exportAs('shopify-csv') });
   const anyway = row.getByRole('button', { name: E.check.saveAnyway });
   await expect(anyway).toBeVisible();
-  await expect(row.locator('.jobs__problems')).toContainText('fixture-product-1');
+  await expect(row.locator('.jobs__problems').first()).toContainText('fixture-product-1');
+  // What the check only remarks on is folded below: every product is active yet not published, and a
+  // compare-at price of 0.00 shows no sale.
+  const noSale = FIXTURE_PRODUCTS.flatMap(({ variants }) => variants).filter(
+    (one) => one.compare_at_price === '0.00',
+  );
+  const remarks = row.locator('summary', {
+    hasText: E.check.remarks(TOTAL + noSale.length),
+  });
+  await remarks.click();
+  await expect(row.getByText(/Status is active but/).first()).toBeVisible();
   expect(await savedFiles(panel)).toEqual([]);
   await anyway.click();
   await expect(row).toContainText(STRINGS.jobs.state.completed);
+  // Still there to read once the file is saved.
+  await expect(remarks).toBeVisible();
 
   const [csv = '', report = ''] = await savedFiles(panel);
   expect(csv.startsWith('Title,URL handle,')).toBe(true);

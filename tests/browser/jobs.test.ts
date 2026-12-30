@@ -15,7 +15,7 @@ import { CURSOR_VERSIONS, newJob, type JobRecord } from '../../src/core/jobs/job
 import { clampSettings } from '../../src/core/settings/schema';
 import { addJob, getJob, JobNotRunning } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
-import { DB_NAME } from '../../src/db/schema';
+import { DB_NAME, type SnapshotRow } from '../../src/db/schema';
 import { attachDiagnosticsWriter } from '../../src/platform/diagnostics';
 import { RESUME_WINDOW_MS, SAVE_END_AGAIN_MS } from '../../src/shared/limits';
 
@@ -245,6 +245,22 @@ describe('running, pausing and resuming (DESIGN §5.3, §5.6, §5.7)', () => {
     expect(await runner.resume(job.id, second)).toEqual({ kind: 'running' });
     await expect.poll(() => stateOf(job.id)).toBe('completed');
     expect(resumedFrom).toEqual({ v: CURSOR_VERSIONS.catalog, page: 1 });
+  });
+
+  it('[F13] [D44] a job on a load made with history off is a use of it, when it starts and when it ends', async () => {
+    let now = 1_800_000_000_000;
+    const load = { id: 'load', storeKey: 'one', kind: 'catalog', status: 'complete', pinned: 0 };
+    await db.put('snapshots', { ...load, deleteAfter: now + 1 } as SnapshotRow);
+    const end = async () => (await db.get('snapshots', 'load'))?.deleteAfter;
+    const { run, finish, contexts } = gatedRun();
+    const runner = engine({ now: () => now });
+    const { job } = await runner.start({ ...catalogOf('one'), snapshotId: 'load' }, run);
+    await expect.poll(() => contexts.length).toBe(1);
+    await expect.poll(end).toBe(now + RESUME_WINDOW_MS);
+    now += 60_000;
+    finish();
+    await expect.poll(() => stateOf(job.id)).toBe('completed');
+    await expect.poll(end).toBe(now + RESUME_WINDOW_MS);
   });
 
   it('[D34] a second heavy job on a store waits in the other window and starts by itself', async () => {

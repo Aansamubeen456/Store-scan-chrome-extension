@@ -31,3 +31,9 @@ export interface CatalogTools {
 }
 
 export const CatalogContext = createContext<CatalogTools | null>(null);
+
+/**
+ * Whether the store can be asked for more. False for one that stops us, is behind a password or can't be
+ * reached: its saved loads show without anything that would send it a request (SRS B5, §12.5).
+ */
+export const CanAskContext = createContext(true);

@@ -4,7 +4,12 @@
 // mixes two states. An export that stops early leaves no file behind; Resume starts it again.
 import type { ExportContent, ExportCounts, ExportFormat } from '../core/export/build';
 import { isImageJob } from '../core/images/job';
-import { importProblems, problemLines, type ImportCheck } from '../core/export/import-check';
+import {
+  importProblems,
+  problemLines,
+  remarkLines,
+  type ImportCheck,
+} from '../core/export/import-check';
 import { exportNames } from '../core/export/names';
 import { listNeedsAnyway } from '../core/export/collections';
 import { needsExportAnyway, type ExportSource } from '../core/export/notes';
@@ -15,6 +20,7 @@ import type { JobCursor, JobRecord } from '../core/jobs/job';
 import type { Settings } from '../core/settings/schema';
 import { getProductsSnapshot } from '../db/catalog';
 import { getListSnapshot } from '../db/collections';
+import { noteUse, visibleSnapshot } from '../db/history';
 import type { ProductsSnapshotRow } from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
 import { IMPORT_PROBLEMS_SHOWN } from '../shared/limits';
@@ -77,14 +83,33 @@ export interface ImportAsk {
   lines: string[];
 }
 
-/** The question a paused Shopify export waits on; null when it asks nothing. */
-export function importAskOf(job: Pick<JobRecord, 'type' | 'cursor'>): ImportAsk | null {
-  const ask = job.type === 'export' ? job.cursor?.['ask'] : undefined;
-  if (typeof ask !== 'object' || ask === null) return null;
-  const { problems, lines } = ask as Partial<Record<keyof ImportAsk, unknown>>;
+/** What a job's cursor holds of the check: how many, and the first of them in words. */
+function saidOf(job: Pick<JobRecord, 'type' | 'cursor'>, key: 'ask' | 'remarks'): ImportAsk | null {
+  const said = job.type === 'export' ? job.cursor?.[key] : undefined;
+  if (typeof said !== 'object' || said === null) return null;
+  const { problems, lines } = said as Partial<Record<keyof ImportAsk, unknown>>;
   if (typeof problems !== 'number' || !Array.isArray(lines)) return null;
   return { problems, lines: lines.filter((line) => typeof line === 'string') };
 }
+
+/** The question a paused Shopify export waits on; null when it asks nothing. */
+export const importAskOf = (job: Pick<JobRecord, 'type' | 'cursor'>): ImportAsk | null =>
+  saidOf(job, 'ask');
+
+/** The validator's warnings, which hold nothing back but are shown (V50); null without any. */
+export const importRemarksOf = (job: Pick<JobRecord, 'type' | 'cursor'>): ImportAsk | null =>
+  saidOf(job, 'remarks');
+
+/** The warnings as a cursor keeps them; nothing when there are none. */
+const remarksIn = (check: ImportCheck | undefined): { remarks?: ImportAsk } =>
+  check === undefined || check.warnings.count === 0
+    ? {}
+    : {
+        remarks: {
+          problems: check.warnings.count,
+          lines: remarkLines(check).slice(0, IMPORT_PROBLEMS_SHOWN),
+        },
+      };
 
 /** Problems the user has said to save with: resuming a job that asked is that answer. */
 function acceptedProblems(job: JobRecord): number {
@@ -202,15 +227,17 @@ export class ExportJobs {
     const scope = readExportScope(ctx.job.scope);
     if (scope === null) return { state: 'failed', reason: 'older-version' };
     const snapshot = await getProductsSnapshot(db, scope.snapshotId);
-    if (snapshot === null || snapshot.status === 'deleting') {
+    if (snapshot === null || !visibleSnapshot(snapshot, Date.now())) {
       return { state: 'failed', reason: 'data-deleted' };
     }
     const productIds = await this.chosen(ctx.job.id, scope);
     if (productIds === undefined) return { state: 'failed', reason: 'data-deleted' };
     const run = scope.runId === undefined ? null : await getListSnapshot(db, scope.runId);
-    if (scope.runId !== undefined && (run === null || run.status === 'deleting')) {
+    if (scope.runId !== undefined && (run === null || !visibleSnapshot(run, Date.now()))) {
       return { state: 'failed', reason: 'data-deleted' };
     }
+    // The engine notes the load's use; the run that names the collections is used too (§7.4).
+    if (run !== null) await noteUse(db, [run.id], Date.now()).catch(() => undefined);
 
     // Named for when this run started: a resumed export is a new file.
     const exportedAt = Date.now();
@@ -248,7 +275,7 @@ export class ExportJobs {
       lines: problemLines(check).slice(0, IMPORT_PROBLEMS_SHOWN),
     };
     await ctx.checkpoint([], () => undefined, {
-      cursor: { v: 1, files: [], ask },
+      cursor: { v: 1, files: [], ask, ...remarksIn(check) },
       progress: { done: counts.products, total: scope.planned, unit: 'products' },
     });
     await ctx.pause('import-errors');
@@ -306,6 +333,8 @@ export class ExportJobs {
           status: snapshot.status,
           sources: snapshot.source,
           extensionVersion: snapshot.extensionVersion,
+          productsLoaded: snapshot.report.received,
+          storeCount: collection?.productsCountReported ?? snapshot.report.reported,
         },
         requestMode: snapshot.requestMode,
         currency: { code: snapshot.currency, confirmed: snapshot.currencyConfirmed },
@@ -334,7 +363,7 @@ export class ExportJobs {
           const message = event.data;
           if (message.kind === 'progress') {
             saving = saving
-              .then(() => this.checkpoint(ctx, scope, message.done, []))
+              .then(() => this.checkpoint(ctx, scope, message.done, [], undefined))
               .catch(() => undefined);
           } else if (message.kind === 'done') {
             resolve({ kind: 'built', files: message.files, counts: message.counts });
@@ -388,7 +417,7 @@ export class ExportJobs {
             exportedAt,
             extensionVersion: this.deps.extensionVersion,
           }),
-        note: (saved) => this.checkpoint(ctx, scope, counts.products, saved),
+        note: (saved) => this.checkpoint(ctx, scope, counts.products, saved, counts.importCheck),
       },
       this.deps.save,
     );
@@ -403,8 +432,14 @@ export class ExportJobs {
     scope: ExportScope,
     done: number,
     files: readonly string[],
+    check: ImportCheck | undefined,
   ): Promise<void> {
-    const cursor: JobCursor = { v: 1, files: [...files], accepted: acceptedProblems(ctx.job) };
+    const cursor: JobCursor = {
+      v: 1,
+      files: [...files],
+      accepted: acceptedProblems(ctx.job),
+      ...remarksIn(check),
+    };
     return ctx.checkpoint([], () => undefined, {
       cursor,
       progress: { done, total: scope.planned, unit: 'products' },

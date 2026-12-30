@@ -331,7 +331,7 @@ This file can’t say which collections are automated: stores don’t publish th
     for (const warning of listWarnings(gaps)) expect(shown).toContain(`\n${warning}\n`);
     expect(shown).toContain('You chose “Export anyway”.');
     expect(report).toContain('Format: JSON\n');
-    expect(report).toContain('Pages that couldn’t be read: 2.');
+    expect(report).toContain('Pages that couldn’t be read: 2 (the store’s server had an error).');
     expect(report).toContain('  - Collections without an id or a handle: 2\n');
     expect(report).toContain('2 of 4 collections’ products were read in full.');
     expect(report).not.toContain('nothing is known to be missing');

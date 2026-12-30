@@ -75,7 +75,7 @@ export function variantDiscount(variant: VariantRecord): number | null {
   return (compareAt - price) / compareAt;
 }
 
-/** A discount as shown and exported: whole percent, so a file and the screen agree (F7, F8). */
+/** A discount as shown, filtered and exported: whole percent, so all three agree (F7, F8). */
 export const discountPercent = (fraction: number): number => Math.round(fraction * 100);
 
 export function productOnSale(product: ProductRecord): boolean {

@@ -715,6 +715,9 @@ export const STRINGS = {
     prefixViewing: (prefix: string): string => `As you’re viewing (${prefix})`,
     prefixRoot: 'Store default (root)',
     prefixRootHint: 'The store default is recommended when moving a store.',
+    /** On a store that can't be asked now; its saved loads still show. */
+    keptOnly:
+      'Nothing new can be loaded from this store right now. What you loaded before is still on this computer.',
     about: 'About this load',
     requestMode: 'Loaded as a public visitor: no cookies, no sign-in.',
     overCap:
@@ -745,8 +748,20 @@ export const STRINGS = {
       'Every page was read. The store’s own count is different: it may count products it doesn’t list to visitors in your country.',
     emptyButReported: (reported: number): string =>
       `The store reports ${reported.toLocaleString()} products, but its product list came back empty. It may not sell to your country.`,
-    failedPages: (pages: readonly number[]): string =>
-      `Pages that couldn’t be read: ${pages.join(', ')}.`,
+    /** `groups`: the pages by the reason each couldn't be read, in words. */
+    failedPages: (groups: readonly (readonly [string, readonly number[]])[]): string =>
+      `Pages that couldn’t be read: ${groups
+        .map(([reason, pages]) => `${pages.join(', ')} (${reason})`)
+        .join('; ')}.`,
+    pageFailure: {
+      'server-error': 'the store’s server had an error',
+      'network-error': 'the connection failed',
+      timeout: 'no answer in time',
+      'unexpected-answer': 'the answer wasn’t a list we can read',
+      'too-large': 'the answer was too large',
+      'not-available': 'the store refused or doesn’t have it',
+      redirected: 'the store sent us to another address',
+    },
     stop: {
       'last-page': '',
       'page-cap': 'Shopify lists at most 25,000 products this way; any beyond that weren’t loaded.',
@@ -820,6 +835,8 @@ export const STRINGS = {
       why: 'The store’s product list didn’t work here. Shopify offers two other ways in:',
       graphql: 'Load through the Storefront API',
       graphqlHint: 'Shopify’s public API: many products a request, with barcodes.',
+      defaultMarket:
+        'The page doesn’t say which country it is for, so this loads the store’s default prices and language.',
       sitemap: 'Load from the sitemap',
       sitemapHint: 'The products the store’s sitemap lists, one request each.',
       askRule: (limit: number): string =>
@@ -1133,6 +1150,10 @@ export const STRINGS = {
       n === 1
         ? '1 selected product is no longer in the store’s list and was taken out of the selection.'
         : `${n.toLocaleString()} selected products are no longer in the store’s list and were taken out of the selection.`,
+    selectionAway: (n: number): string =>
+      n === 1
+        ? '1 selected product isn’t among those loaded this time. It stays selected: this load has gaps, so it may still be in the store.'
+        : `${n.toLocaleString()} selected products aren’t among those loaded this time. They stay selected: this load has gaps, so they may still be in the store.`,
     detail: {
       back: 'Back to the list',
       readFailed: 'This product couldn’t be read.',
@@ -1271,12 +1292,20 @@ export const STRINGS = {
         `Part ${part} holds one product, ${handle}, over Shopify’s 15 MB file limit: Shopify will refuse this part.`,
       duplicate: (handle: string): string =>
         `Two products have the handle ${handle}: an import makes one product of them.`,
+      moreOptions: (handle: string): string =>
+        `${handle}: more than 3 options, the most Shopify takes. The rest are left out.`,
+      largeImage: (picture: string): string =>
+        `${picture}: larger than 5000 × 5000 pixels, which Shopify doesn’t import.`,
+      remarks: (n: number): string =>
+        n === 1
+          ? 'The import check has 1 remark; the report has it too.'
+          : `The import check has ${n.toLocaleString()} remarks; the report lists them.`,
       found: (n: number): string =>
         n === 1
           ? 'The import check found 1 problem. Nothing is saved yet.'
           : `The import check found ${n.toLocaleString()} problems. Nothing is saved yet.`,
       more: (n: number): string => `… and ${n.toLocaleString()} more; the report lists them.`,
-      saveAnyway: 'Save anyway — Shopify may reject these rows',
+      saveAnyway: 'Save anyway — Shopify may refuse these',
     },
     // The collection list's own export (F6 "Collections export", F8 format 4).
     collections: {
@@ -1363,6 +1392,7 @@ export const STRINGS = {
       },
       collection: 'Collection',
       storeCount: 'Products the store reports for it (a hint only)',
+      storeCountAll: 'Products the store reports in all (its own count, a hint only)',
       store: 'Store',
       shopDomain: 'myshopify.com address',
       shopDomainUnknown: 'not known',
@@ -1375,6 +1405,8 @@ export const STRINGS = {
       requestMode: 'Request mode',
       currency: 'Currency',
       currencyConfirmed: (code: string): string => `${code}, confirmed by the store’s cart`,
+      currencyWithPrices: (code: string): string =>
+        `${code}, given with the prices by Shopify’s Storefront API`,
       currencyUnconfirmed: (code: string | null): string =>
         code === null ? 'not confirmed' : `${code}, not confirmed`,
       language: 'Market and language',
@@ -2233,6 +2265,7 @@ export const STRINGS = {
         'Several images in a row didn’t answer. Check your connection, then Resume.',
     },
     resumeAt: (time: string): string => `Resumes by itself at ${time} if the panel stays open.`,
+    held: 'It can carry on once the store answers normally again.',
     accessHint: 'Go back to the store and click the Store Scan icon, then Resume.',
     pause: 'Pause',
     resume: 'Resume',

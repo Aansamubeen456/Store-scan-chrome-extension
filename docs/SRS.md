@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.58 · **Date:** 2026-12-28 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.59 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -50,7 +50,9 @@ found while building the history's backup and import (R443–R450); v1.55 applie
 while building the product statistics and the best-selling order (R451–R457); v1.56 applies what
 M6 slice F found while building the Settings screen with About (R458–R467); v1.57 applies what
 M6 slice G found while getting ready for the Web Store (R468–R473); v1.58 gives the panel a new look,
-with a store's view in tabs, as the user asked (R474–R479).
+with a store's view in tabs, as the user asked (R474–R479); v1.59 says more exactly what ten faults
+showed was unclear, found by comparing the extension with this document (R480–R489,
+`docs/qa/requirements-audit.md`).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -58,7 +60,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -192,6 +194,12 @@ others keep what was done in them and their jobs go on; a tab says when a job of
 user, and Apps how many were found (R475). The chosen tab stays for the next page. A page that isn't a
 store has no tabs: it shows Images and Screenshots, one below the other. History (F13) is folded at the
 bottom, whichever tab is open.
+
+**When the store doesn't answer normally** (S5, S6, no internet, another address; R482), what was loaded
+from it before stays in reach: Products and Collections keep their tabs while a load of theirs is saved or
+a job of theirs isn't finished. There the user can browse, compare and export, and pause or cancel a job.
+Nothing that would ask the store is offered, not even its own pictures, and the panel says that nothing
+new can be loaded now. A paused load can go on once the store answers again.
 
 ---
 
@@ -419,8 +427,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   - **What the file holds** (R345): each extension and script host with one address and
     the kind of page that showed it, the app list's version, Store Scan's version and the time.
     Pixels are only counted: their numbers belong to the store and name no app (R325).
-  - **What it doesn't hold:** the store's hosts and the words of its name, wherever an address or a
-    handle has them, nor the page's address. An address may still tell something about the store
+  - **What it doesn't hold:** the store's hosts and its name, wherever an address or a handle has them,
+    nor the page's address. The name is taken from the hosts and from what the store calls itself, in
+    every way an app writes it: joined, with a hyphen, a line or a space between, or without accents. A
+    name of six letters or more goes even inside a longer word, and each word of it wherever it stands
+    alone (R484). An address may still tell something about the store
     that we can't recognise, so the panel says to look through the file before sending it.
 - **Headless stores (S4):** headless storefronts don't use theme app extensions, so results are
   labelled "Limited: headless store".
@@ -549,6 +560,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Every page read, but the store's own count is different (store matrix: a store reporting 331 listed 229, 2026-12-15) | Complete — and the panel says why the numbers differ, so "229 of 331" next to "Complete" doesn't read as a contradiction: the store's count may include products it doesn't list to visitors in the user's country (R260). |
   | **Not used on purpose:** `/collections/all.atom` | Reported to expose products the merchant restricted to B2B customers → using it would bypass the merchant's choice. |
   | Not useful for full catalogs | `search/suggest.json` (max 10 results), `recommendations/products.json` (max 10) — used only for single-product lookups. |
+- **The market of a Storefront API load** (R489): under a market prefix it asks for the visit's country,
+  because there the address alone doesn't change the prices. When the page doesn't say which country it
+  is for, the load is one of the store's default market, saved as such, and the panel says so. A country
+  is never guessed from the prefix.
 - **Running a fallback** (R261): when the product list failed, or came back empty beside a
   count, the panel offers (a) and (b) side by side, (a) first, each with one line on what it
   costs; the user picks one. Each runs as its own catalog load, with its own snapshot labelled
@@ -704,7 +719,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   | Product price | Lowest variant price, with the range shown ("$20–$45"). |
   | Price filter | Matches if **any** variant is in range. |
   | On sale | A variant with compare-at > price > 0. Compare-at of "0.00", empty, or ≤ price is **not** a sale (messy data). |
-  | Discount % | (compare-at − price) / compare-at per variant; a product's discount is its highest variant discount. |
+  | Discount % | (compare-at − price) / compare-at per variant; a product's discount is its highest variant discount. Shown, filtered and exported as the same whole per cent (R480). |
   | **Available to buy** | Shopify's `available` flag. It is true when stock is tracked and present, **or** the store keeps selling when out of stock, **or** stock isn't tracked. So the label is "Available to buy" — **never "In stock"**. |
   | Currency | Every price, filter and stat shows the data currency, or "currency not confirmed" (F5 step 0). Floating-point numbers are used only for sorting and on-screen stats, never in exports. |
 - **Search:** title, handle, vendor, type, tags, SKU — case- and accent-insensitive with Unicode
@@ -714,7 +729,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   match. Marks are dropped only after Latin, Greek, Cyrillic, Arabic and Hebrew letters: Japanese
   voicing marks and Indic vowel signs change the word, so they stay (R278).
 - **Filters:** collection (R283), vendor, type, tag, available to buy (any variant / none), price range,
-  on sale, discount at least N %, created/published date range, variants (one / more than one),
+  on sale, discount at least N % (what the list shows as N % or more, R480), created/published date range, variants (one / more than one),
   images (none / at least one / more than one) (R281). A date filter uses the day written in the
   store's own timestamp, not the computer's time zone: a product created at 00:30 store time
   counts on that day wherever the user is (R279). The collection filter needs F6 step 4's run: it
@@ -777,6 +792,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     month with a product to the last, the empty ones too. The tallest month is named in words, and a
     table gives every month. Products without a date, or with one outside 2000–2099, are counted
     apart.
+- **Selection:** a product leaves it only when a load with nothing missing no longer has it, and the panel
+  says how many did. After a load with gaps they stay selected, and the panel says how many weren't
+  among those loaded (R481).
 - **Acceptance:** filters combine (AND); counts update within 100 ms (B8); selection survives
   filter changes and rescans; no screen says "in stock"; no price appears without its currency
   label; the partial-results banner shows whenever loading is unfinished.
@@ -850,7 +868,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Shopify limits checked before export (warn, never silently drop):** 15 MB per file → split
   by whole products; 3 options; 250 images; 250 tags; handles letters/numbers/dashes only (flag
   others); image URLs must be public https; **images larger than 5000 × 5000 px flagged**
-  (Shopify's import limit; width/height come from products.json).
+  (Shopify's import limit; width/height come from products.json). More than 3 options and too large
+  images need "Save anyway", as an error does (below, R487).
 - **Links back to the source store:** descriptions often link to the source store's pages and
   embed its images. `report.txt` counts and lists every link and image in descriptions that
   points at the source store's domain. Relative links count, since they would mean the target store
@@ -863,8 +882,11 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   (`_partN` only when there are several parts), plus a report with the same name ending
   `_report.txt` (R178). Wherever this document says `report.txt`, it means the export's report.
 - **`report.txt` contents:** source store and myshopify domain, scan start and finish, request
-  mode (public, no cookies), currency and whether confirmed, language, product/variant/image
-  counts, completeness gaps (F5), products cut off at 250 variants, skipped fields (and why),
+  mode (public, no cookies), currency, whether confirmed and by what — the store's cart, or the
+  Storefront API, which gives it with every price (R488) —, language, product/variant/image
+  counts, the store's own count of its products or the collection's, if it gave one, whatever the scope
+  (R485; the JSON file's header has it too), completeness gaps (F5), pages that couldn't be read by their
+  reason (R486; the panel says it as well), products cut off at 250 variants, skipped fields (and why),
   titles with invisible characters (below), broken and control characters (DESIGN §8.7), links to the source domain, oversized images, all warnings
   shown in the dialog, the user's "Export anyway" choice, extension version.
 - **Invisible characters in titles** (U+2060–U+2064; spike 14 saw U+2062–U+2064 around translated
@@ -877,8 +899,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Validation:** every Shopify CSV passes `shopify-upload-tool` `validate` in tests. **In the
   extension too:** the upload tool's own validator (`packages/core`) runs before download, so the
   user sees the same errors (checked in DESIGN.md D11). When it finds errors, or one handle on two
-  products, or a part that is too large or couldn't be checked, **nothing is saved until the user
-  chooses "Save anyway"** (R301).
+  products, or a part that is too large or couldn't be checked, or something over a limit of Shopify's
+  that would go missing, **nothing is saved until the user chooses "Save anyway"** (R301, R487). Its
+  **warnings** hold nothing back: the export's row shows them, folded, and the report lists them.
 - **Acceptance:** re-importing an export into a dev store recreates the same titles, handles,
   options, variants, prices and images (verified on a development store we own in M2, R248); an export from incomplete
   data is impossible without "Export anyway"; `report.txt` lists every warning the dialog showed.
@@ -1297,6 +1320,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   time Store Scan opens — long enough to finish, export and resume a job (F5's resume window).
   (There is no background timer, B9, so deletion waits for the panel; from the 24 h mark the data
   is never shown, exported or resumed — R177.)
+  - **A use** is (R483): having the products or collections on the screen, a job on them starting or
+    ending (an export, images, barcodes), and comparing them. The run that says which collections products are
+    in is used together with the products it is shown or exported with.
 - **Two kinds of snapshot:**
   - **Profile snapshot** — theme, apps (High/Medium), store-reported counts, currency, locale, the
     **raw app signals** (capped, F4) and the app-list version used. Small; saved **automatically on
@@ -2171,6 +2197,16 @@ max 1 MB, 7 days.
 | R477 | The new look: facts about how something was read (addresses, times, the way a picture is put together) stood between the user and the next button | Folded under "About this load", "About this list", "About screenshots" and "What points to Shopify". What is missing, what failed and what a button will cost stay in view (P1, P2). |
 | R478 | The new look: the text was smaller than meant. Chrome's own style for an extension's pages sets 75 %, and nothing undid it | B8: 14 px text, 12.6 px for notes. |
 | R479 | The new look: axe checks the contrast of text only, and only of what a test shows | B8: a test works out the contrast of every pair of the panel's colours, in light and dark: 4.5 to 1 for text and 3 to 1 for the edges of controls. |
+| R480 | The requirements check (2026-12-30): "discount at least 20 %" left out products that are exactly 20 % off, or shown as 20 % | F7: the filter goes by the whole per cent the list shows and the file holds. |
+| R481 | The check: a second load that missed pages took products out of the selection as "no longer in the store's list" (P2) | F7 Selection: only a load with nothing missing can show that. |
+| R482 | The check: with a password page, a block, no internet or another address, saved products and their running jobs couldn't be reached. B5 asks to keep partial data, and didn't say that it must stay in reach | B5: the two tabs stay for what is saved or unfinished; nothing there asks the store. |
+| R483 | The check: with history off, a load went a day after loading, though F13 says after its last use, and never said what a use is | F13: what counts. |
+| R484 | The check: the file of unrecognised apps left out the words of the store's address as one, so `acme-bundle` stayed in at `acme-tees` | F4 "Unknown": the name in every way it is written, its single words, and the name the store gives itself. |
+| R485 | The check: the report gave the store's own count for a collection but not for all products, so an unfinished load didn't say out of how many (P2) | F8 report: the count for every scope; also in the JSON file's header. |
+| R486 | The check: pages that couldn't be read were named without the reason, which was saved | F8 report: by reason, in words, in the panel too. |
+| R487 | The check: too large images, more than 3 options and the upload tool's warnings showed only in the report, after saving, though F8 checks limits "before export" | F8: the first two need "Save anyway"; the warnings show in the export's row. |
+| R488 | The check: the report said the store's cart confirmed the currency of loads that never ask the cart | F8 report: what confirmed it. |
+| R489 | The check: a Storefront API load under a market prefix named no country when the page gave none, and saved the default market's prices under that prefix (P8) | F5-FB: such a load is one of the default market, and says so. |
 
 ## B13. Milestones (after SRS sign-off)
 

@@ -3,6 +3,7 @@
 // 25,000 products fit in the panel (B8). Filters combine with AND (F7 acceptance).
 import type { ProductRecord } from '../catalog/record';
 import {
+  discountPercent,
   isDecimal,
   priceWithin,
   productAvailability,
@@ -183,7 +184,8 @@ export function matchesFilters(
   if (filters.onSale && !item.onSale) return false;
   if (
     filters.discountMin !== null &&
-    (item.discount === null || item.discount * 100 < filters.discountMin)
+    // By the per cent the list shows: 6.40 instead of 8.00 is 20 %, though not quite in binary.
+    (item.discount === null || discountPercent(item.discount) < filters.discountMin)
   ) {
     return false;
   }

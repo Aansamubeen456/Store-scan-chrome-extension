@@ -3,8 +3,19 @@
 import { STRINGS } from '../../shared/strings';
 import { isListComplete, type CollectionsListReport } from './collections';
 import type { EnrichmentReport } from './enrich';
-import { countDiffers, isComplete, type CatalogReport } from './load';
+import { countDiffers, isComplete, type CatalogReport, type FailedPage } from './load';
 import type { MembershipReport } from './membership';
+
+/** The pages that couldn't be read, those with the same reason together (P2). */
+function failedPagesLine(failed: readonly FailedPage[]): string {
+  const C = STRINGS.catalog;
+  const pagesOf = new Map<string, number[]>();
+  for (const { page, reason } of failed) {
+    const words = C.pageFailure[reason];
+    pagesOf.set(words, [...(pagesOf.get(words) ?? []), page]);
+  }
+  return C.failedPages([...pagesOf]);
+}
 
 /** What a load's report has to say beyond its count; empty when nothing is missing or odd. */
 export function catalogLines(report: CatalogReport, currency: string | null): string[] {
@@ -24,7 +35,7 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
     lines.push(C.stop[report.stop]);
   }
   if (report.failedPages.length > 0) {
-    lines.push(C.failedPages(report.failedPages.map((failed) => failed.page)));
+    lines.push(failedPagesLine(report.failedPages));
   }
   if (report.variantsMayBeCut.length > 0) {
     lines.push(C.variantsCut(report.variantsMayBeCut.length));
@@ -65,7 +76,7 @@ export function listLines(report: CollectionsListReport): string[] {
     if (line !== '') lines.push(line);
   }
   if (report.failedPages.length > 0) {
-    lines.push(STRINGS.catalog.failedPages(report.failedPages.map((failed) => failed.page)));
+    lines.push(failedPagesLine(report.failedPages));
   }
   const warnings = Object.values(report.warnings).reduce((sum, n) => sum + (n ?? 0), 0);
   if (warnings > 0) lines.push(STRINGS.catalog.warnings(warnings));

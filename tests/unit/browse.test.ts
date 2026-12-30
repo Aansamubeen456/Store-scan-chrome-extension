@@ -223,6 +223,29 @@ describe('filters and sorts (SRS F7)', () => {
     expect(only({ images: 'several' })).toEqual(['']);
   });
 
+  it('[F7] "at least N %" keeps what the list shows as N % or more, whatever the arithmetic', () => {
+    const shownAt = (price: string, compareAtPrice: string, discountMin: number): boolean =>
+      browse(
+        [item({ variants: [variant({ price, compareAtPrice })] })],
+        '',
+        { ...NO_FILTERS, discountMin },
+        'store',
+      ).length === 1;
+    // 1 − 6.4 ÷ 8 is a little under 0.2 in floating point: still 20 %.
+    expect(shownAt('6.40', '8.00', 20)).toBe(true);
+    for (let percent = 1; percent < 100; percent += 1) {
+      for (const compareAt of [8, 10, 30, 70, 100, 2999]) {
+        const price = ((compareAt * (100 - percent)) / 100).toFixed(2);
+        const label = `${price} of ${compareAt}`;
+        expect(shownAt(price, compareAt.toFixed(2), percent), label).toBe(true);
+        expect(shownAt(price, compareAt.toFixed(2), percent + 1), label).toBe(false);
+      }
+    }
+    // Shown as 20 %, so kept at 20; shown as 19 %, so not.
+    expect(shownAt('80.40', '100.00', 20)).toBe(true);
+    expect(shownAt('80.60', '100.00', 20)).toBe(false);
+  });
+
   it('[F7] filters combine with AND, and with the search', () => {
     expect(only({ vendor: 'A', onSale: true, images: 'some' })).toEqual(['Banana shirt', '']);
     expect(only({ vendor: 'A', onSale: true, images: 'several' })).toEqual(['']);

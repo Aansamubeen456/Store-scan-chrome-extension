@@ -1,16 +1,22 @@
 // One job in a section's jobs list, with Pause, Resume and Cancel (docs/DESIGN.md §5.6, §5.7):
 // shared by the Products and Collections sections.
-import { useState } from 'react';
+import { use, useState } from 'react';
 import { readCatalogScope } from '../../app/catalog';
 import { readListExportScope } from '../../app/collections-export';
-import { importAskOf, readExportScope, savedFilesOf } from '../../app/export';
+import {
+  importAskOf,
+  importRemarksOf,
+  readExportScope,
+  savedFilesOf,
+  type ImportAsk,
+} from '../../app/export';
 import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
 import type { FallbackReader } from '../../core/catalog/load';
 import { isImageJob, readImageCursor, readImageScope } from '../../core/images/job';
 import { FINAL_STATES, madeByNewer, type JobReason, type JobRecord } from '../../core/jobs/job';
 import type { SiteAsk } from '../../app/site-access';
 import { STRINGS } from '../../shared/strings';
-import type { CatalogTools } from '../catalog';
+import { CanAskContext, type CatalogTools } from '../catalog';
 
 export const timeOf = (at: number): string =>
   new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -150,6 +156,20 @@ function ImageFiles({
   );
 }
 
+/** What the import check found: the first of it, and how many more the report lists. */
+function CheckLines({ said }: { said: ImportAsk }) {
+  return (
+    <ul className="panel__list jobs__problems">
+      {said.lines.map((line, at) => (
+        <li key={at}>{line}</li>
+      ))}
+      {said.problems > said.lines.length ? (
+        <li>{STRINGS.export.check.more(said.problems - said.lines.length)}</li>
+      ) : null}
+    </ul>
+  );
+}
+
 /** How far it is, for the eye: the line above says it in words. */
 function Bar({ done, total }: { done: number; total: number | undefined }) {
   if (total === undefined || total === 0) return null;
@@ -170,6 +190,15 @@ const TONES: Record<JobRecord['state'], 'good' | 'busy' | 'warn' | 'plain'> = {
   cancelled: 'plain',
 };
 
+/** Jobs that read from the store itself: they can't carry on while it can't be asked (§12.5). */
+const ASKS_STORE: ReadonlySet<JobRecord['type']> = new Set<JobRecord['type']>([
+  'catalog',
+  'enrich',
+  'collections-list',
+  'collection',
+  'membership',
+]);
+
 /** A section's jobs, newest first; read out as they go on. */
 export function JobList({ jobs, tools }: { jobs: readonly JobRecord[]; tools: CatalogTools }) {
   if (jobs.length === 0) return null;
@@ -187,6 +216,7 @@ export function JobList({ jobs, tools }: { jobs: readonly JobRecord[]; tools: Ca
 
 function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   const [busy, setBusy] = useState(false);
+  const canAsk = use(CanAskContext);
   const act = (action: () => Promise<unknown>): void => {
     setBusy(true);
     void action()
@@ -206,10 +236,12 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   const resumeAt = job.state === 'paused' ? pausable.resumeTime(job.id) : null;
   const waiting = job.state === 'paused' || job.state === 'queued';
   const live = waiting || job.state === 'running';
+  const held = waiting && !newer && !canAsk && ASKS_STORE.has(job.type);
   const ask =
     job.state === 'paused' && job.stateReason === 'needs-approval' ? askOf(job.cursor) : null;
   const problems =
     job.state === 'paused' && job.stateReason === 'import-errors' ? importAskOf(job) : null;
+  const remarks = importRemarksOf(job);
 
   return (
     <li className="jobs__row">
@@ -232,15 +264,14 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
       {problems !== null ? (
         <>
           <p>{STRINGS.export.check.found(problems.problems)}</p>
-          <ul className="panel__list jobs__problems">
-            {problems.lines.map((line, at) => (
-              <li key={at}>{line}</li>
-            ))}
-            {problems.problems > problems.lines.length ? (
-              <li>{STRINGS.export.check.more(problems.problems - problems.lines.length)}</li>
-            ) : null}
-          </ul>
+          <CheckLines said={problems} />
         </>
+      ) : null}
+      {remarks !== null ? (
+        <details className="more">
+          <summary>{STRINGS.export.check.remarks(remarks.problems)}</summary>
+          <CheckLines said={remarks} />
+        </details>
       ) : null}
       {job.stateReason === 'access-ended' && job.state === 'paused' ? (
         <p className="panel__muted">{STRINGS.jobs.accessHint}</p>
@@ -249,6 +280,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
         <p className="panel__muted">{STRINGS.jobs.resumeAt(timeOf(resumeAt))}</p>
       ) : null}
       {newer ? <p className="panel__muted">{STRINGS.catalog.newerJob}</p> : null}
+      {held ? <p className="panel__muted">{STRINGS.jobs.held}</p> : null}
       {live ? (
         <div className="jobs__actions">
           {/* An export has no half-way point to carry on from: it is cancelled or finishes. */}
@@ -257,7 +289,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
               {STRINGS.jobs.pause}
             </button>
           ) : null}
-          {waiting && !newer ? (
+          {waiting && !newer && !held ? (
             <button type="button" disabled={busy} onClick={resume}>
               {job.state === 'queued'
                 ? STRINGS.jobs.start

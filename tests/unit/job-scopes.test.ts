@@ -6,6 +6,7 @@ import { readListExportScope } from '../../src/app/collections-export';
 import { readEnrichScope } from '../../src/app/enrich';
 import {
   importAskOf,
+  importRemarksOf,
   isCollectionsExport,
   readExportScope,
   savedFilesOf,
@@ -103,6 +104,12 @@ describe('what an export job says about itself (DESIGN §8.1, §8.5)', () => {
     expect(importAskOf(job({ type: 'catalog', cursor: { v: 1, ask } }))).toBeNull();
     for (const bad of [null, 'text', { problems: '2', lines: [] }, { problems: 2 }]) {
       expect(importAskOf(job({ cursor: { v: 1, ask: bad } }))).toBeNull();
+      expect(importRemarksOf(job({ cursor: { v: 1, remarks: bad } }))).toBeNull();
     }
+    // The question and the remarks are told apart.
+    const both = job({ cursor: { v: 1, ask, remarks: { problems: 1, lines: ['three'] } } });
+    expect(importAskOf(both)?.lines).toEqual(['one', 'two']);
+    expect(importRemarksOf(both)).toEqual({ problems: 1, lines: ['three'] });
+    expect(importRemarksOf(job({}))).toBeNull();
   });
 });

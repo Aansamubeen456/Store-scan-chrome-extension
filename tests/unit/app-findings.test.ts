@@ -377,6 +377,7 @@ describe('the "Unrecognised" file', () => {
   const input = {
     items,
     storeHosts: ['www.acme-tees.com', 'acme-tees.myshopify.com'],
+    storeNames: ['Acme Tees'],
     openPage: 'collection' as const,
     listVersion: 3,
   };
@@ -412,8 +413,8 @@ describe('the "Unrecognised" file', () => {
         {
           kind: 'script-host',
           name: 'x.(store)',
-          // A longer word that only starts like the store's name is left alone.
-          example: 'x.(store)/acme-teespring.js',
+          // The store's full name goes even where a longer word starts with it.
+          example: 'x.(store)/(store)pring.js',
           page: 'collection',
         },
       ],
@@ -421,19 +422,57 @@ describe('the "Unrecognised" file', () => {
     });
   });
 
-  it('[F4] [D84] an app’s own host stays, even with a word of the store’s; common words stay too', () => {
+  /** What the file says for one address, at a store with these hosts and names. */
+  const written = (example: string, storeHosts: string[], storeNames: string[] = []): string => {
     const { text } = unrecognisedFile({
       ...input,
-      items: [
-        { kind: 'script-host', name: 'cdn.tool.example', example: 'cdn.tool.example/shop/tool.js' },
-      ],
-      storeHosts: ['shop.tool.com', ''],
+      items: [{ kind: 'script-host', name: example.split('/')[0] ?? '', example }],
+      storeHosts,
+      storeNames,
       extensionVersion: '0.0.1',
       at: 0,
     });
-    expect(JSON.parse(text)).toMatchObject({
-      unrecognised: [{ name: 'cdn.tool.example', example: 'cdn.tool.example/shop/(store).js' }],
-    });
+    const file = JSON.parse(text) as { unrecognised: { name: string; example: string }[] };
+    const [entry] = file.unrecognised;
+    expect(entry?.example.split('/')[0]).toBe(entry?.name);
+    return entry?.example ?? '';
+  };
+
+  it('[F4] [D84] an app’s own host stays, even with a word of the store’s; common words stay too', () => {
+    expect(written('cdn.tool.example/shop/tool.js', ['shop.acme-tool.com', ''])).toBe(
+      'cdn.tool.example/shop/(store).js',
+    );
+    // Before its own two parts, a word of the store's is the customer an app serves there.
+    expect(written('acme.tool.example/a.js', ['acme-tool.com'])).toBe('(store).tool.example/a.js');
+  });
+
+  it('[F4] [D84] every way an app writes the store’s name goes, from its address or its own name', () => {
+    const hosts = ['acme-tees.com'];
+    for (const way of ['acme_tees', 'AcmeTees', 'acme+tees', 'acme%20tees', 'acme-tees']) {
+      expect(written(`cdn.app.example/${way}/w.js`, hosts)).toBe('cdn.app.example/(store)/w.js');
+    }
+    expect(written('cdn.app.example/myacmeteesbundle.js', hosts)).toBe(
+      'cdn.app.example/my(store)bundle.js',
+    );
+    // One word of it where it stands alone, never inside another word.
+    expect(written('cdn.app.example/acme/tees-2/acmena.js', hosts)).toBe(
+      'cdn.app.example/(store)/(store)-2/acmena.js',
+    );
+    // The name the store gives itself, which its address needn't have.
+    const named = ['Café Noir'];
+    expect(written('cdn.app.example/cafe-noir/cafenoir.js', ['cn-1.example'], named)).toBe(
+      'cdn.app.example/(store)/(store).js',
+    );
+    expect(written('cdn.app.example/caf%C3%A9%20noir/x.js', ['cn-1.example'], named)).toBe(
+      'cdn.app.example/(store)/x.js',
+    );
+    expect(written('cdn.app.example/%E9%9D%92%E8%8C%B6/x.js', ['qc.example'], ['青茶'])).toBe(
+      'cdn.app.example/(store)/x.js',
+    );
+    // A name of common words says nothing about whose it is.
+    expect(written('cdn.app.example/shop/store.js', ['shop.example'], ['The Shop'])).toBe(
+      'cdn.app.example/shop/store.js',
+    );
   });
 
   it('[F4] pixels alone give nothing to send', () => {

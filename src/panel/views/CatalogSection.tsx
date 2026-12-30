@@ -2,10 +2,10 @@
 // Pause, Resume and Cancel (docs/DESIGN.md §5.6, §5.7), and the latest load's report (P2). When the
 // product list doesn't work, the two other ways in (F5-FB), each asking first before it makes more
 // than 50 requests. Store-supplied text is shown as plain text only (F2).
-import { use, useCallback, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useState } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
-import { visitMarket } from '../../core/catalog/fallback';
+import { graphqlMarket } from '../../core/catalog/fallback';
 import type { EnrichmentReport } from '../../core/catalog/enrich';
 import { catalogLines, enrichmentLines } from '../../core/catalog/lines';
 import type { CatalogReport, FallbackReader } from '../../core/catalog/load';
@@ -14,7 +14,7 @@ import { catalogSnapshotsOf } from '../../db/catalog';
 import type { CatalogSnapshotRow } from '../../db/schema';
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
-import { CatalogContext, type CatalogTools } from '../catalog';
+import { CanAskContext, CatalogContext, type CatalogTools } from '../catalog';
 import { sectionOfJob } from '../job-sections';
 import { useSetting } from '../settings';
 import { CollectionsBlock } from './CollectionsSection';
@@ -192,9 +192,14 @@ function LatestLoad({
   );
 }
 
+/** No image is read from the store's own address either (§9.8): as when the click's access ended. */
+const NO_ACCESS: CatalogTools['access'] = { hasEnded: () => true };
+
+/** `canAsk` false: the store's saved loads and unfinished jobs only, and no request to it. */
 export function CatalogSection({
   storeKey,
   origin,
+  canAsk,
   viewingPrefix,
   reported,
   collectionsReported,
@@ -204,6 +209,7 @@ export function CatalogSection({
 }: {
   storeKey: string;
   origin: string;
+  canAsk: boolean;
   /** The page's market prefix (`/` at the root). */
   viewingPrefix: string;
   reported: number | null;
@@ -214,20 +220,28 @@ export function CatalogSection({
   visitCountry: string | null;
   visitLocale: string | null;
 }) {
-  const tools = use(CatalogContext);
+  const all = use(CatalogContext);
+  const tools = useMemo(
+    () => (all === null || canAsk ? all : { ...all, access: NO_ACCESS }),
+    [all, canAsk],
+  );
   if (tools === null) return null;
   return (
-    <CatalogPanel
-      tools={tools}
-      storeKey={storeKey}
-      origin={origin}
-      viewingPrefix={viewingPrefix}
-      reported={reported}
-      collectionsReported={collectionsReported}
-      viewingCurrency={viewingCurrency}
-      visitCountry={visitCountry}
-      visitLocale={visitLocale}
-    />
+    <CatalogContext value={tools}>
+      <CanAskContext value={canAsk}>
+        <CatalogPanel
+          tools={tools}
+          storeKey={storeKey}
+          origin={origin}
+          viewingPrefix={viewingPrefix}
+          reported={reported}
+          collectionsReported={collectionsReported}
+          viewingCurrency={viewingCurrency}
+          visitCountry={visitCountry}
+          visitLocale={visitLocale}
+        />
+      </CanAskContext>
+    </CatalogContext>
   );
 }
 
@@ -269,6 +283,7 @@ function CatalogPanel({
   visitCountry: string | null;
   visitLocale: string | null;
 }) {
+  const canAsk = use(CanAskContext);
   const { jobs, snapshots } = useStoreData(tools, storeKey);
   const latest = snapshots[0] ?? null;
   const [useRoot, setUseRoot] = useState(false);
@@ -292,31 +307,33 @@ function CatalogPanel({
   );
   const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
 
-  const offerFallbacks = !busy && productsFailed(jobs, snapshots);
+  const offerFallbacks = canAsk && !busy && productsFailed(jobs, snapshots);
   // The market chosen here also applies to the collections below (P8).
   const prefix = viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/';
 
   const start = (reader?: FallbackReader): void => {
     setStarting(true);
     setNote(null);
-    // GraphQL names the visit's market only for the prefix being viewed (§6.3).
-    const market = prefix !== '/' ? visitMarket(visitCountry, visitLocale) : null;
+    const where =
+      reader === 'storefront-graphql'
+        ? graphqlMarket(prefix, visitCountry, visitLocale)
+        : { prefix };
+    const said = where.prefix === prefix ? null : STRINGS.catalog.fallback.defaultMarket;
     void readSettings()
       .then((settings) =>
         tools.catalog.start(
           {
             storeKey,
             origin,
-            prefix,
+            ...where,
             reported,
             ...(reader === undefined ? {} : { reader }),
-            ...(reader === 'storefront-graphql' && market !== null ? { market } : {}),
           },
           settings,
         ),
       )
       .then(
-        (result) => setNote(result.kind === 'queued' ? STRINGS.catalog.queued : null),
+        (result) => setNote(result.kind === 'queued' ? STRINGS.catalog.queued : said),
         () => setNote(STRINGS.catalog.startFailed),
       )
       .finally(() => setStarting(false));
@@ -328,7 +345,8 @@ function CatalogPanel({
         <section className="catalog stack" aria-label={STRINGS.catalog.heading}>
           <div className="card">
             <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
-            {viewingPrefix !== '/' ? (
+            {canAsk ? null : <p>{STRINGS.catalog.keptOnly}</p>}
+            {canAsk && viewingPrefix !== '/' ? (
               <fieldset className="catalog__prefix">
                 <legend>{STRINGS.catalog.prefixLegend}</legend>
                 <label>
@@ -353,7 +371,7 @@ function CatalogPanel({
               </fieldset>
             ) : null}
             {overCap ? <p className="panel__muted">{STRINGS.catalog.overCap}</p> : null}
-            {readerOff ? (
+            {!canAsk ? null : readerOff ? (
               <p>{STRINGS.catalog.readerOff}</p>
             ) : (
               <>

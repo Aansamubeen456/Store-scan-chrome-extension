@@ -316,12 +316,14 @@ describe('barcode and weight enrichment (SRS F5, D78)', () => {
     const snapshotId = await loadCatalog(catalog);
     const header = await getCatalogSnapshot(db, snapshotId);
     if (header === null) throw new Error('no catalog');
-    await db.put('snapshots', { ...header, status: 'deleting' });
     store.asked.length = 0;
-
-    const job = await enrich(catalog, snapshotId, [1]);
-    expect(job).toMatchObject({ state: 'failed', stateReason: 'data-deleted' });
-    expect(store.asked).toEqual([]);
-    expect((await rowOf(snapshotId, 1))?.enriched).toBeUndefined();
+    // On its way out, or made with history off and past its day (D44).
+    for (const gone of [{ status: 'deleting' as const }, { deleteAfter: Date.now() - 1 }]) {
+      await db.put('snapshots', { ...header, ...gone });
+      const job = await enrich(catalog, snapshotId, [1]);
+      expect(job).toMatchObject({ state: 'failed', stateReason: 'data-deleted' });
+      expect(store.asked).toEqual([]);
+      expect((await rowOf(snapshotId, 1))?.enriched).toBeUndefined();
+    }
   });
 });

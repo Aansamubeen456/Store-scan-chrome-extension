@@ -8,6 +8,7 @@ import { CatalogJobs } from '../../src/app/catalog';
 import {
   ExportJobs,
   importAskOf,
+  importRemarksOf,
   savedFilesOf,
   type ExportDeps,
   type ExportStart,
@@ -31,7 +32,7 @@ import {
   type ProductsSnapshotRow,
 } from '../../src/db/schema';
 import type { SaveOutcome } from '../../src/platform/downloads';
-import { SHOPIFY_PART_BYTES } from '../../src/shared/limits';
+import { RESUME_WINDOW_MS, SHOPIFY_PART_BYTES } from '../../src/shared/limits';
 import { htmlToText } from '../../src/panel/dom/text';
 import { STRINGS } from '../../src/shared/strings';
 import { validateFile } from '../../vendor/upload-tool-core/pipeline/validate';
@@ -375,7 +376,11 @@ describe('an export whose data went away before it ran (SRS F8, P2)', () => {
     const column = settings({ collectionColumn: 'firstFound' });
     const placed = wanted(snapshot, { format: 'shopify-csv', run, anyway: true });
     expect(await ended(placed, column)).toEqual(gone);
-    // The load itself: on its way out, then gone.
+    // The load itself: made with history off and past its day, on its way out, then gone.
+    await db.put('snapshots', { ...snapshot, deleteAfter: Date.now() - 1 });
+    expect(await ended(wanted(snapshot))).toEqual(gone);
+    expect((await db.get('snapshots', snapshot.id))?.deleteAfter).toBeLessThan(Date.now());
+    await db.put('snapshots', snapshot);
     await markDeleting(db, snapshot.id);
     expect(await ended(wanted(snapshot))).toEqual(gone);
     await db.delete('snapshots', snapshot.id);
@@ -462,6 +467,65 @@ describe('the Shopify import CSV as a job (SRS F8 format 1; DESIGN §8.1, §8.5)
     );
     expect(rows[0]).toMatchObject({ Status: 'active', Published: 'false' });
     expect(await text(1)).toContain('You chose “Save anyway”.');
+  });
+
+  it('[F8] [D11] what is over a limit of Shopify’s waits for "Save anyway" too', async () => {
+    const { engine, snapshot } = await loadStore(2, 'PKR', (id) =>
+      id === 2
+        ? {
+            options: ['A', 'B', 'C', 'D'].map((name, i) => ({
+              name,
+              position: i + 1,
+              values: ['S'],
+            })),
+            images: [
+              {
+                id: 9,
+                src: 'https://cdn.shopify.com/a.jpg',
+                width: 6_000,
+                height: 20,
+                position: 1,
+              },
+            ],
+            variants: [
+              { id: 21, option1: 'S', option2: 'S', option3: 'S', price: '64.80', available: true },
+            ],
+          }
+        : {},
+    );
+    const { files, save, text } = disk();
+    const jobs = exporter(engine, { save });
+    const paused = await finished(jobs, shopify(snapshot));
+    expect(paused).toMatchObject({ state: 'paused', stateReason: 'import-errors' });
+    expect(files.size).toBe(0);
+    expect(importAskOf(paused)).toEqual({
+      problems: 2,
+      lines: [
+        STRINGS.export.check.moreOptions('product-2'),
+        expect.stringContaining('6000 × 20') as string,
+      ],
+    });
+    await jobs.resume(paused.id);
+    await vi.waitFor(async () => {
+      expect((await getJob(db, paused.id))?.state).toBe('completed');
+    });
+    const report = await text(1);
+    expect(report).toContain('No errors found.');
+    expect(report).toContain('You chose “Save anyway”.');
+  });
+
+  it('[F8] [D11] the validator’s warnings hold nothing back, and the job keeps them to show', async () => {
+    const { engine, snapshot } = await loadStore(3, 'PKR', (id) =>
+      id === 3 ? { tags: ['été'] } : {},
+    );
+    const { files, save } = disk();
+    const job = await finished(exporter(engine, { save }), shopify(snapshot));
+    expect(job.state).toBe('completed');
+    expect(files.size).toBe(2);
+    expect(importRemarksOf(job)).toEqual({
+      problems: 1,
+      lines: [expect.stringContaining('product-3') as string],
+    });
   });
 
   it('[F8] cancelled after its first part, the report says the export is incomplete', async () => {
@@ -624,6 +688,28 @@ describe('the Shopify CSV’s "Collection" column as a job (SRS F6, F14; DESIGN 
     const other = disk();
     await finished(exporter(engine, { save: other.save }), { ...input, anyway: true }, first);
     expect(placedIn(await other.text(0))).toEqual([...Array<string>(4).fill('Everything'), '']);
+  });
+
+  it('[F13] [D44] naming collections uses the run they come from; one past its day gives none', async () => {
+    const { engine, snapshot } = await loadStore(2);
+    const run = await saveRun('run', [{ title: 'Shirts', members: [1, 2] }]);
+    const { files, save } = disk();
+    const jobs = exporter(engine, { save });
+    const rule = settings({ collectionColumn: 'firstFound' });
+    const before = Date.now();
+    await db.put('snapshots', { ...run, deleteAfter: before + 60_000 });
+    const job = await finished(jobs, start(snapshot, run), rule);
+    expect(job.state).toBe('completed');
+    await vi.waitFor(() => expect(engine.isRunningHere(job.id)).toBe(false));
+    const end = (await db.get('snapshots', run.id))?.deleteAfter;
+    expect(end).toBeGreaterThanOrEqual(before + RESUME_WINDOW_MS);
+
+    await db.put('snapshots', { ...run, deleteAfter: before - 1 });
+    expect(await finished(jobs, start(snapshot, run), rule)).toMatchObject({
+      state: 'failed',
+      stateReason: 'data-deleted',
+    });
+    expect(files.size).toBe(2);
   });
 
   it('[F6] no run, no job; other formats and "None" need none; a deleted run saves nothing', async () => {

@@ -93,9 +93,11 @@ const EVIDENCE_OF: Record<Unrecognised['kind'], keyof typeof WORDS.evidence> = {
 function UnrecognisedExport({
   items,
   page,
+  storeName,
 }: {
   items: readonly Unrecognised[];
   page: ProbeResult;
+  storeName: string | null;
 }) {
   const { version } = useContext(FingerprintsContext);
   const [saving, setSaving] = useState(false);
@@ -113,6 +115,7 @@ function UnrecognisedExport({
         ...(shopify?.shop === undefined ? [] : [shopify.shop]),
         ...shopDomains,
       ],
+      storeNames: storeName === null ? [] : [storeName],
       openPage: pageKindOf(path, viewingRoot(path, shopify?.routesRoot)) ?? 'other',
       listVersion: version,
     })
@@ -142,7 +145,15 @@ function UnrecognisedExport({
   );
 }
 
-function UnrecognisedList({ items, page }: { items: readonly Unrecognised[]; page: ProbeResult }) {
+function UnrecognisedList({
+  items,
+  page,
+  storeName,
+}: {
+  items: readonly Unrecognised[];
+  page: ProbeResult;
+  storeName: string | null;
+}) {
   if (items.length === 0) return null;
   return (
     <details className="apps__unrecognised fold">
@@ -164,7 +175,9 @@ function UnrecognisedList({ items, page }: { items: readonly Unrecognised[]; pag
           </li>
         ))}
       </ul>
-      {items.some(canBeListed) ? <UnrecognisedExport items={items} page={page} /> : null}
+      {items.some(canBeListed) ? (
+        <UnrecognisedExport items={items} page={page} storeName={storeName} />
+      ) : null}
     </details>
   );
 }
@@ -221,10 +234,12 @@ const readCount = ({ pages }: OtherPagesState): number =>
 function Found({
   state,
   page,
+  storeName,
   listSize,
 }: {
   state: Extract<AppsState, { kind: 'found' }>;
   page: ProbeResult;
+  storeName: string | null;
   listSize: number;
 }) {
   const { detection } = state;
@@ -237,7 +252,7 @@ function Found({
           ))}
         </ul>
       )}
-      <UnrecognisedList items={detection.unrecognised} page={page} />
+      <UnrecognisedList items={detection.unrecognised} page={page} storeName={storeName} />
       {detection.truncated ? <p className="profile__note">{WORDS.truncated}</p> : null}
       {state.saveFailed ? <p className="profile__note">{WORDS.saveFailed}</p> : null}
       <p className="profile__note">
@@ -260,12 +275,15 @@ function Found({
 export function AppsSection({
   tabId,
   page,
+  storeName,
   visit,
   headless = false,
 }: {
   tabId: number;
   /** The page's reading: a new one means a new page, and a new look. */
   page: ProbeResult;
+  /** What the store calls itself: left out of a file made to be sent to us (D84). */
+  storeName: string | null;
   /** The visit whose snapshot in history the findings go with (F13). */
   visit: VisitRecord;
   /** S4. */
@@ -320,7 +338,7 @@ export function AppsSection({
             : WORDS.count(state.detection.apps.length, readCount(state.others))}
       </p>
       {state.kind === 'found' ? (
-        <Found state={state} page={page} listSize={list.apps.length} />
+        <Found state={state} page={page} storeName={storeName} listSize={list.apps.length} />
       ) : null}
       <div className="actions">
         {state.kind === 'found' ? (

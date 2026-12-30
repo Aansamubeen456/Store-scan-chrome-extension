@@ -6,9 +6,11 @@ import { describe, expect, it } from 'vitest';
 import type { ProductRecord } from '../../src/core/catalog/record';
 import { csvRow, SHOPIFY_CSV } from '../../src/core/export/csv-writer';
 import {
+  importErrors,
   importProblems,
   newImportCheck,
   problemLines,
+  remarkLines,
   type ImportCheck,
 } from '../../src/core/export/import-check';
 import { sourceAddresses, sourceHosts } from '../../src/core/export/links';
@@ -416,6 +418,21 @@ describe('the import check (DESIGN §8.5)', () => {
     ]);
     expect(check.moreOptions.names).toEqual(['mug']);
     expect(check.largeImages.names).toEqual([`mug: 5001 × 20 ${cdn('big.jpg')}`]);
+    // Both would go missing in the import: agreed to before anything is saved.
+    expect(importErrors(check)).toBe(0);
+    expect(importProblems(check)).toBe(2);
+    expect(problemLines(check)).toEqual([
+      STRINGS.export.check.moreOptions('mug'),
+      STRINGS.export.check.largeImage(`mug: 5001 × 20 ${cdn('big.jpg')}`),
+    ]);
+  });
+
+  it('[F8] [D11] the validator’s warnings hold nothing back, and each is kept to be shown', () => {
+    const { check } = exported([{ ...mug, tags: ['été'] }]);
+    expect(check.warnings.count).toBe(1);
+    expect(importProblems(check)).toBe(0);
+    expect(problemLines(check)).toEqual([]);
+    expect(remarkLines(check)).toEqual([expect.stringMatching(/^line 2, mug: .*"été"/)]);
   });
 });
 

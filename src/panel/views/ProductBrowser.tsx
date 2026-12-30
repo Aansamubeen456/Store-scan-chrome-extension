@@ -2,7 +2,7 @@
 // latest catalog load — filling live while it runs, with the partial-results banner until it ends.
 // Only rows on screen are drawn (TanStack Virtual, D3), so 25,000 products stay quick (B8). Store
 // text is shown as plain text only (F2); every price carries its currency or says it has none.
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { use, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   browse,
   facetsOf,
@@ -23,8 +23,9 @@ import type { CatalogSnapshotRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import { useBestsellers } from '../bestsellers';
 import { useBrowseRows } from '../browseItems';
-import type { CatalogTools } from '../catalog';
+import { CanAskContext, type CatalogTools } from '../catalog';
 import { imageQueue } from '../images';
+import { useLastUse } from '../last-use';
 import { rememberScroll, scrollOf, useListView } from '../listView';
 import { useMembership } from '../membership';
 import { useSelection } from '../selection';
@@ -521,11 +522,13 @@ export function ProductBrowser({
   imagesBusy: ImagesBusy;
 }) {
   const { db } = tools;
+  const canAsk = use(CanAskContext);
   const loaded = useBrowseRows(db, snapshot);
   const { items } = loaded;
   const [view, setView] = useListView(snapshot.storeKey);
   const { query, filters, open } = view;
   const saved = useMembership(snapshot.storeKey);
+  useLastUse(db, 'products', saved === null ? [snapshot] : [snapshot, saved.snapshot]);
   const membership = saved?.membership ?? null;
   const order = useBestsellers(tools, snapshot.origin, viewingPrefix, items);
   const { ranks } = order;
@@ -566,14 +569,18 @@ export function ProductBrowser({
   const readAll =
     loaded.state === 'ready' && items.length + loaded.missing >= snapshot.report.received;
 
-  // Products no longer in the store drop out of the selection, once a finished load shows it (F7).
+  // Products no longer in the store drop out of the selection, but only a load with nothing missing
+  // shows that they are gone (F7, P2): after any other they stay, and the panel says how many.
   const { selected, dropOut } = selection;
-  useEffect(() => {
-    if (loading || !readAll || selected.size === 0) return;
+  const away = useMemo(() => {
+    if (loading || !readAll || selected.size === 0) return [];
     const here = new Set(items.map((item) => item.id));
-    const gone = [...selected].filter((id) => !here.has(id));
-    if (gone.length > 0) dropOut(gone);
-  }, [loading, readAll, items, selected, dropOut]);
+    return [...selected].filter((id) => !here.has(id));
+  }, [loading, readAll, items, selected]);
+  const whole = snapshot.status === 'complete' && loaded.missing === 0;
+  useEffect(() => {
+    if (whole && away.length > 0) dropOut(away);
+  }, [whole, away, dropOut]);
 
   // Kept while nothing changes: the image dialog counts again for every new choice.
   const shownIds = useMemo(() => shown.map((item) => item.id), [shown]);
@@ -645,7 +652,7 @@ export function ProductBrowser({
         options={sorts.map((key) => [key, STRINGS.browse.sorts[key]] as const)}
         onChange={(value) => setView({ sort: value })}
       />
-      {items.length === 0 ? null : (
+      {items.length === 0 || !canAsk ? null : (
         <BestsellersBlock order={order} onFirst={() => setView({ sort: 'bestsellers' })} />
       )}
       <FilterForm
@@ -689,6 +696,7 @@ export function ProductBrowser({
         </button>
       </div>
       {selection.dropped > 0 ? <p>{STRINGS.browse.selectionDropped(selection.dropped)}</p> : null}
+      {!whole && away.length > 0 ? <p>{STRINGS.browse.selectionAway(away.length)}</p> : null}
       {shown.length === 0 && items.length > 0 ? (
         <p>{loading ? STRINGS.browse.noMatchYet : STRINGS.browse.noMatch}</p>
       ) : null}
@@ -719,7 +727,7 @@ export function ProductBrowser({
           gaps={snapshot.status === 'incomplete'}
         />
       )}
-      {loading ? null : (
+      {loading || !canAsk ? null : (
         <EnrichBlock
           tools={tools}
           snapshot={snapshot}

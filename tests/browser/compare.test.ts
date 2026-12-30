@@ -12,6 +12,7 @@ import {
 import { hold } from '../../src/app/locks';
 import type { ProductRecord } from '../../src/core/catalog/record';
 import { snapshotLockName } from '../../src/core/jobs/job';
+import { RESUME_WINDOW_MS } from '../../src/shared/limits';
 import { comparedSteps, COMPARE_STEP, type ComparedStep } from '../../src/db/compare';
 import { MEMBER_STEP } from '../../src/db/compare-lists';
 import type { CollectionListSnapshotRow, ProductsSnapshotRow } from '../../src/db/schema';
@@ -213,6 +214,16 @@ describe('a comparison from the panel (F13)', () => {
     const gone = await compareProduct(test.db, PAIR, '3', ALIKE, false);
     expect(gone).toMatchObject({ before: { product: { id: '3' } }, after: null, changes: [] });
     expect(await compareProduct(test.db, PAIR, '9', ALIKE, false)).toBeNull();
+  });
+
+  it('[F13] [D44] comparing is a use of both: one made with history off is kept a day from then', async () => {
+    const before = Date.now();
+    await seed(header('old', { deleteAfter: before + 60_000 }), [product('1')]);
+    await seed(header('new'), [product('1')]);
+    expect((await compareLoads(test.db, PAIR, never, quiet)).kind).toBe('compared');
+    const end = (await test.db.get('snapshots', 'old'))?.deleteAfter ?? 0;
+    expect(end).toBeGreaterThanOrEqual(before + RESUME_WINDOW_MS);
+    expect((await test.db.get('snapshots', 'new'))?.deleteAfter).toBeUndefined();
   });
 
   it('[F13] [D46] a load being written or deleted isn’t compared, and one being compared isn’t deleted', async () => {

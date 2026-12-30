@@ -3,7 +3,7 @@
 // membership run, F6 step 4) for the product list's collection filter (F7). Shares the Products section's market choice, so a
 // list and its collections are read under the same prefix (P8). Store-supplied text is shown as
 // plain text only (F2).
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, use, useCallback, useEffect, useMemo, useState } from 'react';
 import { isReaderOff } from '../../app/catalog';
 import { isCollectionsExport } from '../../app/export';
 import type { StartResult } from '../../app/jobs';
@@ -20,8 +20,9 @@ import type {
   CollectionSnapshotRow,
 } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
-import type { CatalogTools } from '../catalog';
+import { CanAskContext, type CatalogTools } from '../catalog';
 import { sectionOfJob } from '../job-sections';
+import { useLastUse } from '../last-use';
 import { useSetting } from '../settings';
 import { CompareBlock } from './CompareBlock';
 import { ExportBlock, type ExportBusy } from './ExportBlock';
@@ -148,6 +149,7 @@ function CollectionItem({
   disabled: boolean;
   onLoad(): void;
 }) {
+  const canAsk = use(CanAskContext);
   const { record } = row;
   const name = record.title !== undefined && record.title !== '' ? record.title : record.handle;
   return (
@@ -165,14 +167,16 @@ function CollectionItem({
       ) : null}
       {load !== undefined ? <p>{loadedLine(load)}</p> : null}
       <div className="actions">
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label={STRINGS.collections.loadOne(name)}
-          onClick={onLoad}
-        >
-          {STRINGS.collections.loadOneShort}
-        </button>
+        {canAsk ? (
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={STRINGS.collections.loadOne(name)}
+            onClick={onLoad}
+          >
+            {STRINGS.collections.loadOneShort}
+          </button>
+        ) : null}
         {load !== undefined && load.report.received > 0 ? (
           <Fragment key={load.id}>
             <ExportBlock
@@ -218,6 +222,7 @@ export function CollectionsBlock({
   /** The store-reported collection count (F2), or null. */
   reported: number | null;
 }) {
+  const canAsk = use(CanAskContext);
   const { jobs, lists, rows, loads } = useCollectionsData(tools, storeKey);
   const list = lists[0] ?? null;
   const [query, setQuery] = useState('');
@@ -243,6 +248,8 @@ export function CollectionsBlock({
     }
     return byHandle;
   }, [loads]);
+
+  useLastUse(tools.db, 'collections', [...(list === null ? [] : [list]), ...loadOf.values()]);
 
   // Lists with lists, and each collection's own loads with one another.
   const comparable = useMemo(
@@ -294,7 +301,9 @@ export function CollectionsBlock({
     <section className="collections stack" aria-label={STRINGS.collections.heading}>
       <div className="card">
         <h2 className="panel__heading">{STRINGS.collections.heading}</h2>
-        {readerOff ? (
+        {!canAsk ? (
+          <p>{STRINGS.catalog.keptOnly}</p>
+        ) : readerOff ? (
           <p>{STRINGS.collections.readerOff}</p>
         ) : (
           <button
@@ -307,7 +316,7 @@ export function CollectionsBlock({
             {listBusy ? STRINGS.collections.loading : STRINGS.collections.load}
           </button>
         )}
-        {readerOff || collectionReaderOff ? null : (
+        {!canAsk || readerOff || collectionReaderOff ? null : (
           <>
             <button
               type="button"
@@ -337,7 +346,7 @@ export function CollectionsBlock({
       {rows.length > 0 ? (
         <div className="collections__list card">
           <p className="panel__muted">{STRINGS.collections.countHint}</p>
-          {collectionReaderOff ? <p>{STRINGS.collections.collectionReaderOff}</p> : null}
+          {canAsk && collectionReaderOff ? <p>{STRINGS.collections.collectionReaderOff}</p> : null}
           <label className="browse__field browse__field--search">
             {STRINGS.collections.filter}
             <input

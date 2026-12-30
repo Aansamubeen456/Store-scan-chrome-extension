@@ -4,7 +4,16 @@
 // collection filter and order from the membership run (F6 step 4, D77).
 import { expect, type Page, type Request } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
+import {
+  clickIcon,
+  heading,
+  openTab,
+  savedProduct,
+  seedLoad,
+  showSection,
+  test,
+  unique,
+} from './page-fixture';
 import { FIXTURE_PRODUCTS, IMAGES, STORES } from './server';
 
 const B = STRINGS.browse;
@@ -150,6 +159,43 @@ test('[F7] [F7-acceptance] [D76] the selection survives a rescan of the same sto
   await expect(again.getByRole('checkbox', { name: B.select('Fixture product 2') })).toBeChecked();
 });
 
+test('[F7] [D76] a load with gaps never drops a selected product; a whole one without it does, and says so', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  const list = await loaded(context, extensionId, panel, url);
+  await list.getByRole('checkbox', { name: B.select('Fixture product 2') }).check();
+  await expect(list.getByText(B.selected(1))).toBeVisible();
+
+  // The next load missed a page, and product 2 with it: it may still be in the store.
+  await seedLoad(
+    panel,
+    { id: 'load-with-gaps', url, status: 'incomplete' },
+    { reported: 2, failedPages: [{ page: 2, reason: 'timeout' }] },
+    [savedProduct(1)],
+  );
+  await expect(list.getByText(B.shown(1, 1), { exact: false })).toBeVisible();
+  await expect(list.getByText(B.selected(1))).toBeVisible();
+  await expect(list.getByText(B.selectionAway(1))).toBeVisible();
+  await expect(
+    panel.getByText(STRINGS.catalog.failedPages([[STRINGS.catalog.pageFailure.timeout, [2]]])),
+  ).toBeVisible();
+
+  // Every page read, and it isn't there: gone from the store's list.
+  server.listProducts(FIXTURE_PRODUCTS.filter((_, at) => at !== 1));
+  try {
+    await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+    await expect(list.getByText(B.shown(TOTAL - 1, TOTAL - 1), { exact: false })).toBeVisible();
+    await expect(list.getByText(B.selectionDropped(1))).toBeVisible();
+    await expect(list.getByText(B.selected(1))).toHaveCount(0);
+  } finally {
+    server.listProducts(null);
+  }
+});
+
 test('[F7] [F7-acceptance] a load still running shows what it covers so far, and "no match" never means the store has none', async ({
   context,
   extensionId,
@@ -157,77 +203,13 @@ test('[F7] [F7-acceptance] a load still running shows what it covers so far, and
   server,
 }) => {
   const url = unique(server.url(STORES.online, '/store.html'));
-  const { origin, host: storeKey } = new URL(url);
   await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
   // Two of the store's 42 products saved by a load that hasn't finished.
-  await panel.evaluate(
-    async ({ origin, storeKey, products }) => {
-      const db = await new Promise<IDBDatabase>((done, fail) => {
-        const open = indexedDB.open('storescan');
-        open.onsuccess = () => done(open.result);
-        open.onerror = () => fail(open.error);
-      });
-      const now = Date.now();
-      await new Promise<void>((done, fail) => {
-        const tx = db.transaction(['snapshots', 'productRecords', 'snapshotProducts'], 'readwrite');
-        tx.objectStore('snapshots').put({
-          id: 'running-load',
-          storeKey,
-          kind: 'catalog',
-          origin,
-          market: '/',
-          currency: 'PKR',
-          currencyConfirmed: true,
-          requestMode: 'public',
-          source: ['products.json'],
-          jobId: 'running-job',
-          extensionVersion: '0.0.1',
-          startedAt: now - 1_000,
-          finishedAt: now,
-          status: 'in-progress',
-          pinned: 0,
-          report: {
-            reported: 42,
-            received: 2,
-            pagesRead: 1,
-            failedPages: [],
-            duplicates: 0,
-            variantsMayBeCut: [],
-            warnings: {},
-            stop: null,
-            emptyButReported: false,
-          },
-        });
-        products.forEach((product, i) => {
-          tx.objectStore('productRecords').put({ hash: `v1:seeded-${i}`, product });
-          tx.objectStore('snapshotProducts').put({
-            snapshotId: 'running-load',
-            productId: product.id,
-            hash: `v1:seeded-${i}`,
-            fetchIndex: i,
-            page: 1,
-            source: 'products.json',
-            fetchedAt: now,
-          });
-        });
-        tx.oncomplete = () => done();
-        tx.onerror = () => fail(tx.error);
-      });
-      db.close();
-    },
-    {
-      origin,
-      storeKey,
-      products: [1, 2].map((n) => ({
-        id: String(7_000_000_000_000 + n),
-        handle: `fixture-product-${n}`,
-        title: `Fixture product ${n}`,
-        tags: [],
-        options: [],
-        variants: [{ id: String(n), options: ['M'], price: '1000.00', available: true }],
-        images: [],
-      })),
-    },
+  await seedLoad(
+    panel,
+    { id: 'running-load', url, status: 'in-progress' },
+    { reported: 42, stop: null },
+    [savedProduct(1), savedProduct(2)],
   );
   await openTab(context, url);
   await clickIcon(context, extensionId, url);

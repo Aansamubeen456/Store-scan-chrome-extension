@@ -200,13 +200,22 @@ export function languageCode(value: string | null | undefined): string | null {
   return ['PT_BR', 'PT_PT', 'ZH_CN', 'ZH_TW'].includes(regional) ? regional : language;
 }
 
-/** The market a GraphQL load names, from the visit's country and language (§6.3, V243). */
-export function visitMarket(
+/**
+ * Where a GraphQL load reads (§6.3, V243): under a prefix it names the visit's country and language, for
+ * the address alone doesn't change its answer. When the page doesn't give the country, the answer would
+ * be the store's default market's, so the load is one of that market and says so (P8). The prefix is no
+ * substitute: `/en-eu/` and `/en-uk/` name no country Shopify knows, and it refuses the whole query.
+ */
+export function graphqlMarket(
+  prefix: string,
   country: string | null | undefined,
   locale: string | null | undefined,
-): GraphqlMarket | null {
+): { prefix: string; market?: GraphqlMarket } {
+  if (prefix === '/') return { prefix };
   const code = countryCode(country);
-  return code === null ? null : { country: code, language: languageCode(locale) };
+  return code === null
+    ? { prefix: '/' }
+    : { prefix, market: { country: code, language: languageCode(locale) } };
 }
 
 const addWarnings = (into: Warnings, from: Warnings): Warnings => {

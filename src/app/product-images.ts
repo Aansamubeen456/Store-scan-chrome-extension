@@ -26,6 +26,7 @@ import {
 import type { JobRecord } from '../core/jobs/job';
 import type { Settings } from '../core/settings/schema';
 import { getProductsSnapshot } from '../db/catalog';
+import { visibleSnapshot } from '../db/history';
 import { exportChunks } from '../db/export';
 import { changeEnded, imageItems, jobStart } from '../db/images';
 import { getJob, jobsOfStore } from '../db/jobs';
@@ -386,7 +387,10 @@ export class ImageJobs {
     const scope = readImageScope(ctx.job.scope);
     if (scope === null) return { state: 'failed', reason: 'older-version' };
     const source = await this.sourceOf(scope);
-    if (source === null || source.products?.status === 'deleting') {
+    if (
+      source === null ||
+      (source.products !== null && !visibleSnapshot(source.products, Date.now()))
+    ) {
       return { state: 'failed', reason: 'data-deleted' };
     }
     const start = await jobStart(this.deps.db, ctx.job.id);

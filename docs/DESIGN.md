@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.72 · **Date:** 2026-12-29 · **Implements:** SRS v1.58
+**Version:** 1.73 · **Date:** 2026-12-30 · **Implements:** SRS v1.59
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`).
 
 ---
 
@@ -450,9 +450,13 @@ can't load modules, and a small file injects fast.
   save is said in the section and logged (§11.7).
 - **The "Unrecognised" file** (`core/fingerprints/unrecognised-file.ts`,
   `app/unrecognised-export.ts`; D84): JSON with the usual header (§8.4), indented, since a person is
-  to read it first. The store's hosts, and the words they are made of, become `(store)` where they
-  stand on their own; in an app's own host only the store's whole host does. Common words (`shop`,
-  `store`) and words of one or two letters are left. Saved with `saveFile` (§9.6) as
+  to read it first. What becomes `(store)` (V555): the store's hosts; its full names, from the hosts'
+  labels and `/meta.json`'s name, joined or with `-`, `_`, `+` or a space between their words, without
+  accents, and as an address encodes them; and each single word of them. Names of six letters or more go
+  also inside a longer word, shorter ones and single words only where they stand alone. In an app's own
+  host the single words go only before its last two parts (`acme.tool.example`), or `cdn.tool.example`
+  would lose its own name at `acme-tool.com`. Common words (`shop`, `store`, `online`…) and Latin words
+  of one or two letters are left. Saved with `saveFile` (§9.6) as
   `StoreScan/unrecognised-apps_<time>.json`: it is no job, and its name doesn't say which store
   either. No button when only pixels are unrecognised.
 
@@ -1017,7 +1021,10 @@ What we do:
   differ from the job's, since our requests carry no cookies (F2). The language goes as its
   base code (`fr-CA` → `FR`), except the four regional codes Storefront's `LanguageCode` lists
   (`PT_BR`, `PT_PT`, `ZH_CN`, `ZH_TW`; `EN_US`, for one, isn't valid — checked with Shopify's
-  schema for 2026-10); a locale of another shape names no language.
+  schema for 2026-10); a locale of another shape names no language. When the visit gives no country,
+  the load goes to `/` instead, and the panel says that it loads the store's default prices and language
+  (`graphqlMarket`, V558, SRS R489): its answer would be that market's anyway, and must not be saved as the
+  prefix's. The country isn't read from the prefix, because `/en-eu/` or `/en-uk/` name none.
 - **Currency** (V243): no `/cart.js` — every price arrives with its currency code. The job pins
   the currency of its first priced answer. **A product in another currency stays out of the
   dataset** and is counted in the report ("priced in another currency than this load's (CAD)
@@ -1390,7 +1397,15 @@ What we do:
 - **Expired data is gone on read, even before it is deleted** (D44). There is no background timer
   (no `alarms` permission, B9), so data kept while history is off is physically deleted the next
   time a panel opens. Until then, every read in `db/` filters out rows past their `deleteAfter`:
-  never shown, exported or resumed. → **SRS change applied in SRS v1.2 (§16, item 5).**
+  never shown, exported or resumed. → **SRS change applied in SRS v1.2 (§16, item 5).** Jobs that are
+  handed a load by its id ask the same question (`visibleSnapshot`) when they start (V554).
+- **"Last use"** (V554, SRS R483): `noteUse` (`db/history.ts`) moves a load's `deleteAfter` to 24 h from now.
+  It never brings the end nearer, never revives a load past its end or on its way out, and gives none to a
+  load that is kept. It is called by the engine for the load a job works on, beside the run when it starts
+  and last of all when it ends, so that no job waits for it; by an export for the run its "Collection"
+  column comes from; by a comparison for both loads; and by the panel (`panel/last-use.ts`) when Products or
+  Collections opens, then every 10 minutes while it shows. A write that fails (a full disk) is let go: the
+  end stays where it was.
 - Catalog snapshots beyond the retention setting are **offered** for clean-up, never deleted
   without asking (F13, B7). `core/history/kept.ts` says which: finished ones only, not pinned, not
   already on their way out (`deleteAfter`), counted per store from the newest.
@@ -1673,7 +1688,10 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **A comparison's changes** (V479): §7.6. File names: `changes`, `changes-<collection>` or
   `changes-collections` as the scope (§8.6).
 - **JSON:** the metadata header first, then products, each written with `JSON.stringify`, as a
-  stream (`{"meta": …, "products": [` … `]}`), so it never needs the whole catalog in memory.
+  stream (`{"meta": …, "products": [` … `]}`), so it never needs the whole catalog in memory. Under
+  `scan` it says how many products the load saved (`productsLoaded`) and the store's own count
+  (`storeCount`, null when it gave none), so a file from an unfinished load shows it (V556). Only added
+  to, the format stays version 1.
 
 ### 8.5 Reusing the upload tool's validator (D11)
 
@@ -1699,10 +1717,13 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
 - **What the result does** (V50):
   - **errors** are shown in the export's row in the jobs list with the product handles (V305): the
     job pauses with nothing saved, and saving needs an explicit confirmation ("Save anyway — Shopify
-    may reject these rows"). The files are built again then, and the user is asked again only if
+    may refuse these"). The files are built again then, and the user is asked again only if
     there are more problems than they agreed to. The report lists them;
-  - a handle on two products, a part over 15 MB and a part that couldn't be checked ask the same way;
-  - **warnings** are shown and listed, nothing more;
+  - a handle on two products, a part over 15 MB and a part that couldn't be checked ask the same way, and
+    so do products with more than 3 options and pictures over 5000 pixels a side, which would go missing
+    in the import (V557, SRS R487). The report counts these two apart from the errors;
+  - **warnings** are shown and listed, nothing more: the job's cursor keeps their number and the first of
+    them (`remarks`), and the export's row shows them folded (V557);
   - **if the validator itself throws,** that part is marked "couldn't be checked" — in the dialog
     and the report — and never counts as passed;
   - **across parts:** the validator checks one part at a time, so our own check runs over the
@@ -1737,7 +1758,10 @@ Every CSV the extension writes goes through `core/export/csv-writer.ts` with one
   warnings and the gate are `core/export/notes.ts`, which the report calls again, so it can't miss
   a warning the dialog showed (F8 acceptance). A collection list's lines are there too, and its
   dialog and report share `listWarnings` (V317). The "Collection" column has a section of its own,
-  counted while the file is written (`placed` in the import check, V322).
+  counted while the file is written (`placed` in the import check, V322). Pages that couldn't be read are
+  grouped by their reason, in words (V556, SRS R486).
+- **Where a fact comes from** (V556): the report gives the store's own count for every scope (SRS R485), and
+  says whether the cart or the Storefront API gave the currency (R488).
 - **At most 1,000 products are named for one reason** (`EXPORT_NAMED_MAX`, SRS R296), then counted.
 - **Store text can't fake report lines:** a product title containing a line break and "No
   warnings" would otherwise print a fake line. So store text in the report is one value per line,
@@ -2700,6 +2724,12 @@ panel gets the focus back, so a change made there shows on return.
   for the marks alike. A waiting job counts before a running one, because it needs the user.
 - **Going to a section by itself** happens once: a full-width screenshot closes the panel, so the next one
   opens at Screenshots, where how it went is (§10.5).
+- **A store that doesn't answer normally** (V553, SRS R482): `panel/kept-data.ts` says whether loads or
+  unfinished jobs of Products and Collections are saved, following the engine; those tabs stay. The section
+  is the same one, told with `CanAskContext` that it can't ask the store: no Load, no market choice, no
+  barcodes or best-selling order, and no Resume for a job that would ask it. Exports, images on Shopify's
+  own server, Pause and Cancel stay. Pictures on the store's own address show as they do once the click's
+  access has ended (§9.8), so that nothing is asked of a store that stopped us.
 - **Pages without tabs:** a page that isn't a store shows Images and Screenshots as two cards, and pages that
   can't be read one card with a sign and what to do.
 - **For the keyboard and screen readers:** the ARIA tabs pattern. The tabs are one stop for Tab; arrow keys,
@@ -4105,3 +4135,12 @@ R numbers.
 | V547 | V546's fault | §4.6, §7.4: start-up hands the jobs it couldn't mark to the engine, which shows them as paused (disk full) and saves that once there is room, as for a run of its own (V540). Tests: `jobs.test.ts`, `startup.test.ts`, the real limit in `full-disk.test.ts`, and in the panel itself `catalog.spec.ts`, which reads "Running" on the old code. |
 | V548 | Two windows that remember the same paused job: one resumes it, and the other's late try to save the pause stops it | Possible for up to 5 s, since V540 too: the try asked only whether the job was running, not whether it was the same run. An end now names its run (`onlyRun`, §7.4). The test fails without that. 20 of 20 runs of the three files passed under V540's strain. |
 | V549 | Can the end-to-end tests fill the disk with Chrome's own limit, as the browser tests do? | No: with a limit of 4 MB the extension's database still took 250 MB, though `estimate()` says the limit; probably its `unlimitedStorage`. The end-to-end test refuses the panel's writes itself. |
+| V550 | The requirements check (2026-12-30, `docs/qa/requirements-audit.md`): about 1,270 statements of SRS v1.58 against the code of `0ff089b` | About 1,170 match. Ten faults, mended in V551–V558 with SRS R480–R489. What is missing or unproven is listed there, still to be decided. |
+| V551 | A discount of 8.00 to 6.40 is 0.19999999999999996 in floating point, so "at least 20 %" left it out: of all prices up to 500.00 with an exact discount, 40 % at 10, 29 % at 20 and 40 % at 25 | The filter compares `discountPercent`, the whole per cent the list and the file show, so all three agree. Test: every per cent from 1 to 99 at six prices. |
+| V552 | Every load took missing products out of the selection, whatever it had missed | Only one that is complete and whose products could all be read does; after another the panel says how many aren't among those loaded. Tests: `browse.spec.ts`, with a load that missed a page, then a whole one. |
+| V553 | `sectionsFor` gave S5, S6 and failed checks no Products or Collections, and the panel drew the section only for a store that answered | §12.5: the tabs stay for what is saved or unfinished, and the section is told that it can't ask. Tests: `store-states.spec.ts`, behind a password and with a store that stops us: browse, export and Cancel work, and the store sees its one check only. |
+| V554 | `deleteAfter` was set when a load was saved and never moved; four jobs asked only whether their load was on its way out, not whether its day was over | §7.4 "Last use". The engine first waited for the note, which let a cancelled job tell a closed panel of its end (found by `export.test.ts`); now nothing waits for it. Tests: `history.test.ts`, `jobs.test.ts`, `compare.test.ts`, `export.test.ts`, `enrich.test.ts`. |
+| V555 | The file of unrecognised apps hid a host's label only as a whole: `acme-tees`, but not `acme`, `acmetees` or `acme_tees`, and never the name the store gives itself | §4.4. A word that only starts like the name (`acme-teespring`) now loses that part too: better than telling whose it is. Tests in `app-findings.test.ts`, with accents and another script. |
+| V556 | The report knew the store's count, the pages' reasons and where the currency came from, and said none of them right | §8.4, §8.6. |
+| V557 | V50 says warnings are "shown and listed", but they were only listed, and so were two of Shopify's limits | §8.5. Tests: `shopify-export.test.ts`, `job-scopes.test.ts`, `export.test.ts`. |
+| V558 | A GraphQL load under a prefix without the visit's country named no market, and was saved under the prefix | §6.3. Test: `fallback.test.ts`. |

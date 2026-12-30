@@ -267,7 +267,9 @@ describe.each(LOADS)('$name (DESIGN §5.6)', (load) => {
     expect((await stopped(test.db, job.id)).state).toBe('completed');
     const snapshot = await snapshotOf(job);
     if (snapshot === undefined || snapshot.kind === 'profile') throw new Error('no snapshot');
-    expect(snapshot.deleteAfter).toBe(snapshot.finishedAt + RESUME_WINDOW_MS);
+    // From its last save on, and at the latest from the job's end, which is a use too.
+    expect(snapshot.deleteAfter).toBeGreaterThanOrEqual(snapshot.finishedAt + RESUME_WINDOW_MS);
+    expect(snapshot.deleteAfter).toBeLessThanOrEqual(Date.now() + RESUME_WINDOW_MS);
     expect(await test.db.count('stores')).toBe(0);
   });
 });

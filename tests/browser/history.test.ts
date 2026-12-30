@@ -17,6 +17,7 @@ import {
   deleteSnapshotRows,
   expiredSnapshots,
   markDeleting,
+  noteUse,
 } from '../../src/db/history';
 import { addJob, countJobItems, getJob } from '../../src/db/jobs';
 import { openForStartup, type StoreScanDb } from '../../src/db/open';
@@ -159,6 +160,31 @@ describe('chunked delete (DESIGN §7.2)', () => {
     await cleanUpSavedData(db, 100);
     expect(await db.get('snapshots', 'kept')).toBeUndefined();
     expect(await db.get('snapshots', 'pinned')).toBeDefined();
+  });
+
+  it('[F13] [D44] a use keeps such data 24 h from then; what is past its end never comes back', async () => {
+    const now = 1_800_000_000_000;
+    const endOf = async (id: string) => (await db.get('snapshots', id))?.deleteAfter;
+    await db.put('snapshots', catalogSnapshot('kept', { deleteAfter: now + 1 }));
+    await db.put('snapshots', catalogSnapshot('past', { deleteAfter: now }));
+    await db.put(
+      'snapshots',
+      catalogSnapshot('going', { deleteAfter: now + 1, status: 'deleting' }),
+    );
+    await db.put('snapshots', catalogSnapshot('saved'));
+    await noteUse(db, ['kept', 'past', 'going', 'saved', 'no-such'], now);
+    expect(await endOf('kept')).toBe(now + RESUME_WINDOW_MS);
+    expect(await endOf('past')).toBe(now);
+    expect(await endOf('going')).toBe(now + 1);
+    // Kept until the user deletes it: it gets no end.
+    expect(await endOf('saved')).toBeUndefined();
+    // Another window's clock, a little behind, never brings the end nearer.
+    await noteUse(db, ['kept'], now - 5_000);
+    expect(await endOf('kept')).toBe(now + RESUME_WINDOW_MS);
+    // Clean-up a day after the first load, but within a day of the use: still there.
+    await cleanUpSavedData(db, now + RESUME_WINDOW_MS - 1);
+    expect(await endOf('kept')).toBe(now + RESUME_WINDOW_MS);
+    expect(await db.get('snapshots', 'past')).toBeUndefined();
   });
 
   it('[D44] a profile being deleted or past its time is never shown', async () => {

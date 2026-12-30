@@ -211,6 +211,8 @@ const meta: JsonMeta = {
     status: 'complete',
     sources: ['products.json'],
     extensionVersion: '0.0.1',
+    productsLoaded: 2,
+    storeCount: 3,
   },
   requestMode: 'public',
   currency: { code: 'PKR', confirmed: true },
@@ -340,7 +342,7 @@ describe('the gate on incomplete data (SRS F8)', () => {
     expect(exportWarnings(source)).toEqual([]);
     expect(exportWarnings(gaps)).toEqual([
       'This load is incomplete.',
-      'Pages that couldn’t be read: 3.',
+      'Pages that couldn’t be read: 3 (the store’s server had an error).',
       'The currency of the prices is not confirmed.',
     ]);
   });
@@ -381,6 +383,7 @@ Scope: every loaded product
 Products written: 2
 Variants: 5
 Images: 3
+Products the store reports in all (its own count, a hint only): 2
 Store: https://shop.example
 myshopify.com address: shop-example.myshopify.com
 Exported: 2026-12-22 14:30 (UTC+05:00)
@@ -468,6 +471,51 @@ None.
     );
     expect(report).toContain('Collection: Sale (sale)\n');
     expect(report).toContain('Products the store reports for it (a hint only): 12\n');
+    expect(report).not.toContain('Products the store reports in all');
+  });
+
+  it('[F8] [F5] says the store’s own count beside what was written, when it gave one', () => {
+    const reported = (count: number | null): string =>
+      exportReport(
+        { ...input, source: { ...source, report: { ...source.report, reported: count } } },
+        PK,
+      );
+    expect(reported(1_204)).toContain(
+      'Products the store reports in all (its own count, a hint only): 1204\n',
+    );
+    expect(reported(null)).not.toContain('Products the store reports');
+  });
+
+  it('[F8] [F5] names the pages that couldn’t be read by reason, each reason once', () => {
+    const report = exportReport(
+      {
+        ...input,
+        source: {
+          ...gaps,
+          report: {
+            ...gaps.report,
+            failedPages: [
+              { page: 3, reason: 'server-error' },
+              { page: 5, reason: 'timeout' },
+              { page: 8, reason: 'server-error' },
+            ],
+          },
+        },
+      },
+      PK,
+    );
+    expect(report).toContain(
+      'Pages that couldn’t be read: 3, 8 (the store’s server had an error); 5 (no answer in time).\n',
+    );
+  });
+
+  it('[F8] [D40] says where the currency was read: the cart, or Shopify’s API beside each price', () => {
+    const report = exportReport(
+      { ...input, source: { ...source, source: ['storefront-graphql'] } },
+      PK,
+    );
+    expect(report).toContain('Currency: PKR, given with the prices by Shopify’s Storefront API\n');
+    expect(report).not.toContain('cart');
   });
 
   it('[F8] store text can’t fake a report line or turn its direction (§8.6)', () => {

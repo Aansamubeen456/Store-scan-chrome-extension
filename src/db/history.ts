@@ -1,7 +1,7 @@
 // Deleting snapshots in chunks, and hiding expired or half-deleted ones (docs/DESIGN.md §7.2, §7.4;
 // D44, V179). The browser lock `snapshot:<id>` that makes a delete wait for an export or a scan is
 // taken by the caller (`app/history.ts`): this module only touches the database.
-import { DELETE_CHUNK_ROWS } from '../shared/limits';
+import { DELETE_CHUNK_ROWS, RESUME_WINDOW_MS } from '../shared/limits';
 import { isQuotaError } from '../shared/quota';
 import type { StoreScanDb } from './open';
 import type { SnapshotRow } from './schema';
@@ -9,6 +9,29 @@ import type { SnapshotRow } from './schema';
 /** A snapshot that may be shown, exported or resumed: not being deleted, not past `deleteAfter`. */
 export function visibleSnapshot(row: SnapshotRow, now: number): boolean {
   return row.status !== 'deleting' && (row.deleteAfter === undefined || row.deleteAfter > now);
+}
+
+/**
+ * Data loaded while history was off was used just now: kept for 24 h from here (F13, D44). Nothing
+ * past its end comes back, and what is kept until the user deletes it gets no end.
+ */
+export async function noteUse(
+  db: StoreScanDb,
+  snapshotIds: readonly string[],
+  now: number,
+): Promise<void> {
+  if (snapshotIds.length === 0) return;
+  const tx = db.transaction('snapshots', 'readwrite');
+  // Awaited together, so a failed request (a full disk) rejects here, not as a stray promise.
+  await Promise.all([
+    ...snapshotIds.map(async (id) => {
+      const row = await tx.store.get(id);
+      if (row?.deleteAfter === undefined || !visibleSnapshot(row, now)) return;
+      const deleteAfter = Math.max(row.deleteAfter, now + RESUME_WINDOW_MS);
+      await tx.store.put({ ...row, deleteAfter });
+    }),
+    tx.done,
+  ]);
 }
 
 const rowsOf = (snapshotId: string): IDBKeyRange =>

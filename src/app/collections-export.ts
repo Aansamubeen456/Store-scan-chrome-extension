@@ -13,6 +13,7 @@ import { collectionsReport } from '../core/export/collections-report';
 import { exportNames } from '../core/export/names';
 import type { JobRecord } from '../core/jobs/job';
 import { collectionsOf, getListSnapshot } from '../db/collections';
+import { visibleSnapshot } from '../db/history';
 import type { StoreScanDb } from '../db/open';
 import { collectionReadings } from '../db/readings';
 import type { CollectionListSnapshotRow } from '../db/schema';
@@ -109,7 +110,7 @@ export async function runListExport(
 ): Promise<JobOutcome> {
   const { db, extensionVersion, plainText } = deps;
   const list = await getListSnapshot(db, scope.snapshotId);
-  if (list === null || list.status === 'deleting') {
+  if (list === null || !visibleSnapshot(list, Date.now())) {
     return { state: 'failed', reason: 'data-deleted' };
   }
   // Named for when this run started: a resumed export is a new file.

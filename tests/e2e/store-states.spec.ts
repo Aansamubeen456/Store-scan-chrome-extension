@@ -3,7 +3,20 @@
 // (tests/e2e/server.ts) and records what each request carried.
 import { expect } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, OTHER, test, unique, showSection } from './page-fixture';
+import { newJob } from '../../src/core/jobs/job';
+import { clampSettings } from '../../src/core/settings/schema';
+import {
+  clickIcon,
+  heading,
+  openTab,
+  OTHER,
+  savedFiles,
+  savedProduct,
+  seedLoad,
+  showSection,
+  test,
+  unique,
+} from './page-fixture';
 import { STORES, type PageServer } from './server';
 
 const metaRequests = (server: PageServer, host: string) =>
@@ -150,6 +163,72 @@ for (const { host, reason, until } of LIMITED) {
     // One request, no retries: a challenge, a 430 or a 10-minute wait ends the check (§5.4).
     expect(metaRequests(server, host).length - before).toBe(1);
     await expect(panel.getByRole('button', { name: STRINGS.storeTryAgain })).toBeVisible();
+  });
+}
+
+for (const [state, host, title] of [
+  ['S5: a store behind a password', STORES.password, STRINGS.storePassword],
+  ['S6: a store that stops us', STORES.blocked, STRINGS.storeLimited],
+] as const) {
+  test(`[F1] [F13] ${state} keeps its saved products in reach, and nothing asks it for more`, async ({
+    context,
+    extensionId,
+    panel,
+    server,
+  }) => {
+    const url = unique(server.url(host, '/store.html'));
+    const { origin, host: storeKey } = new URL(url);
+    await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
+    const paused = {
+      ...newJob({
+        id: 'paused-load',
+        type: 'catalog',
+        storeKey,
+        scope: { origin, prefix: '/', reported: 500 },
+        settings: clampSettings({}),
+        extensionVersion: '0.0.1',
+        unit: 'products',
+        now: Date.now(),
+      }),
+      state: 'paused',
+      stateReason: 'stopped-by-store',
+    };
+    const picture = `${origin}/cdn/shop/files/own.png`;
+    await seedLoad(
+      panel,
+      { id: 'kept-load', url },
+      {},
+      [savedProduct(1, { images: [{ src: picture, variantIds: [] }] }), savedProduct(2)],
+      [paused],
+    );
+    await openTab(context, url);
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, title)).toBeVisible();
+    // Nothing is saved of its profile or its collections, so those have no tab.
+    await expect(panel.getByRole('tab')).toHaveCount(3);
+    await showSection(panel, 'products');
+    await expect(panel.locator('.catalog').getByText(STRINGS.catalog.keptOnly)).toBeVisible();
+    const list = panel.locator('.browse');
+    await expect(list.getByText(STRINGS.browse.shown(2, 2), { exact: false })).toBeVisible();
+    await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toHaveCount(0);
+
+    // The load can't go on now, but it can be ended.
+    await expect(panel.getByText(STRINGS.jobs.held)).toBeVisible();
+    await expect(panel.getByRole('button', { name: STRINGS.jobs.resume })).toHaveCount(0);
+    await panel.locator('.jobs').getByRole('button', { name: STRINGS.jobs.cancel }).click();
+    await expect(panel.getByText(STRINGS.jobs.held)).toHaveCount(0);
+
+    await list.getByRole('button', { name: STRINGS.export.open }).click();
+    const dialog = list.getByRole('region', { name: STRINGS.export.heading });
+    await dialog.getByRole('button', { name: STRINGS.export.start, exact: true }).click();
+    await expect(
+      panel.getByText(`${STRINGS.jobs.exportAs('analysis-csv')} — ${STRINGS.jobs.state.completed}`),
+    ).toBeVisible();
+    expect((await savedFiles(panel))[0]).toContain('Fixture product 2');
+    // The check, once: not even a picture on the store's own address.
+    expect(server.seen.filter((seen) => seen.host === host).map(({ path }) => path)).toEqual([
+      '/meta.json',
+    ]);
   });
 }
 

@@ -3,7 +3,16 @@
 // cookies or referrer (P9), the job listed and the report shown.
 import { expect, type Page } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
-import { clickIcon, heading, openTab, stored, test, unique, showSection } from './page-fixture';
+import {
+  clickIcon,
+  heading,
+  openTab,
+  seedLoad,
+  showSection,
+  stored,
+  test,
+  unique,
+} from './page-fixture';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
 import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
@@ -150,55 +159,10 @@ test('[F5] a complete load whose count isn’t the store’s own says why', asyn
   server,
 }) => {
   const url = unique(server.url(STORES.online, '/store.html'));
-  const { origin, host: storeKey } = new URL(url);
   // Start-up has made the database once the connect prompt shows.
   await expect(panel.getByText(STRINGS.notConnected)).toBeVisible();
   // A load as Denim Tears gave on 2026-12-15: every page read, 229 listed, 331 reported (R260).
-  await panel.evaluate(
-    async ({ origin, storeKey }) => {
-      const db = await new Promise<IDBDatabase>((done, fail) => {
-        const open = indexedDB.open('storescan');
-        open.onsuccess = () => done(open.result);
-        open.onerror = () => fail(open.error);
-      });
-      const now = Date.now();
-      await new Promise<void>((done, fail) => {
-        const tx = db.transaction('snapshots', 'readwrite');
-        tx.objectStore('snapshots').put({
-          id: 'seeded-load',
-          storeKey,
-          kind: 'catalog',
-          origin,
-          market: '/',
-          currency: 'PKR',
-          currencyConfirmed: true,
-          requestMode: 'public',
-          source: ['products.json'],
-          jobId: 'seeded-job',
-          extensionVersion: '0.0.1',
-          startedAt: now - 1_000,
-          finishedAt: now,
-          status: 'complete',
-          pinned: 0,
-          report: {
-            reported: 331,
-            received: 229,
-            pagesRead: 1,
-            failedPages: [],
-            duplicates: 0,
-            variantsMayBeCut: [],
-            warnings: {},
-            stop: 'last-page',
-            emptyButReported: false,
-          },
-        });
-        tx.oncomplete = () => done();
-        tx.onerror = () => fail(tx.error);
-      });
-      db.close();
-    },
-    { origin, storeKey },
-  );
+  await seedLoad(panel, { id: 'seeded-load', url }, { reported: 331, received: 229 }, []);
   await openTab(context, url);
   await clickIcon(context, extensionId, url);
   await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();

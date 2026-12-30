@@ -19,6 +19,9 @@ export interface JsonMeta {
     status: string;
     sources: readonly string[];
     extensionVersion: string;
+    /** Products the load saved, and the store's own count of them: null when it gave none (P2). */
+    productsLoaded: number;
+    storeCount: number | null;
   };
   /** Public visitor: no cookies, no sign-in (P9). */
   requestMode: 'public';

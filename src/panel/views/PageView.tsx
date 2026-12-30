@@ -8,6 +8,7 @@ import type { StoreProfile } from '../../core/shopify/profile';
 import type { StoreCheck } from '../../core/shopify/store-check';
 import { viewingRoot } from '../../core/shopify/prefix';
 import { STRINGS } from '../../shared/strings';
+import { useKeptData, type KeptSection } from '../kept-data';
 import { SECTIONS, type SectionId } from '../sections';
 import { AppsSection } from './AppsSection';
 import { CatalogSection } from './CatalogSection';
@@ -233,12 +234,28 @@ function CheckView({ check, onRecheck }: { check: StoreCheck; onRecheck(): void 
   }
 }
 
-/** The tabs a store's view has: all of them while it is asked, then those it can fill. */
-function sectionsFor(status: StoreStatus, saved: SavedProfile | null): readonly SectionId[] {
+/**
+ * The tabs a store's view has: all of them while it is asked, then those it can fill. What was loaded
+ * from the store before stays in reach whatever it answers now (S5, S6, offline).
+ */
+function sectionsFor(
+  status: StoreStatus,
+  saved: SavedProfile | null,
+  kept: ReadonlySet<KeptSection>,
+): readonly SectionId[] {
   if (status.kind === 'checking' || status.check.state === 'online') return SECTIONS;
-  if (status.check.state === 'headless') return ['overview', 'apps', 'images', 'screenshots'];
-  // S5, S6 and checks that couldn't finish: the saved profile still says what we knew.
-  return saved === null ? [] : ['overview', 'images', 'screenshots'];
+  const headless = status.check.state === 'headless';
+  if (saved === null && kept.size === 0 && !headless) return [];
+  const filled: Record<SectionId, boolean> = {
+    // S5, S6 and checks that couldn't finish: the saved profile still says what we knew.
+    overview: headless || saved !== null,
+    products: kept.has('products'),
+    collections: kept.has('collections'),
+    apps: headless,
+    images: true,
+    screenshots: true,
+  };
+  return SECTIONS.filter((id) => filled[id]);
 }
 
 function StoreView({
@@ -258,7 +275,8 @@ function StoreView({
   const profile = checking ? null : status.profile;
   const online = !checking && status.check.state === 'online' ? status.check : null;
   const headless = !checking && status.check.state === 'headless';
-  const ids = sectionsFor(status, saved);
+  const kept = useKeptData(storeKey, !checking && online === null);
+  const ids = sectionsFor(status, saved, kept);
   return (
     <>
       <PageHead icon="overview" host={storeKey} name={(profile ?? saved?.profile)?.name}>
@@ -277,7 +295,7 @@ function StoreView({
         )}
       </PageHead>
       <Sections ids={ids} storeKey={storeKey} chosen={chosen} onChoose={onChoose}>
-        {ids.length === 0 ? null : (
+        {ids.includes('overview') ? (
           <SectionPanel id="overview">
             <Profile profile={profile} saved={saved} headless={headless} />
             {headless ? (
@@ -293,14 +311,15 @@ function StoreView({
             )}
             {checking && saved === null ? <NotYet /> : null}
           </SectionPanel>
-        )}
-        {online === null ? null : (
+        ) : null}
+        {online === null && kept.size === 0 ? null : (
           <CatalogSection
             storeKey={storeKey}
             origin={probe.origin}
+            canAsk={online !== null}
             viewingPrefix={viewingRoot(probe.path, probe.shopify?.routesRoot)}
-            reported={online.meta?.publishedProductsCount ?? null}
-            collectionsReported={online.meta?.publishedCollectionsCount ?? null}
+            reported={online?.meta?.publishedProductsCount ?? null}
+            collectionsReported={online?.meta?.publishedCollectionsCount ?? null}
             viewingCurrency={profile?.viewingCurrency?.value ?? null}
             visitCountry={profile?.marketCountry?.value ?? null}
             visitLocale={profile?.locale?.value ?? null}
@@ -315,7 +334,13 @@ function StoreView({
           : null}
         {checking || (online === null && !headless) ? null : (
           <SectionPanel id="apps">
-            <AppsSection tabId={tabId} page={probe} visit={status.visit} headless={headless} />
+            <AppsSection
+              tabId={tabId}
+              page={probe}
+              storeName={(profile ?? saved?.profile)?.name?.value ?? null}
+              visit={status.visit}
+              headless={headless}
+            />
           </SectionPanel>
         )}
         <PageTools tabId={tabId} origin={probe.origin} />

@@ -24,6 +24,7 @@ import { isRoot } from '../core/shopify/prefix';
 import { isProductJs, productJsUrl, readProductJs } from '../core/shopify/product-js';
 import { readSavedProduct } from '../db/browse';
 import { getCatalogSnapshot, SnapshotGone } from '../db/catalog';
+import { visibleSnapshot } from '../db/history';
 import {
   ENRICH_STORES,
   enrichItemsFrom,
@@ -100,7 +101,7 @@ class EnrichRun {
 
   private async load(): Promise<JobOutcome> {
     const header = await getCatalogSnapshot(this.deps.db, this.scope.snapshotId);
-    if (header === null || header.status === 'deleting') {
+    if (header === null || !visibleSnapshot(header, this.now())) {
       return { state: 'failed', reason: 'data-deleted' };
     }
     if (this.ctx.job.cursor === null) {

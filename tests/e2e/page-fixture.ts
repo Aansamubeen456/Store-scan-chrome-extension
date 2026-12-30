@@ -160,6 +160,98 @@ export async function savedBytes(panel: Page): Promise<Uint8Array[]> {
   return Promise.all((await savedPaths(panel)).map((path) => readFile(path)));
 }
 
+/** Fixture product `n` as a load saves it. */
+export const savedProduct = (n: number, more: object = {}) => ({
+  id: String(7_000_000_000_000 + n),
+  handle: `fixture-product-${n}`,
+  title: `Fixture product ${n}`,
+  tags: [],
+  options: [],
+  variants: [{ id: String(n), options: ['M'], price: '1000.00', available: true }],
+  images: [],
+  ...more,
+});
+
+/**
+ * Saves a load of these products as if the panel had made it, and says so to the panel. `load` and
+ * `report` hold what matters to the test. Start-up must have made the database by then.
+ */
+export async function seedLoad(
+  panel: Page,
+  { id, url, ...load }: { id: string; url: string; [field: string]: unknown },
+  report: object,
+  products: readonly ReturnType<typeof savedProduct>[],
+  jobs: readonly object[] = [],
+): Promise<void> {
+  const { origin, host: storeKey } = new URL(url);
+  const now = Date.now();
+  const snapshot = {
+    id,
+    storeKey,
+    kind: 'catalog',
+    origin,
+    market: '/',
+    currency: 'PKR',
+    currencyConfirmed: true,
+    requestMode: 'public',
+    source: ['products.json'],
+    jobId: `${id}-job`,
+    extensionVersion: '0.0.1',
+    startedAt: now - 1_000,
+    finishedAt: now,
+    status: 'complete',
+    pinned: 0,
+    report: {
+      reported: products.length,
+      received: products.length,
+      pagesRead: 1,
+      failedPages: [],
+      duplicates: 0,
+      variantsMayBeCut: [],
+      warnings: {},
+      stop: 'last-page',
+      emptyButReported: false,
+      ...report,
+    },
+    ...load,
+  };
+  await panel.evaluate(
+    async ({ snapshot, products, jobs, now }) => {
+      const db = await new Promise<IDBDatabase>((done, fail) => {
+        const open = indexedDB.open('storescan');
+        open.onsuccess = () => done(open.result);
+        open.onerror = () => fail(open.error);
+      });
+      await new Promise<void>((done, fail) => {
+        const tables = ['snapshots', 'productRecords', 'snapshotProducts', 'jobs'];
+        const tx = db.transaction(tables, 'readwrite');
+        tx.objectStore('snapshots').put(snapshot);
+        products.forEach((product, i) => {
+          const hash = `v1:${snapshot.id}-${i}`;
+          tx.objectStore('productRecords').put({ hash, product });
+          tx.objectStore('snapshotProducts').put({
+            snapshotId: snapshot.id,
+            productId: product.id,
+            hash,
+            fetchIndex: i,
+            page: 1,
+            source: 'products.json',
+            fetchedAt: now,
+          });
+        });
+        for (const job of jobs) tx.objectStore('jobs').put(job);
+        tx.oncomplete = () => done();
+        tx.onerror = () => fail(tx.error);
+      });
+      db.close();
+      const channel = new BroadcastChannel('storescan:jobs');
+      channel.postMessage('changed');
+      channel.close();
+    },
+    { snapshot, products, jobs, now },
+  );
+}
+
 /** One row of the extension's database (all rows when `key` is null), read from the panel page. */
 export const stored = (panel: Page, table: string, key: string | null) =>
   panel.evaluate(

@@ -27,7 +27,7 @@ import type { Settings } from '../core/settings/schema';
 import { readSavedProduct, type SavedProduct } from '../db/browse';
 import { getListSnapshot } from '../db/collections';
 import { compareOneCollection, ProductNames } from '../db/compare-lists';
-import { visibleSnapshot } from '../db/history';
+import { noteUse, visibleSnapshot } from '../db/history';
 import type { StoreScanDb } from '../db/open';
 import type { LoadRow } from '../db/saved';
 import type { SnapshotRow } from '../db/schema';
@@ -96,6 +96,7 @@ async function holding<End>(
     if (!usable(before) || !usable(after)) return { kind: 'gone' };
     const how = comparability(before, after);
     if (how.kind === 'not-comparable') return { kind: 'failed' };
+    await noteUse(db, [pair.before, pair.after], Date.now()).catch(() => undefined);
     return await work({ before, after, how });
   } catch (error) {
     if (signal.aborted) return { kind: 'stopped' };

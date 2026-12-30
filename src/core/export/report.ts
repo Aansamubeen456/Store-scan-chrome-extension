@@ -6,9 +6,10 @@ import { STRINGS } from '../../shared/strings';
 import { catalogLines, enrichmentLines, listLines, membershipLines } from '../catalog/lines';
 import type { ExportCounts, ExportFormat } from './build';
 import {
-  findingLine,
+  errorLines,
+  importErrors,
   importProblems,
-  problemLines,
+  remarkLines,
   VALIDATOR_COMMIT,
   type ImportCheck,
 } from './import-check';
@@ -107,8 +108,7 @@ const itemLines = (items: readonly string[], total: number): string[] =>
 function importSections(check: ImportCheck): string[] {
   const R = STRINGS.export.report;
   const parts = check.parts.length;
-  const problems = importProblems(check);
-  const shown = problemLines(check);
+  const errors = importErrors(check);
   return [
     ...(parts > 1
       ? section(
@@ -118,19 +118,17 @@ function importSections(check: ImportCheck): string[] {
       : []),
     ...section(R.importCheck, [
       R.checkedBy(VALIDATOR_COMMIT),
-      ...(problems === 0
+      ...(errors === 0
         ? [R.noErrors]
-        : [R.errors(problems), ...itemLines(shown, problems), R.savedAnyway]),
+        : [R.errors(errors), ...itemLines(errorLines(check), errors)]),
+      ...countLines(check.moreOptions, R.moreOptions, namedLines(check.moreOptions)),
+      ...countLines(check.largeImages, R.largeImages, namedLines(check.largeImages)),
+      ...(importProblems(check) === 0 ? [] : [R.savedAnyway]),
       ...countLines(
         check.warnings,
         R.checkWarnings,
-        itemLines(
-          check.warnings.found.map((finding) => findingLine(finding, parts)),
-          check.warnings.count,
-        ),
+        itemLines(remarkLines(check), check.warnings.count),
       ),
-      ...countLines(check.moreOptions, R.moreOptions, namedLines(check.moreOptions)),
-      ...countLines(check.largeImages, R.largeImages, namedLines(check.largeImages)),
       ...countLines(check.formulaLike, R.formulaLike, namedLines(check.formulaLike)),
     ]),
     ...section(R.staysWithSource, [
@@ -203,6 +201,9 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
     if (productsCountReported !== undefined) {
       facts.push([R.storeCount, String(productsCountReported)]);
     }
+  } else if (source.report.reported !== null) {
+    // What the load is measured against (P2): of a filtered or selected export too.
+    facts.push([R.storeCountAll, String(source.report.reported)]);
   }
   facts.push(
     [R.store, source.origin],
@@ -218,9 +219,12 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
     [R.requestMode, STRINGS.catalog.requestMode],
     [
       R.currency,
-      source.currency !== null && source.currencyConfirmed
-        ? R.currencyConfirmed(source.currency)
-        : R.currencyUnconfirmed(source.currency),
+      source.currency === null || !source.currencyConfirmed
+        ? R.currencyUnconfirmed(source.currency)
+        : // The Storefront API writes the currency beside every price: the cart isn't asked (§6.3).
+          source.source.includes('storefront-graphql')
+          ? R.currencyWithPrices(source.currency)
+          : R.currencyConfirmed(source.currency),
     ],
     [R.language, source.market === '/' ? R.languageRoot : forReport(source.market)],
     ...source.source.map((from): [string, string] => [R.read, STRINGS.catalog.source[from]]),

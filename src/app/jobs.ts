@@ -24,6 +24,7 @@ import {
   moveJob,
   settleWaitingJobs,
 } from '../db/jobs';
+import { noteUse } from '../db/history';
 import type { StoreScanDb } from '../db/open';
 import type { StoreName } from '../db/schema';
 import { logDiagnostic } from '../platform/diagnostics';
@@ -375,6 +376,8 @@ export class JobEngine {
     let outcome: JobOutcome | null = null;
     let threw = false;
     let full = false;
+    // Beside the run, which must hear a cancel from its first step on.
+    void this.noteUse(job);
     try {
       outcome = await run(context);
     } catch (error) {
@@ -398,7 +401,16 @@ export class JobEngine {
       // could find them still taken and miss its turn (§5.7).
       if (entry !== undefined) await releaseAll(entry.locks);
       this.changed();
+      // Last, so that nothing waits for it.
+      void this.noteUse(job);
     }
+  }
+
+  /** A job on saved products uses them, when it starts and when it ends (F13 "last use", §7.4). */
+  private async noteUse(job: JobRecord): Promise<void> {
+    if (job.snapshotId === undefined) return;
+    // A full disk or a closed database: the end stays where it was, and the job goes on.
+    await noteUse(this.db, [job.snapshotId], this.now()).catch(() => undefined);
   }
 
   private async finish(jobId: string, outcome: JobOutcome): Promise<void> {
