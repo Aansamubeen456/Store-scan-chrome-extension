@@ -1,6 +1,7 @@
 // The job engine's ground rules in the real extension (docs/DESIGN.md §4.6 step 3, §5.2): Chrome
 // gives back a closed page's locks, and the next panel's start-up pauses the job it left running.
 import { expect, type Page } from '@playwright/test';
+import { CURSOR_VERSIONS } from '../../src/core/jobs/job';
 import { pageUrl, test } from './extension';
 
 const S1 = 'Click the Store Scan icon to connect this page.';
@@ -36,7 +37,7 @@ test('[D37] start-up pauses a job a closed panel left running', async ({
   await first.goto(pageUrl(extensionId, 'panel/index.html'));
   await expect(first.getByText(S1)).toBeVisible();
   // A job row as a panel writes it just before it closes: running, with no one holding its lock.
-  await first.evaluate(async () => {
+  await first.evaluate(async (v) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('storescan');
       request.onsuccess = () => resolve(request.result);
@@ -51,7 +52,7 @@ test('[D37] start-up pauses a job a closed panel left running', async ({
         scope: {},
         state: 'running',
         progress: { done: 3, unit: 'pages' },
-        cursor: { v: 1, page: 3 },
+        cursor: { v, page: 3 },
         errorSummary: { countsByReason: {}, first50: [] },
         settings: {},
         owner: {},
@@ -65,7 +66,7 @@ test('[D37] start-up pauses a job a closed panel left running', async ({
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-  });
+  }, CURSOR_VERSIONS.catalog);
   await first.close();
 
   const second = await context.newPage();
