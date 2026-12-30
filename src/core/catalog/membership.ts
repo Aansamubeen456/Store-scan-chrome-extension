@@ -18,7 +18,7 @@ import {
   type CollectionsListCursor,
   type CollectionsListReport,
 } from './collections';
-import type { FallbackAsk } from './fallback';
+import type { FallbackAsk } from './asking';
 import type { PageFailure } from './load';
 
 /** Why a collection's members weren't all read. */
@@ -39,8 +39,10 @@ export interface MembershipGap {
 
 /** Why the run stopped before going through every collection. */
 export type MembershipStop =
-  /** A password page, a challenge, a 430 or a 403 (S5, S6). */
+  /** A password page, a challenge or a 430 (S5, S6). */
   | 'stopped-by-store'
+  /** A plain 403 (§5.4). */
+  | 'refused'
   /** Products listed but none usable: Shopify's format changed (§6.7). */
   | 'format-changed'
   /** Two collections in a row couldn't be read at all. */

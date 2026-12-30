@@ -1,6 +1,7 @@
 // What a load's report says, in words (SRS P2, F5): one list for the panel, the export dialog and
 // the export's own report, so the three never disagree (F8 acceptance).
 import { STRINGS } from '../../shared/strings';
+import type { BeyondReport } from './beyond';
 import { isListComplete, type CollectionsListReport } from './collections';
 import type { EnrichmentReport } from './enrich';
 import { countDiffers, isComplete, type CatalogReport, type FailedPage } from './load';
@@ -17,6 +18,31 @@ function failedPagesLine(failed: readonly FailedPage[]): string {
   return C.failedPages([...pagesOf]);
 }
 
+/** Whether anything is known of the products past 25,000: how many, or that nobody can say. */
+const lookedBeyond = (beyond: BeyondReport | undefined): beyond is BeyondReport =>
+  beyond !== undefined &&
+  (beyond.done || beyond.missing !== null || beyond.fromCollections + beyond.fromProducts > 0);
+
+/** Products past 25,000 (F5-FB): what was read of them and how, and what is still missing. */
+function beyondLines(beyond: BeyondReport): string[] {
+  const B = STRINGS.catalog.beyond;
+  const { listed, fromCollections, fromProducts, missing, named, done } = beyond;
+  const lines: string[] = [];
+  if (fromCollections + fromProducts > 0) lines.push(B.read(fromCollections, fromProducts));
+  if (missing === 0) {
+    if (done) lines.push(B.all);
+  } else if (missing !== null) {
+    lines.push(B.missing(missing, named));
+  } else if (listed === null) {
+    lines.push(B.unknown);
+  }
+  if (beyond.failedFiles > 0) lines.push(STRINGS.catalog.failedFiles(beyond.failedFiles));
+  if (missing !== 0 && beyond.collectionsUnread > 0) {
+    lines.push(B.collectionsUnread(beyond.collectionsUnread));
+  }
+  return lines;
+}
+
 /** What a load's report has to say beyond its count; empty when nothing is missing or odd. */
 export function catalogLines(report: CatalogReport, currency: string | null): string[] {
   const C = STRINGS.catalog;
@@ -31,12 +57,15 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
   if (countDiffers(report)) lines.push(C.countDiffers);
   if (report.stop === 'ignored-paging') {
     lines.push(C.stop['ignored-paging'](report.received));
+  } else if (report.stop === 'page-cap' && lookedBeyond(report.beyond)) {
+    lines.push(C.beyond.limit, ...beyondLines(report.beyond));
   } else if (report.stop !== null && report.stop !== 'last-page') {
     lines.push(C.stop[report.stop]);
   }
   if (report.failedPages.length > 0) {
     lines.push(failedPagesLine(report.failedPages));
   }
+  if ((report.variantsRead ?? 0) > 0) lines.push(C.variantsRead(report.variantsRead ?? 0));
   if (report.variantsMayBeCut.length > 0) {
     lines.push(C.variantsCut(report.variantsMayBeCut.length));
   }
@@ -110,9 +139,7 @@ export function enrichmentLines(report: EnrichmentReport, time: string): string[
   if (report.replaced > 0) lines.push(E.replaced(report.replaced));
   if (report.notFound > 0) lines.push(E.notFound(report.notFound));
   if (report.failed > 0) lines.push(E.failed(report.failed));
-  if (report.stop === 'products-failing' || report.stop === 'stopped-by-store') {
-    lines.push(E.stop[report.stop]);
-  }
+  if (report.stop !== null && report.stop !== 'last-product') lines.push(E.stop[report.stop]);
   const settled = report.checked + report.replaced + report.notFound + report.failed;
   if (report.stop !== 'last-product' && settled < report.listed) {
     lines.push(E.unfinished(report.listed - settled));

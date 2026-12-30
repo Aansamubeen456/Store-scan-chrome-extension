@@ -23,6 +23,20 @@ export async function* readBrowseSteps(
   }
 }
 
+/** Rows read again: products whose further variants were added since (F5 step 2b). */
+export async function readBrowseItemsAgain(
+  db: StoreScanDb,
+  snapshotId: string,
+  productIds: readonly string[],
+): Promise<Map<string, BrowseItem>> {
+  const again = new Map<string, BrowseItem>();
+  for (const id of productIds) {
+    const saved = await readSavedProduct(db, snapshotId, id);
+    if (saved !== null) again.set(id, toBrowseItem(saved.product, saved.row));
+  }
+  return again;
+}
+
 export async function readBrowseItems(
   db: StoreScanDb,
   snapshotId: string,

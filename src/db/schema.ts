@@ -201,6 +201,11 @@ export interface SnapshotProductRow {
    * nothing the record lacked. Those fields' source is `product.js` (P8).
    */
   enriched?: { source: 'product.js'; at: number; fields: EnrichedField[] };
+  /**
+   * Listed with exactly 250 variants, and asked for again (F5 step 2b): how many more the Storefront API
+   * gave, when. Those variants' source is that API (P8); 0: the product has 250.
+   */
+  moreVariants?: { source: 'storefront-graphql'; at: number; added: number };
 }
 
 export type SnapshotRow =

@@ -304,6 +304,9 @@ export const PRODUCTS_PAGE_SIZE = 250;
 /** SRS F5 step 2: Storefront paging stops at 25,000 objects, so 100 pages of 250. */
 export const PRODUCTS_PAGES_MAX = 100;
 
+/** SRS R203: a store's own product or collection count stops here; it stands for "more than 25,000". */
+export const COUNT_CAP = 25_001;
+
 /** SRS F6 step 1: collections asked for per `collections.json` page (§6.4). */
 export const COLLECTIONS_PAGE_SIZE = 250;
 
@@ -312,6 +315,15 @@ export const COLLECTIONS_PAGES_MAX = 100;
 
 /** SRS F5 step 2b: a product listed with exactly this many variants may have been cut short. */
 export const VARIANTS_CUT_AT = 250;
+/** Shopify's most variants per product, 2,048, as Storefront API pages of 250 (F5-FB). */
+export const VARIANT_PAGES_MAX = 9;
+
+/** F5-FB: a store without the Online Store shows by this many products whether it gives any data. */
+export const HEADLESS_TRIES = 3;
+/** F5-FB: pages of the collection list read to find products past 25,000: 5,000 collections. */
+export const BEYOND_LIST_PAGES_MAX = 20;
+/** F5-FB: products still missing past 25,000 that a report names. */
+export const MISSING_NAMED_MAX = 20;
 
 /** §6.6: addresses read from one sitemap file — the Sitemaps protocol's own limit. */
 export const SITEMAP_URLS_MAX = 50_000;

@@ -4,8 +4,9 @@
 // 404"). The theme's labels are F3's; apps have their own tab (F4). The oldest product date is there
 // once products were loaded (F5).
 import { useContext, useState } from 'react';
-import { COUNT_CAP, type Sourced, type StoreProfile } from '../../core/shopify/profile';
+import type { Sourced, StoreProfile } from '../../core/shopify/profile';
 import { themeLabels, type ThemeLabel } from '../../core/shopify/theme';
+import { COUNT_CAP } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { FingerprintsContext } from '../fingerprints';
 import type { OldestProduct } from '../oldest-product';

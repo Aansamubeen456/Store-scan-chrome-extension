@@ -4,8 +4,8 @@
 // or read twice. The rows of the last few stores stay in memory while the panel is open: switching to
 // another tab and back rebuilds the store's view (F1), and reading 25,000 saved products again
 // would take seconds (2.3 s measured in Chromium, 2026-12-15).
-import { useEffect, useRef, useState } from 'react';
-import { readBrowseSteps } from '../app/browse';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { readBrowseItemsAgain, readBrowseSteps } from '../app/browse';
 import type { BrowseItem } from '../core/model/browse';
 import type { StoreScanDb } from '../db/open';
 import type { CatalogSnapshotRow } from '../db/schema';
@@ -42,6 +42,9 @@ export function useBrowseRows(db: StoreScanDb, snapshot: CatalogSnapshotRow): Br
       ? before
       : { snapshotId: id, items: [], missing: 0, next: 0, state: 'reading' };
   });
+  // Products still listed with just the 250 variants Shopify gives: others were completed since.
+  const { variantsMayBeCut } = snapshot.report;
+  const cut = useMemo(() => variantsMayBeCut.join(), [variantsMayBeCut]);
   const latest = useRef(rows);
   const chain = useRef<Promise<void>>(Promise.resolve());
 
@@ -60,6 +63,17 @@ export function useBrowseRows(db: StoreScanDb, snapshot: CatalogSnapshotRow): Br
           // Each step is shown while the next is read; the last one leaves the list "ready".
           setRows(latest.current);
         }
+        const still = new Set(cut.split(','));
+        const done = latest.current.items.filter((it) => it.variantsMayBeCut && !still.has(it.id));
+        if (done.length > 0) {
+          const again = await readBrowseItemsAgain(
+            db,
+            id,
+            done.map((it) => it.id),
+          );
+          const items = latest.current.items.map((it) => again.get(it.id) ?? it);
+          latest.current = { ...latest.current, items };
+        }
         latest.current = { ...latest.current, state: 'ready' };
         keep(storeKey, latest.current);
       } catch {
@@ -67,7 +81,7 @@ export function useBrowseRows(db: StoreScanDb, snapshot: CatalogSnapshotRow): Br
       }
       setRows(latest.current);
     });
-  }, [db, id, storeKey, snapshot.report.received, snapshot.finishedAt, snapshot.status]);
+  }, [db, id, storeKey, snapshot.report.received, cut, snapshot.finishedAt, snapshot.status]);
 
   return rows;
 }

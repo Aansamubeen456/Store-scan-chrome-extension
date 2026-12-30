@@ -262,7 +262,8 @@ function sectionsFor(
   const filled: Record<SectionId, boolean> = {
     // S5, S6 and checks that couldn't finish: the saved profile still says what we knew.
     overview: headless || saved !== null,
-    products: kept.has('products'),
+    // A headless store's products come through the Storefront API or its sitemap (F5-FB).
+    products: headless || kept.has('products'),
     collections: kept.has('collections'),
     apps: headless,
     images: true,
@@ -325,11 +326,12 @@ function StoreView({
             {checking && saved === null ? <NotYet /> : null}
           </SectionPanel>
         ) : null}
-        {online === null && kept.size === 0 ? null : (
+        {online === null && !headless && kept.size === 0 ? null : (
           <CatalogSection
             storeKey={storeKey}
             origin={probe.origin}
-            canAsk={online !== null}
+            canAsk={online !== null || headless}
+            headless={headless}
             viewingPrefix={viewingRoot(probe.path, probe.shopify?.routesRoot)}
             reported={online?.meta?.publishedProductsCount ?? null}
             collectionsReported={online?.meta?.publishedCollectionsCount ?? null}

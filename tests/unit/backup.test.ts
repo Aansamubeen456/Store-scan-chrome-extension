@@ -228,6 +228,22 @@ describe('values read back (F13, §11.2)', () => {
     expect(catalogReport(report)).toEqual(report);
     expect(readOrNull(catalogReport, { ...report, stop: 'done' })).toBeNull();
     expect(readOrNull(catalogReport, { ...report, failedPages: [{ page: 2 }] })).toBeNull();
+    const beyond = {
+      listed: null,
+      failedFiles: 0,
+      fromCollections: 3,
+      fromProducts: 0,
+      collectionsUnread: 1,
+      missing: null,
+      named: [],
+      done: false,
+    };
+    const further = { ...report, stop: 'refused', variantsRead: 2, beyond };
+    expect(catalogReport(further)).toEqual(further);
+    for (const wrong of [{ missing: 'some' }, { named: [4] }, { done: 1 }]) {
+      const damaged = { ...report, beyond: { ...beyond, ...wrong } };
+      expect(readOrNull(catalogReport, damaged), JSON.stringify(wrong)).toBeNull();
+    }
 
     const profile = { name: { value: 'Shop', source: 'meta' } };
     expect(storeProfile(profile)).toEqual(profile);

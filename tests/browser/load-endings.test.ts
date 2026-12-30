@@ -115,6 +115,7 @@ const LOADS: Load[] = [
 
 const OFFLINE: Outcome = { kind: 'offline' };
 const BLOCKED: Outcome = { kind: 'blocked' };
+const REFUSED: Outcome = { kind: 'refused' };
 const FAILED: Outcome = { kind: 'failed', last: 'server-error' };
 
 describe.each(LOADS)('$name (DESIGN §5.6)', (load) => {
@@ -178,6 +179,23 @@ describe.each(LOADS)('$name (DESIGN §5.6)', (load) => {
     const late = await run(load.second, BLOCKED);
     expect(late.state).toBe('completed_with_gaps');
     expect(await snapshotOf(late)).toMatchObject(load.cut ?? { status: 'incomplete' });
+  });
+
+  it('[F5] refused with a plain 403: it ends too, and says it was refused, not stopped', async () => {
+    const early = await run(load.first, REFUSED);
+    // Storefront GraphQL refused at once is one way in that isn't there: the other one is offered.
+    const why = load.name === 'Storefront GraphQL' ? load.unavailable : 'refused';
+    expect(early).toMatchObject({ state: 'failed', stateReason: why });
+    expect(await snapshotOf(early)).toBeUndefined();
+    const late = await run(load.second, REFUSED);
+    expect(late).toMatchObject({ state: 'completed_with_gaps', stateReason: 'refused' });
+    expect(late.errorSummary.countsByReason).toEqual({ refused: 1 });
+    const { cut } = load;
+    expect(await snapshotOf(late)).toMatchObject(
+      cut === undefined
+        ? { status: 'incomplete', report: { stop: 'refused' } }
+        : { ...cut, membership: { stop: 'refused', done: true } },
+    );
   });
 
   it('[F5] a page that can’t be read is a gap; on the first page nothing is saved', async () => {

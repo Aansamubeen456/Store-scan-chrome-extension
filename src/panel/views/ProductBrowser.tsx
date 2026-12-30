@@ -507,6 +507,7 @@ function EnrichBlock({
 export function ProductBrowser({
   tools,
   snapshot,
+  headless,
   viewingPrefix,
   enrichBusy,
   exportBusy,
@@ -514,6 +515,8 @@ export function ProductBrowser({
 }: {
   tools: CatalogTools;
   snapshot: CatalogSnapshotRow;
+  /** A store without the Online Store (S4): it has no best-selling page and no product data to add. */
+  headless: boolean;
   /** The market of the page the user has open: the best-selling page is asked for there (R216). */
   viewingPrefix: string;
   /** A job of this store's product list is running, waiting or paused: enrichment waits. */
@@ -523,7 +526,7 @@ export function ProductBrowser({
   imagesBusy: ImagesBusy;
 }) {
   const { db } = tools;
-  const canAsk = use(CanAskContext);
+  const canAsk = use(CanAskContext) && !headless;
   const loaded = useBrowseRows(db, snapshot);
   const { items } = loaded;
   useTellOldest(snapshot, loaded);

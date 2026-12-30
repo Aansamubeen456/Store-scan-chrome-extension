@@ -6,7 +6,7 @@ import type { ClickAccess } from '../../src/app/access';
 import { readMembership } from '../../src/app/browse';
 import { CatalogJobs, type CatalogDeps } from '../../src/app/catalog';
 import { JobEngine } from '../../src/app/jobs';
-import { askOf } from '../../src/core/catalog/fallback';
+import { askOf } from '../../src/core/catalog/asking';
 import type { JobRecord, JobState } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
 import { clampSettings, type Settings } from '../../src/core/settings/schema';

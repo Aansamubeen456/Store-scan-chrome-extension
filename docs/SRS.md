@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.60 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.61 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -53,7 +53,8 @@ M6 slice G found while getting ready for the Web Store (R468–R473); v1.58 give
 with a store's view in tabs, as the user asked (R474–R479); v1.59 says more exactly what ten faults
 showed was unclear, found by comparing the extension with this document (R480–R489,
 `docs/qa/requirements-audit.md`); v1.60 says more exactly three small parts that comparison found
-missing, now built (R490–R492).
+missing, now built (R490–R492); v1.61 says how four gaps in loading products are closed, now built:
+a refused list, headless stores, variants past 250 and products past 25,000 (R493–R500).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -61,7 +62,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489) · three of its missing parts (R490–R492).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489) · three of its missing parts (R490–R492) · four gaps in loading products (R493–R500).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -184,7 +185,7 @@ browser build replaces the Node one, so the extension runs that same validator b
 | S1 Not connected | Injection refused because there is no activeTab grant (new tab, navigated to another site). Chrome's error text is not a stable API → any **unrecognised** injection error also lands here, since "click the icon" is the right advice either way. | "Click the Store Scan icon to connect this page." |
 | S2 Connected, not Shopify | Probe finds no Shopify signals → **no network request is made** | Image + screenshot tools only. "Not a Shopify store" + signals checked. |
 | S3 Shopify online store | `Shopify.shop` on the page + `/meta.json` answers with the store's details. **Also S3** when, on such a page, `/meta.json` is missing, refused (a 403 without challenge markers), changed (JSON without any known key) or an unexpected page: the panel says which, and the profile comes from the page (F2 edge case "`/meta.json` 404"; R230). | All features. |
-| S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog via the sitemap (F5-FB (b)) after one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209); clear "headless" label. |
+| S4 Shopify, headless | Shopify signals without `Shopify.shop`: Shopify's own files (`cdn.shopify.com/oxygen-v2/`, `cdn.shopify.com/shopifycloud/`), its analytics (`monorail-edge.shopifysvc.com`) or its consent API; weaker, shown as "Possibly a Shopify store": store files on Shopify's CDN or a `*.myshopify.com` address in the page's links or scripts. Shopify's marketing files are not a signal (R222). Once a request is made, the `Powered-By: Shopify, Oxygen, Hydrogen` header (store matrix row 7) confirms it. `/products.json` / `/meta.json` missing (Shopify: Ajax API is not available on custom storefronts) | Profile from page signals; catalog from the Products tab, in one load: one Storefront GraphQL try, which failed on both Hydrogen stores in spike 9 (R209), then the sitemap (F5-FB (b)) (R494); clear "headless" label. |
 | S5 Shopify, password/closed | **The tab shows the store's password page**, decided by the probe alone, **with no request** (R244, R246): the page is at `/password` (also under a market prefix), holds a POST form to `/password` with a password field, and carries one of Shopify's marks — the theme form's hidden `form_type` input `storefront_password`, or the `shopify-s` / `shopify-y` meta tags of Shopify's own generic password page, which has no `window.Shopify` and no store scripts (our development store, matrix row 6, 2026-12-14). A closed store's `/meta.json` may still answer 200 JSON with its details (seen on that store), so it is never asked there, and no catalog load (F5) starts on S5. Otherwise, from the `/meta.json` answer: 401 **or a 200 OK password page**; or a redirect while the tab itself shows `/password` — Chrome hides where a redirect points, so the tab's own path tells (R231; not seen yet: the development store didn't redirect). B2B-only stores require login. Any other redirect: DESIGN §5.5's "another address" message on a page with `Shopify.shop`, S4 on a headless page. | "Store is password-protected / login-only. Nothing to scan." No bypass. |
 | S6 Blocked/challenged | **430** (Shopify's "suspected malicious"), 403/503 challenge page, **a 200 OK challenge page**, or — for the connect check's one request — a 429 that doesn't clear (inside a job it pauses instead: F5 "Repeated 429", R255) | "The store is limiting automated requests." Stop, keep partial data, offer retry later: a "Try again" button, which waits out a 429 wait that is still running before it asks (R232). |
 
@@ -494,8 +495,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      backoff 1, 2, 4 … 60 s with jitter; max 5 retries per page. **430 → stop at once (S6).**
      **Planning:** the store-reported count (F2) only decides how many pages to request in
      parallel at first. If the last planned page is full, keep going page by page. A reported
-     count of 25,001 means "more than 25,000" (R203): the panel says at the start that the store
-     has more products than `products.json` can list, so the page-cap fallback will be offered.
+     count of 25,001 means "more than 25,000" (R203), and is written so wherever it shows (R499): the
+     panel says at the start that the store has more products than `products.json` can list, and that
+     the load goes on past them by itself, asking first when that takes many requests (R497).
   2. **Stop rule:** do not trust the store-reported count. Continue until a page returns fewer
      than `limit` items or is empty, or page 100 is reached (→ fallback "page cap"). **A failed
      page** (after its retries) is listed in the report and the next page is tried; two failed
@@ -503,11 +505,13 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      failed first page — nothing is saved then, and the job ends "The store's product list
      couldn't be read" (R259, DESIGN D71).
   2b. **Truncation check:** any product with exactly 250 variants is flagged "variants may be
-     cut off" and goes to the variant fallback below.
+     cut off" and goes to the variant fallback below, by itself, once the list is read (R496).
   3. **Response check:** every response must be JSON with a `products` array. A **200 OK HTML
      page** is classified: password page → S5, bot-challenge page → S6, anything else → the page
-     failed (retried, then reported). It is **never read as "0 products"**. A catalog load is
-     offered only on an online store (S3). A password page met partway through (a 401, or a
+     failed (retried, then reported). It is **never read as "0 products"**. The product list is
+     asked for only on an online store (S3); a headless one (S4) has a load of its own (F5-FB). A plain
+     refusal (403 without challenge marks) isn't asked again: the load stops, what was saved stays, and
+     the other ways are offered (R493). A password page met partway through (a 401, or a
      password page answered) stops the load like a challenge: what was saved stays, the job ends
      with gaps (failed, if nothing was saved), and nothing is retried by itself (R257).
   4. Dedupe by product id (pages shift if the store changes during the scan). Keep the order
@@ -552,9 +556,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 - **Fallbacks (F5-FB), tried in order and shown to the user:**
   | Problem | Fallback |
   |---|---|
-  | products.json 404/401/blocked, or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes. From the panel it works on online stores, where tags came back without a token too (spike 9; Shopify's documentation says tags need one, so a refused tag field is left blank). On a headless store (S4) it failed on both stores tried (500; a redirect), so there it is tried once and any failure goes to (b) (R209). (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
-  | Page cap reached (> 25,000 products) | Per-collection products.json (F6) merged by id, then sitemap URLs for the rest; report exactly what is still missing. |
-  | Product with 250 variants (may be truncated) | Storefront GraphQL for that product (cursor paging past 250). If unavailable → keep 250, mark "truncated by Shopify" in the panel and in `report.txt` (F8). (`.js` has the same 250 cap, so it does not help.) |
+  | products.json 404/401/blocked or refused (403), or headless store (S4) | (a) **Tokenless Storefront GraphQL** at the store's `/api/{version}/graphql.json` — official, cursor paging, barcodes. From the panel it works on online stores, where tags came back without a token too (spike 9; Shopify's documentation says tags need one, so a refused tag field is left blank). On a headless store (S4) it failed on both stores tried (500; a redirect), so there it is tried once and any failure goes to (b) (R209), in the same load (R494). (b) Product URLs from `/sitemap.xml` → `sitemap_products_N.xml` (has `lastmod`), then per-product `.js`. |
+  | Page cap reached (> 25,000 products) | By itself, after page 100 (R497): the sitemap first, since it names every product and so tells what is missing; then per-collection products.json (F6) merged by id, or one `.js` each, whichever takes fewer requests; then the rest one by one. Report exactly what is still missing: how many, and the first 20 by handle. |
+  | Product with 250 variants (may be truncated) | Storefront GraphQL for that product (cursor paging past 250), by itself after the list; taken only when it repeats the list's own 250 (R496). If unavailable → keep 250, mark "truncated by Shopify" in the panel and in `report.txt` (F8). (`.js` has the same 250 cap, so it does not help.) |
   | Repeated 429 | Pause, keep partial data, show "store is limiting us — resume in N min". If the panel is still open when the wait is over, the job resumes once by itself (R255). |
   | 430 or bot challenge (S6) | Stop immediately, keep partial data, no automatic retry. |
   | Store changes mid-scan | Dedupe + completeness report shows expected vs received; offer "rescan changed pages". |
@@ -567,7 +571,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   because there the address alone doesn't change the prices. When the page doesn't say which country it
   is for, the load is one of the store's default market, saved as such, and the panel says so. A country
   is never guessed from the prefix.
-- **Running a fallback** (R261): when the product list failed, or came back empty beside a
+- **Running a fallback** (R261): when the product list failed, was refused, or came back empty beside a
   count, the panel offers (a) and (b) side by side, (a) first, each with one line on what it
   costs; the user picks one. Each runs as its own catalog load, with its own snapshot labelled
   with its source, under the same market choice as the Load button. A way whose answer changed
@@ -590,6 +594,26 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
     answers 404 (gone since the sitemap was written) — it is counted, not a reason to stop; two
     other failures in a row stop the load (as step 2, DESIGN D72), and with nothing saved yet the
     job fails. A sitemap that can't be read ends (b) with nothing saved.
+- **A headless store's load** (R494): the Products tab has one button for both ways. The API is asked once,
+  at the store's own address and without a market; if it fails or lists nothing, the same load goes on with
+  the sitemap. A headless store may name its products there and still give no data for them: when the
+  first three products all fail, the load stops, and the panel says that neither way gave the products'
+  details. Loading collections, best-selling order (F7b) and enrichment aren't offered there: each needs
+  addresses that these stores don't have.
+- **Variants past 250** (R496): once the list is read, each product listed with exactly 250 variants is
+  asked for at the Storefront API, to its last page. The variants the list lacks are added **only when the
+  API repeats every variant the list gave**: same currency, same prices, same option values. Otherwise they
+  would be another market's, or the product has changed; then the 250 stay, marked. The API is asked for
+  the visit's market under a market prefix; at the root for the store's default market, then for the
+  visit's country. Each product records how many variants came from the API, and when (P8). Two
+  products failing in a row, or a refusal, leave the rest as listed. It works the same for a
+  collection's load (F6). A product with exactly 250 loses its mark.
+- **Products past 25,000** (R497): the sitemap's product files and the collection list are read to learn
+  what is missing. The collections' lists are then read only when that takes fewer requests than one per
+  missing product, and only until nothing is missing. When the sitemap can't be read, the collections are
+  read anyway, and the panel says that nobody can say what is missing. A product whose `.js`
+  answers 404 stays counted as missing, since the sitemap still names it. Products read this way come after the first 25,000 in store
+  order, since nobody knows their place there.
 - **Fallback cost rule:** any fallback that needs more than 50 requests shows its estimated
   request count and time first, and runs only if the user agrees. The primary path never asks:
   `/cart.js` and at most 100 `products.json` pages, started by the user's own Load click (R258).
@@ -597,7 +621,10 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   with the estimate; Continue resumes it. (a)'s estimate comes from its first page's cost and the
   store's count and errs high; with no count, it always asks. (b) asks before reading its
   product files if they would pass 50, and again with the exact number of products once the
-  files are read — an OK covers only what it showed.
+  files are read — an OK covers only what it showed. The steps a load adds after its own list
+  (products past 25,000: finding out what is missing, then reading them; variants past 250) are each
+  counted from zero and asked about by themselves. Cancel at such a question keeps everything loaded so
+  far (R498).
 - **One converter per source:** `products.json`, `.js`, Storefront GraphQL and the sitemap return
   different shapes — prices as decimal strings / integer minor units / amount + currency code;
   images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
@@ -618,7 +645,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   couldn't be read, those left out for another currency and those whose variants couldn't all be
   read, and (b) gives the number the sitemap lists and how many of its product files couldn't be
   read (R318); the load is complete only when all of these but the listed number are zero. A product too large for the Storefront API even alone stops (a) there, and
-  says so (R264).
+  says so (R264). A load that went past 25,000 is complete only when no product the sitemap names is missing,
+  and every product file of the sitemap was read; the report also says how many products came from the
+  collections and how many one by one (R497), and for how many the variants past 250 were read (R496).
 
 ### F6 — Collections and collection membership
 - **Request rules:** the same as F5 — no cookies (P9), the shared per-host limiter, the response
@@ -889,7 +918,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   Storefront API, which gives it with every price (R488) —, language, product/variant/image
   counts, the store's own count of its products or the collection's, if it gave one, whatever the scope
   (R485; the JSON file's header has it too), completeness gaps (F5), pages that couldn't be read by their
-  reason (R486; the panel says it as well), products cut off at 250 variants, skipped fields (and why),
+  reason (R486; the panel says it as well), products still missing past 25,000 (R497), products cut off at 250
+  variants and those whose further variants were read (R496), skipped fields (and why),
   titles with invisible characters (below), broken and control characters (DESIGN §8.7), links to the source domain, oversized images, all warnings
   shown in the dialog, the user's "Export anyway" choice, extension version.
 - **Invisible characters in titles** (U+2060–U+2064; spike 14 saw U+2062–U+2064 around translated
@@ -2213,6 +2243,14 @@ max 1 MB, 7 days.
 | R490 | The check: the store's card never showed F2's "oldest product date", and F2 didn't say which date, or what it means after a load with gaps | F2 Output: the earliest creation day, how many products it comes from, and whether some are missing. |
 | R491 | The check: while a load waited or tried again, its row said nothing. B7's "slow-store note" didn't say when it shows | B7: what a running load says, and until when. |
 | R492 | The check: products that only a collection showed were counted beside the filter and listed nowhere (F5 step 7) | F5 step 7: which are listed, with what, and how those without product data show. |
+| R493 | The check: after a plain refusal (403) the panel offered no other way, though the API and the sitemap are other addresses that may still answer | F5 step 3 and the fallback table: a refusal is a reason of its own, not asked again; what was saved stays, and the other ways are offered. The same for collections, membership and enrichment, which stop and say so. |
+| R494 | The check: headless stores (S4), the main reason for F5-FB, still had no catalog. R266 had put it off | B5 S4, F5-FB "A headless store's load": one button, both ways in one load, and what ends it. R266 is done. |
+| R495 | What Shopify's documentation and Hydrogen's source say by 2026-12-30 (read, no store asked): Hydrogen passes `/api/{version}/graphql.json` on to Shopify by default since December 2025, and always since its April 2026 release; its sitemap names products; it doesn't answer `/products/{handle}.js` | R209's one try stays: 0 of 2 stores answered in 2026-12, but newer ones should. The sitemap alone will mostly give names without data there, so the load stops after three. **Not tried on a real store.** Sources: DESIGN V566, V567. |
+| R496 | The check: a product listed with 250 variants was marked, and the rest never read. F5-FB named the way, but not how to be sure that both answers speak of the same market | F5-FB "Variants past 250": taken only when the API repeats the list's own 250. |
+| R497 | The check: a load stopped at 25,000 products. F5-FB said "collections, then the sitemap", but until the sitemap is read nobody knows what is missing, or whether the collections are the cheaper way | The page-cap row and F5-FB "Products past 25,000": the sitemap first, then whichever way takes fewer requests (DESIGN D91, proposed). |
+| R498 | The same: the cost rule didn't say what an OK covers when a load goes on after its own list | F5 cost rule: each further step is counted and asked about by itself; Cancel keeps what is loaded. |
+| R499 | The same: the panel wrote "25,000 of 25,001 products", as if one were missing | F5 step 1: 25,001 is written "more than 25,000" in the panel and the report (R203). |
+| R500 | The same: a load paused under the version before can't go on, since what follows the list has changed its saved place | No change: F5 step 6 has it ("Start fresh", its products kept). It touches loads of products and of one collection. |
 
 ## B13. Milestones (after SRS sign-off)
 
@@ -2221,7 +2259,7 @@ max 1 MB, 7 days.
 | M0 | SRS signed off, DESIGN.md (incl. whether upload-tool `packages/core` can run in the extension), store matrix, recorded fixtures, **sample product CSV exported from aansa-dev** (locks F8 headers and value formats; not made in M0, so made at the start of M2's export work, R251) | User approves |
 | M0.5 | Technical spikes — the 19 questions in the list below; throwaway code, each time-boxed to half a day (at most ~10 working days; many share one test harness) | Each spike answers yes/no and updates the SRS |
 | M1 | Skeleton, side panel, F0 install (its opt-in question comes with F15 in M3, R221), F1 connect, F2 profile with saved profiles (the v1 database and the history setting; comparisons stay in M6), a History section in the panel with the setting, the number of saved stores and "Delete all history" (deleting one store, the stores list, export and import come with M6's History screen, R238), F3 theme with the first theme list (R220) | S0–S5 shown correctly on matrix stores, S5 on a development store we own (matrix row 6); S6 on hand-made test pages — a 430, a challenge page, a 429 that doesn't clear (R217) |
-| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, with its barcode and weight enrichment (F5-FB on headless stores, S4, follows the online-store fallbacks, R266); F6 collections; F7 browser (its stats panel and F7b bestsellers move to M6, R249); F8 CSV/JSON export to Downloads (a folder you choose comes with F11 in M4, R249) | The Shopify CSV passes the upload tool's validator (the copied `validateFile` and its own `validate` command) and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests (R248) |
+| M2 | Job engine, including resuming a job paused under an older version (R220); F5 catalog, with its barcode and weight enrichment (F5-FB on headless stores, S4, came after the online-store fallbacks: R266, R494); F6 collections; F7 browser (its stats panel and F7b bestsellers move to M6, R249); F8 CSV/JSON export to Downloads (a folder you choose comes with F11 in M4, R249) | The Shopify CSV passes the upload tool's validator (the copied `validateFile` and its own `validate` command) and re-imports on a development store we own; the analysis CSV and JSON pass read-back tests (R248) |
 | M3 | F4 app engine + fingerprint DB v1 (top 50 apps); F15 signing key and publishing process, and F0's opt-in question (R221) | Evidence shown, no lookup server; a signed test update is accepted and a tampered one rejected |
 | M4 | F9–F11 images (catalog + any page), ZIP, conversion | Matrix sites pass manual QA |
 | M5 | F12 screenshots | Full-page on 5 matrix sites, page restored |
@@ -2258,7 +2296,8 @@ runs 2, 4 and 5 by hand in branded Chrome).
      and without cookies; one store, one run (R208).
   9. Does tokenless Storefront GraphQL work from the panel, on a normal and a Hydrogen store? (F5-FB)
      → **Yes on online stores** (2 of 2; tags came back without a token), **no on Hydrogen** at the
-     store's address (0 of 2) → the sitemap is the headless path (R209).
+     store's address (0 of 2) → the sitemap is the headless path (R209), after one try (R495: newer
+     Hydrogen stores should answer).
   10. Does a market prefix or `?currency=` change `products.json` prices? (F2)
       → **Yes, both**; catalog loads use the prefix (R210).
   11. Does `/cart.js` (no cookies) report the same currency as the `products.json` prices? (F5 step 0)

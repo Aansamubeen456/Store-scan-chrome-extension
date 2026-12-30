@@ -86,8 +86,9 @@ class MembershipLoad extends ListLoad {
   }
 
   protected override decorate(header: CollectionListSnapshotRow): CollectionListSnapshotRow {
-    const stopped = header.report.stop === 'stopped-by-store';
-    const done = this.over || stopped;
+    const { stop } = header.report;
+    const stopped = stop === 'stopped-by-store' || stop === 'refused' ? stop : null;
+    const done = this.over || stopped !== null;
     const collections =
       this.members.phase === 'list' ? header.report.received : this.collections.length;
     return {
@@ -95,7 +96,7 @@ class MembershipLoad extends ListLoad {
       // Not used for the collection filter until the run is over (`newestMembership`).
       status: done ? header.status : 'in-progress',
       membership: membershipReport(
-        stopped ? { ...this.members, stop: 'stopped-by-store' } : this.members,
+        stopped === null ? this.members : { ...this.members, stop: stopped },
         collections,
         done,
       ),
@@ -164,9 +165,9 @@ class MembershipLoad extends ListLoad {
         waitedMs: this.members.waitedMs + Math.max(0, this.now() - started),
       };
       const where = `collection ${collection.handle} page ${page}`;
-      if (step.kind === 'stopped-by-store') {
-        this.errors = addError(this.errors, 'stopped-by-store', where);
-        this.members = stopMembers(counted, collection, 'stopped-by-store');
+      if (step.kind === 'stopped-by-store' || step.kind === 'refused') {
+        this.errors = addError(this.errors, step.kind, where);
+        this.members = stopMembers(counted, collection, step.kind);
         break;
       }
       const settled: SettledMemberPage =
@@ -194,8 +195,9 @@ class MembershipLoad extends ListLoad {
     this.over = true;
     await this.saveMembers(this.members, []);
     const report = membershipReport(this.members, this.collections.length, true);
-    if (this.members.stop === 'stopped-by-store') {
-      return { state: 'completed_with_gaps', reason: 'stopped-by-store' };
+    const { stop } = this.members;
+    if (stop === 'stopped-by-store' || stop === 'refused') {
+      return { state: 'completed_with_gaps', reason: stop };
     }
     const listDone = this.cursor.stop === 'last-page' && this.cursor.failedPages.length === 0;
     return listDone && report.stop === null && report.gaps.length === 0

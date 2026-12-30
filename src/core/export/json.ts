@@ -68,6 +68,15 @@ export function jsonProduct(product: ProductRecord, facts: ProductFacts, first: 
             fields: facts.enriched.fields,
           },
         }),
+    ...(facts.moreVariants === undefined
+      ? {}
+      : {
+          moreVariants: {
+            source: facts.moreVariants.source,
+            at: new Date(facts.moreVariants.at).toISOString(),
+            added: facts.moreVariants.added,
+          },
+        }),
     ...(facts.variantsMayBeCut === true ? { variantsMayBeCut: true } : {}),
   };
   return `${first ? '\n' : ',\n'}${JSON.stringify(written)}`;

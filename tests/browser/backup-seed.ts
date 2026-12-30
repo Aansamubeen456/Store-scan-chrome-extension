@@ -164,6 +164,9 @@ export async function seed(
       page: 1 + Math.floor(fetchIndex / 250),
       source: 'products.json',
       fetchedAt: 5,
+      ...(fetchIndex === 1
+        ? { moreVariants: { source: 'storefront-graphql' as const, at: 6, added: 350 } }
+        : {}),
       ...(fetchIndex === 0
         ? {
             variantsMayBeCut: true as const,
@@ -174,6 +177,18 @@ export async function seed(
   });
   await tx.done;
 }
+
+/** What a load past 25,000 products says of the ones it went on for (F5-FB). */
+const BEYOND = {
+  listed: 12,
+  failedFiles: 1,
+  fromCollections: 6,
+  fromProducts: 4,
+  collectionsUnread: 1,
+  missing: 2,
+  named: ['product-8', 'product-9'],
+  done: true,
+};
 
 export const list = (
   n: number,
@@ -277,7 +292,10 @@ export async function seedHistory(db: StoreScanDb): Promise<void> {
   );
   await seed(
     db,
-    catalog(4, 650, { status: 'incomplete', report: report(650, { stop: 'page-cap' }) }),
+    catalog(4, 650, {
+      status: 'incomplete',
+      report: report(650, { stop: 'page-cap', variantsRead: 1, beyond: BEYOND }),
+    }),
     range(1, 651).map((n) => product(n, n % 50 === 0 ? '10.00' : '20.00')),
   );
   const { kind: _kind, ...fields } = catalog(5, 2);

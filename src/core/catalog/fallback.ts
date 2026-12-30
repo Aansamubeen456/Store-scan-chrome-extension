@@ -13,6 +13,7 @@ import {
   type GraphqlMarket,
   type GraphqlProduct,
 } from '../shopify/graphql';
+import { NOTHING_ASKED, type AskingCursor } from './asking';
 import type {
   CatalogReport,
   CatalogScope,
@@ -23,34 +24,9 @@ import type {
   PageFailure,
 } from './load';
 import type { VariantRecord } from './record';
+import { NO_VARIANTS_READ, type VariantsCursor } from './variants';
 
-/** What the next requests read, for the question the panel asks (F5-FB, the fallback cost rule). */
-export type AskUnit =
-  /** GraphQL pages, each up to `perRequest` products. */
-  | 'pages'
-  /** The sitemap's product files, then one request per product. */
-  | 'sitemap-files'
-  /** One `.js` per product. */
-  | 'products'
-  /** The membership run (F6 step 4): each collection's `products.json`, one request per page. */
-  | 'collections'
-  /** Barcode and weight enrichment (F5): one `.js` per chosen product. */
-  | 'enrichment';
-
-/** Asked before a fallback goes past 50 requests: the estimate the user agrees to (V244). */
-export interface FallbackAsk {
-  unit: AskUnit;
-  /** Requests still needed, as estimated; null when the store's size isn't known. */
-  requests: number | null;
-  /** GraphQL: products each request reads now. */
-  perRequest: number | null;
-  /** At the pace so far, one request after another; null before any answer. */
-  timeMs: number | null;
-  /** The membership run: collections still to read. */
-  collections?: number;
-}
-
-interface FallbackCursorBase extends JobCursor {
+interface FallbackCursorBase extends JobCursor, AskingCursor {
   v: number;
   reader: FallbackReader;
   /** The load's currency: GraphQL's first priced answer, or `/cart.js` for the sitemap's `.js`. */
@@ -62,14 +38,6 @@ interface FallbackCursorBase extends JobCursor {
   failedProducts: number;
   warnings: Warnings;
   stop: CatalogStop | null;
-  /** Requests made so far, retries not counted: the fallback cost rule counts these. */
-  requests: number;
-  /** Time spent waiting for answers, for the time estimate. */
-  waitedMs: number;
-  /** The user agreed to go past 50 requests. */
-  approved: boolean;
-  /** Paused for that agreement: what the rest needs, as estimated then. */
-  ask: FallbackAsk | null;
 }
 
 export interface GraphqlCursor extends FallbackCursorBase {
@@ -89,7 +57,7 @@ export interface GraphqlCursor extends FallbackCursorBase {
   failedPages: FailedPage[];
 }
 
-export interface SitemapCursor extends FallbackCursorBase {
+export interface SitemapCursor extends FallbackCursorBase, VariantsCursor {
   reader: 'sitemap';
   /** `files`: the index is read; `products`: the handles are job items, read one `.js` each. */
   phase: 'files' | 'products';
@@ -101,7 +69,6 @@ export interface SitemapCursor extends FallbackCursorBase {
   nextItem: number;
   /** Failures in a row other than "not available": two stop the load (D71). */
   failedInARow: number;
-  variantsMayBeCut: string[];
 }
 
 export type FallbackCursor = GraphqlCursor | SitemapCursor;
@@ -117,10 +84,7 @@ function base<R extends FallbackReader>(reader: R, currency: string | null) {
     failedProducts: 0,
     warnings: {},
     stop: null,
-    requests: 0,
-    waitedMs: 0,
-    approved: false,
-    ask: null,
+    ...NOTHING_ASKED,
   };
 }
 
@@ -147,7 +111,7 @@ export function firstSitemapCursor(currency: string | null, files: string[]): Si
     listed: 0,
     nextItem: 0,
     failedInARow: 0,
-    variantsMayBeCut: [],
+    ...NO_VARIANTS_READ,
   };
 }
 
@@ -200,6 +164,15 @@ export function languageCode(value: string | null | undefined): string | null {
   return ['PT_BR', 'PT_PT', 'ZH_CN', 'ZH_TW'].includes(regional) ? regional : language;
 }
 
+/** The visit's country and language for `@inContext` (§6.3); undefined when the page names no country. */
+export function visitMarket(
+  country: string | null | undefined,
+  locale: string | null | undefined,
+): GraphqlMarket | undefined {
+  const code = countryCode(country);
+  return code === null ? undefined : { country: code, language: languageCode(locale) };
+}
+
 /**
  * Where a GraphQL load reads (§6.3, V243): under a prefix it names the visit's country and language, for
  * the address alone doesn't change its answer. When the page doesn't give the country, the answer would
@@ -212,10 +185,8 @@ export function graphqlMarket(
   locale: string | null | undefined,
 ): { prefix: string; market?: GraphqlMarket } {
   if (prefix === '/') return { prefix };
-  const code = countryCode(country);
-  return code === null
-    ? { prefix: '/' }
-    : { prefix, market: { country: code, language: languageCode(locale) } };
+  const market = visitMarket(country, locale);
+  return market === undefined ? { prefix: '/' } : { prefix, market };
 }
 
 const addWarnings = (into: Warnings, from: Warnings): Warnings => {
@@ -225,60 +196,6 @@ const addWarnings = (into: Warnings, from: Warnings): Warnings => {
   }
   return sum;
 };
-
-/** Whether the next requests need the user's agreement first (F5-FB, the fallback cost rule). */
-export function mustAsk(
-  cursor: FallbackCursor,
-  more: number | null,
-  /** The user's own number (`askBeforeRequests`, F14): at most 50. */
-  askAbove: number,
-): boolean {
-  if (cursor.approved) return false;
-  return more === null || cursor.requests + more > askAbove;
-}
-
-/** The question to ask, with the time `more` requests take at the pace so far. */
-export function askFor(
-  cursor: FallbackCursor,
-  unit: AskUnit,
-  more: number | null,
-  perRequest: number | null,
-): FallbackAsk {
-  const pace = cursor.requests > 0 ? cursor.waitedMs / cursor.requests : null;
-  return {
-    unit,
-    requests: more,
-    perRequest,
-    timeMs: pace === null || more === null ? null : Math.round(pace * more),
-  };
-}
-
-const ASK_UNITS: readonly AskUnit[] = [
-  'pages',
-  'sitemap-files',
-  'products',
-  'collections',
-  'enrichment',
-];
-
-const countOrNull = (value: unknown): boolean =>
-  value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
-
-/** The question a load paused for, read back from its saved cursor for the panel; null if none. */
-export function askOf(cursor: JobCursor | null): FallbackAsk | null {
-  const ask = cursor?.ask;
-  if (typeof ask !== 'object' || ask === null) return null;
-  const { unit, requests, perRequest, timeMs, collections } = ask as Record<string, unknown>;
-  if (!ASK_UNITS.includes(unit as AskUnit)) return null;
-  if (!countOrNull(requests) || !countOrNull(perRequest) || !countOrNull(timeMs)) return null;
-  if (collections !== undefined && !countOrNull(collections)) return null;
-  return ask as FallbackAsk;
-}
-
-/** The cursor once the user agreed: no more questions for this load. */
-export function approved<C extends FallbackCursor>(cursor: C): C {
-  return { ...cursor, approved: true, ask: null };
-}
 
 /**
  * GraphQL pages still needed for the products the store reports, sizing each page as the load
@@ -509,6 +426,7 @@ export function fallbackReport(scope: CatalogScope, cursor: FallbackCursor): Cat
   } else {
     report.listed = cursor.listed;
     report.failedFiles = cursor.failedFiles;
+    if (cursor.variantsRead > 0) report.variantsRead = cursor.variantsRead;
   }
   return report;
 }

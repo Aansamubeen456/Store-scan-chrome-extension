@@ -181,6 +181,13 @@ export const readProductRow: Check<Without<SnapshotProductRow>> = shape<
       fields: listOf(oneOf(fields)),
     }),
   ),
+  moreVariants: maybe(
+    shape<NonNullable<SnapshotProductRow['moreVariants']>>({
+      source: exactly('storefront-graphql'),
+      at: time,
+      added: count,
+    }),
+  ),
 });
 
 export const readCollectionRow = (value: unknown): Without<CollectionRow> => {

@@ -3,10 +3,11 @@
 // barcodes, weights, and who tracks the stock — in that catalog snapshot's own products. Another
 // source only fills a blank, never overwrites (§6.2); `.js` prices are only compared, and a
 // difference is reported while the list's price stays (SRS R213). Pure: no I/O.
+import { VARIANTS_CUT_AT } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import { priceStyleOf } from '../shopify/product-js';
 import type { PriceStyle } from '../shopify/convert';
-import type { FallbackAsk } from './fallback';
+import type { FallbackAsk } from './asking';
 import type { PageFailure } from './load';
 import type { ProductRecord, VariantRecord } from './record';
 
@@ -15,7 +16,7 @@ export const ENRICHED_FIELDS = ['barcode', 'grams', 'inventoryManagement'] as co
 export type EnrichedField = (typeof ENRICHED_FIELDS)[number];
 
 /** Why a run stopped before its last product. */
-export type EnrichStop = 'last-product' | 'products-failing' | 'stopped-by-store';
+export type EnrichStop = 'last-product' | 'products-failing' | 'stopped-by-store' | 'refused';
 
 /** What a run counts, for its report. */
 export interface EnrichCounts {
@@ -180,13 +181,18 @@ export function enrichRecord(record: ProductRecord, js: ProductRecord): Enriched
     return next;
   });
   const fields = ENRICHED_FIELDS.filter((field) => filled[field] > 0);
+  // The `.js` stops at 250 variants (F5 step 2b): the ones past them aren't gone from the store.
+  const expected =
+    js.variants.length === VARIANTS_CUT_AT
+      ? Math.min(record.variants.length, VARIANTS_CUT_AT)
+      : record.variants.length;
   return {
     kind: 'compared',
     record: fields.length === 0 ? record : { ...record, variants },
     fields,
     filled,
     priceDiffers,
-    changed: matched !== record.variants.length || matched !== js.variants.length,
+    changed: matched !== expected || matched !== js.variants.length,
   };
 }
 
@@ -230,9 +236,12 @@ export function settleEnrichItem(cursor: EnrichCursor, result: EnrichResult): En
   return { ...cursor, nextItem, counts, failedInARow, stop };
 }
 
-/** The store stopped answering (S5, S6): the run ends, keeping what it filled. */
-export function stopEnrich(cursor: EnrichCursor): EnrichCursor {
-  return { ...cursor, stop: 'stopped-by-store' };
+/** The store stopped answering (S5, S6) or refuses its products: the run ends, keeping what it filled. */
+export function stopEnrich(
+  cursor: EnrichCursor,
+  why: 'stopped-by-store' | 'refused',
+): EnrichCursor {
+  return { ...cursor, stop: why };
 }
 
 /** A run's report, kept on the catalog snapshot it enriched (§7.2, D78). */

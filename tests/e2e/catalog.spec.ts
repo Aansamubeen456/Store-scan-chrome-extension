@@ -14,6 +14,7 @@ import {
   unique,
 } from './page-fixture';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
+import { violations } from './axe';
 import { FIXTURE_PRODUCTS, HIDDEN_COUNT, STORES } from './server';
 
 /** A product's picture, which the product list reads once products are loaded (F7). */
@@ -232,6 +233,136 @@ test('[F5] a complete load whose count isn’t the store’s own says why', asyn
   await expect(panel.getByText(STRINGS.catalog.count(229, 331))).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
   await expect(panel.getByText(STRINGS.catalog.countDiffers)).toBeVisible();
+});
+
+test('[F5] a refused product list (403) says so and offers the other ways, which load the store', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.refusing, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
+  await expect(panel.getByText(STRINGS.catalog.fallback.why)).toHaveCount(0);
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.jobs.reason.refused)).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.fallback.why)).toBeVisible();
+  // Asked once: a refusal is no fault to try again (§5.4).
+  expect(
+    server.seen.filter(({ host, path }) => host === STORES.refusing && path === '/products.json'),
+  ).toHaveLength(1);
+
+  await panel.getByRole('button', { name: STRINGS.catalog.fallback.graphql }).click();
+  await expect(panel.getByText(STRINGS.catalog.count(HIDDEN_COUNT, HIDDEN_COUNT))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+});
+
+test('[F5-FB] S4: a headless store’s products load through its Storefront API, asking first', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.headless, '/headless.html'));
+  const page = await openTab(context, url);
+  await page.evaluate(() => {
+    document.cookie = 'cart=shopper-cart; path=/';
+  });
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeHeadless.confirmed)).toBeVisible();
+  const before = server.seen.length;
+  // It has no collection list to read: no such tab.
+  await expect(panel.getByRole('tab', { name: STRINGS.collections.heading })).toHaveCount(0);
+  await showSection(panel, 'products');
+  await expect(panel.getByText(STRINGS.catalog.headless.how)).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.headless.askRule(50))).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.jobs.reason['needs-approval'])).toBeVisible();
+  // Nobody says how many products there are.
+  await expect(panel.getByText(/doesn’t say how many products it has/)).toBeVisible();
+  await panel.locator('.jobs').getByRole('button', { name: STRINGS.catalog.ask.continue }).click();
+  await expect(panel.getByText(STRINGS.catalog.count(HIDDEN_COUNT, null))).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  await expect(panel.getByText(STRINGS.catalog.source['storefront-graphql'])).toBeVisible();
+  await expect(panel.getByText('Hidden product 1', { exact: true })).toBeVisible();
+  // Neither barcodes from each product's own data nor the best-selling page exist here (F7b, D78).
+  await expect(
+    panel.getByRole('button', { name: STRINGS.browse.enrich.shown(HIDDEN_COUNT) }),
+  ).toHaveCount(0);
+  await expect(panel.getByText(STRINGS.browse.bestsellers.heading)).toHaveCount(0);
+
+  const asked = server.seen.slice(before);
+  expect(new Set(asked.map(({ path }) => path))).toEqual(
+    new Set([`/api/${STOREFRONT_API_VERSION}/graphql.json`]),
+  );
+  for (const seen of asked) expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+});
+
+test('[F5-FB] S4: a headless store that gives only its products’ names says so after three tries', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.named, '/headless.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeHeadless.confirmed)).toBeVisible();
+  await showSection(panel, 'products');
+  const before = server.seen.length;
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.jobs.reason['headless-unavailable'])).toBeVisible();
+  expect(server.seen.slice(before).map(({ path }) => path)).toEqual([
+    `/api/${STOREFRONT_API_VERSION}/graphql.json`,
+    '/cart.js',
+    '/sitemap.xml',
+    '/sitemap_products_1.xml',
+    ...[1, 2, 3].map((n) => `/products/hidden-product-${n}.js`),
+  ]);
+  // Nothing was saved, and it can be tried again.
+  await expect(panel.getByRole('button', { name: STRINGS.catalog.load })).toBeEnabled();
+});
+
+test('[F5] a product with more than 250 variants is shown with all of them, and where they came from', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const [plain, large] = FIXTURE_PRODUCTS;
+  if (plain === undefined || large === undefined) throw new Error('two products');
+  const variants = Array.from({ length: 320 }, (_, n) => ({
+    ...large.variants[0],
+    id: 8_200_000_000_001 + n,
+    title: `Cut ${n + 1}`,
+    option1: `Cut ${n + 1}`,
+    price: '1100.00',
+  }));
+  server.listProducts([plain, { ...large, variants: variants.slice(0, 250) }]);
+  server.listVariants(variants);
+  try {
+    const url = unique(server.url(STORES.online, '/store.html'));
+    await openTab(context, url);
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+    await showSection(panel, 'products');
+    await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+    await expect(panel.getByText(STRINGS.catalog.variantsRead(1))).toBeVisible();
+    await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+    await expect(panel.getByText(STRINGS.catalog.variantsCut(1))).toHaveCount(0);
+
+    await panel.getByRole('button', { name: large.title }).first().click();
+    await expect(panel.getByText(STRINGS.browse.detail.moreVariants(70))).toBeVisible();
+    await expect(panel.getByText('Cut 320').first()).toBeAttached();
+  } finally {
+    server.listProducts(null);
+    server.listVariants(null);
+  }
 });
 
 /** Opens the hidden store, loads its product list, and waits for the empty answer (R204). */

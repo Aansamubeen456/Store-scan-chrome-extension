@@ -46,6 +46,33 @@ export type SitemapItemRow = {
   reason?: string;
 };
 
+/** A collection to read for products past 25,000 (F5-FB), as an item of the load, after its products. */
+export type CollectionItemRow = {
+  jobId: string;
+  seq: number;
+  collection: string;
+  /** Requests its own count plans for. */
+  pages: number;
+  status: 'planned';
+};
+
+export type JobItemRow = SitemapItemRow | CollectionItemRow;
+
+/** The collections of a load that goes past 25,000 products, in the store's order. */
+export async function collectionItemsOf(
+  db: StoreScanDb,
+  jobId: string,
+): Promise<CollectionItemRow[]> {
+  const rows = await db.getAll(
+    'jobItems',
+    IDBKeyRange.bound([jobId, 0], [jobId, Number.MAX_SAFE_INTEGER]),
+  );
+  return rows.filter(
+    (row): row is CollectionItemRow =>
+      typeof row.collection === 'string' && typeof row.pages === 'number',
+  );
+}
+
 /** A sitemap load's items from `from` on, in order. */
 export async function sitemapItemsFrom(
   db: StoreScanDb,
@@ -73,6 +100,8 @@ export interface CatalogPageWrite {
   headerSaved: boolean;
   records: ProductRecordRow[];
   rows: SnapshotProductRow[];
+  /** Hashes of records that rows of this write pointed at before. */
+  replaced?: readonly string[];
   /** History on: the store's entry in the stores list (F13). */
   store: { storeKey: string; origin: string; at: number } | null;
 }
@@ -95,6 +124,9 @@ export async function writeCatalogPage(tx: PageTx, write: CatalogPageWrite): Pro
     ...write.records.map((record) => records.put(record)),
     ...write.rows.map((row) => rows.put(row)),
   ]);
+  for (const hash of write.replaced ?? []) {
+    if ((await rows.index('hash').count(hash)) === 0) await records.delete(hash);
+  }
   // Keep a pin the user set while the load was paused.
   await snapshots.put(
     existing?.kind === write.header.kind

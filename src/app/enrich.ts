@@ -156,10 +156,10 @@ class EnrichRun {
         const { step } = answered;
         if (step.kind === 'pause') return this.pause(step.reason, step.until);
         if (step.kind === 'cancelled') return PAUSED;
-        if (step.kind === 'stopped-by-store') {
-          this.errors = addError(this.errors, 'stopped-by-store', `product ${item.handle}`);
-          await this.save(stopEnrich(this.cursor), null);
-          return { state: 'completed_with_gaps', reason: 'stopped-by-store' };
+        if (step.kind === 'stopped-by-store' || step.kind === 'refused') {
+          this.errors = addError(this.errors, step.kind, `product ${item.handle}`);
+          await this.save(stopEnrich(this.cursor, step.kind), null);
+          return { state: 'completed_with_gaps', reason: step.kind };
         }
       }
       await this.settle(item, answered);

@@ -222,7 +222,10 @@ describe('the run, product by product (SRS F5)', () => {
     const report = enrichmentReport('job', gone, 5);
     expect(report).toMatchObject({ jobId: 'job', listed: 2, at: 5, checked: 1, notFound: 1 });
     expect(isEnrichComplete(report)).toBe(false);
-    const stopped = stopEnrich(settleEnrichItem(firstEnrichCursor(3), compared([])));
+    const stopped = stopEnrich(
+      settleEnrichItem(firstEnrichCursor(3), compared([])),
+      'stopped-by-store',
+    );
     expect(enrichmentReport('job', stopped, 5)).toMatchObject({
       stop: 'stopped-by-store',
       checked: 1,

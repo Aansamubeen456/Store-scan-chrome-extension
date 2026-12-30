@@ -156,7 +156,9 @@ export class ListLoad {
       this.listWaitedMs += Math.max(0, this.now() - started);
       if (step.kind === 'cancelled') return PAUSED;
       if (step.kind === 'pause') return this.pause(step.reason, step.until);
-      if (step.kind === 'stopped-by-store') return this.stoppedByStore(page);
+      if (step.kind === 'stopped-by-store' || step.kind === 'refused') {
+        return this.stopped(step.kind, page);
+      }
       const settled: SettledListPage =
         step.kind === 'json'
           ? { kind: 'read', page: readCollectionsPage(step.value) }
@@ -274,13 +276,11 @@ export class ListLoad {
     return PAUSED;
   }
 
-  /** S5 or S6 mid-list: stop at once and keep what was saved, marked incomplete (§5.6). */
-  private async stoppedByStore(page: number): Promise<JobOutcome> {
-    const next: CollectionsListCursor = { ...this.cursor, stop: 'stopped-by-store' };
-    this.errors = addError(this.errors, 'stopped-by-store', `page ${page}`);
+  /** S5, S6 or a refusal mid-list: stop at once and keep what was saved, marked incomplete (§5.6). */
+  private async stopped(why: 'stopped-by-store' | 'refused', page: number): Promise<JobOutcome> {
+    const next: CollectionsListCursor = { ...this.cursor, stop: why };
+    this.errors = addError(this.errors, why, `page ${page}`);
     await this.checkpoint(next, this.headerSaved, []);
-    return this.headerSaved
-      ? { state: 'completed_with_gaps', reason: 'stopped-by-store' }
-      : { state: 'failed', reason: 'stopped-by-store' };
+    return { state: this.headerSaved ? 'completed_with_gaps' : 'failed', reason: why };
   }
 }

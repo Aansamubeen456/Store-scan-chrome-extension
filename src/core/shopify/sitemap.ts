@@ -5,6 +5,8 @@
 //
 // Seen on Shopify's Dawn demo store, 2026-12-15 (V234): the root index also lists each market's own
 // files (`/en-fr/sitemap_products_1.xml`), and a product file's first address is the home page.
+// A store built with Hydrogen names them `/sitemap/products/1.xml`, for all its languages together
+// (Shopify's own source, 2026-04; V566).
 import { isPrefixSegment } from './prefix';
 
 /** One `<sitemap>` or `<url>` entry: its `<loc>` and, when given, its `<lastmod>`. */
@@ -46,6 +48,7 @@ function onOrigin(loc: string, origin: string): URL | 'other' | null {
 
 /** `/sitemap_products_1.xml` or `/en-fr/sitemap_products_1.xml`: the file's prefix, or null. */
 function productFilePrefix(path: string): string | null {
+  if (/^\/sitemap\/products\/\d+\.xml$/.test(path)) return '/';
   const match = /^(?:\/([^/]+))?\/sitemap_products_\d+\.xml$/.exec(path);
   if (match === null) return null;
   const segment = match[1];

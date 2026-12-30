@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.74 · **Date:** 2026-12-30 · **Implements:** SRS v1.60
+**Version:** 1.75 · **Date:** 2026-12-30 · **Implements:** SRS v1.61
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
 then a consistency check of §15–§17 (V113–V117). All decisions D1–D90 are agreed (D19 replaced by
-D36, and D5 by D85; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22, D83 and D84 on 2026-12-23, and D80–D82 and D85–D90 on 2026-12-28). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+D36, and D5 by D85; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22, D83 and D84 on 2026-12-23, and D80–D82 and D85–D90 on 2026-12-28); D91 is proposed (2026-12-30) and waits for the user. The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`), and three of the parts it found missing in V559–V561.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`), and three of the parts it found missing in V559–V561, and the four gaps in loading products in V562–V570.
 
 ---
 
@@ -576,12 +576,25 @@ cancelled`. Every final state comes with a report (P2).
   (`app/catalog.ts`, `app/catalog-fallback.ts`).
 - **A `collection` job is read by the same page load** (V259): its scope names the collection
   (`handle`, `id`, `title`, the store's `productsCountReported`), and its pages are the
-  collection's `products.json` (source `collection-products.json`). The store's count only plans
+  collection's `products.json` (source `collection-products.json`), then the same step for variants
+  past 250 (below). The store's count only plans
   how many pages to ask for at once; the report trusts no count (SRS F6 step 1). A
   **`collections-list` job** reads `collections.json` one page at a time with the same paging
   rules (D71; `app/collections.ts`), since a list rarely needs a second page. The panel has one
   runner for every type, which picks the load by `job.type`, so Resume, Pause and Cancel work
   without knowing which kind of job it is.
+- **What a load does after its list** (V563–V566, D91): the load of `products.json` (`app/pages-load.ts`)
+  goes on in the same job, first past a full page 100 (§6.4), then for the products listed with exactly
+  250 variants (§6.3). The shared parts — asking first, the sitemap's files, the `.js` queue, the API's
+  variant pages — are `AskingLoad` and `VariantsLoad` in `app/asking-load.ts`, which the fallbacks build on
+  too. Meanwhile the snapshot is `incomplete` with a report that says so, so a load cancelled at a question,
+  or not resumed, needs no repair. The job's row names the step (`laterStep`, `core/catalog/later.ts`), since
+  its count of products then stands still, or passes the store's own.
+- **A headless store's load is one `catalog` job** (V567, SRS R494): its scope says `headless` and names
+  no reader, since the job tries both. `headlessRun` in `app/catalog.ts` runs the Storefront API's load
+  with one try for each request (`once`, §5.4); if that saved nothing, it runs the sitemap's in the same job
+  and snapshot. The first's faults go into the second's error summary, and a job paused between the two
+  goes on to the sitemap without asking the API again.
 - **Each `collection` job confirms its currency** with its own `/cart.js` (SRS F5 step 0): one
   request per load, as the live check measured (V268).
 - **A `membership` job reads which products each collection holds** (D77, V278; SRS F6 step 4):
@@ -731,7 +744,8 @@ timer throttling can break `[confirm in M2]`.
   a newer Store Scan", like D62). One in an **older** format ends the job as
   `completed_with_gaps` (reason `older-version`): only "Start fresh" is offered and the partial
   data stays, labelled. Job types that start again anyway (exports, and
-  the short jobs that re-run) ignore an older cursor (V210).
+  the short jobs that re-run) ignore an older cursor (V210). `catalog` and `collection` are at format 2
+  since a load goes on after its list (V569).
 - **A fallback asks as a pause** (V244, SRS R263): before its requests would pass 50 in all, the
   job saves its question in the cursor — what is counted (pages, sitemap files or products), how
   many requests, and the time they take at the average wait per request so far — and pauses with
@@ -741,6 +755,10 @@ timer throttling can break `[confirm in M2]`.
   estimate errs high; with no count it asks anyway. Its variant queries ask too, before passing
   50, and the page is then read again after the OK. The sitemap load asks before reading its
   product files, then clears `approved` and asks again with the exact number of products.
+- **Each step after the list asks by itself** (V568, SRS R498): it starts with `requests`, `waitedMs` and
+  `approved` at zero (`freshCount`), and its question has a unit of its own: `beyond-list` (the sitemap's
+  product files and up to 20 pages of the collection list), `beyond` (the collections, or one request per
+  product) and `variants` (at least two requests per product). The rules are in `core/catalog/asking.ts`.
 
 ### 5.4 Requests and limiters
 
@@ -790,6 +808,8 @@ these same limits (§9.8).
     failed requests **don't use up retries**; running jobs pause with "You're offline" and resume
     by themselves on the `online` event, if the panel is still open.
   - **430, or a challenge page:** stop every job on that host (S6).
+  - **`once`** (V567): one try, for a headless store's Storefront API (R209). A 5xx, a network error or an
+    unexpected answer isn't asked again; the waits after a 429 hold as always.
   - **What a running load waits for** (V560, SRS R491): a load of products, collections, membership or
     barcodes sends each request through `JobContext.watch`, and `app/job-waits.ts` keeps what the limiter
     says before a wait, and whether an answer takes longer than `SLOW_ANSWER_MS` (10 s). The job's row asks
@@ -818,7 +838,7 @@ these same limits (§9.8).
   | 200 + XML (`application/xml`, `text/xml`), when a sitemap was asked for (`expect: "xml"`, §6.6) | ok — the text, parsed in the panel (§6.5). XML where JSON was asked for, or JSON where a sitemap was, is an "unexpected answer"; HTML is a password page or an "unexpected page", as above (V240) |
   | 401 | S5 (a redirect to `/password` can't be seen: §5.5) |
   | 403 with challenge markers | S6 |
-  | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried |
+  | 403 without them | "refused by the store" — this endpoint stops; its fallback (if any) is offered; not retried. A load ends `refused`: with gaps if something was saved, else as failed; so do membership and enrichment (V562). In a later step of a load only that step ends. A refused `/cart.js` says nothing about the products: they load as "Currency not confirmed" |
   | 404 | "not available" (the caller picks a fallback) |
   | 410 and other 4xx | "not available (status N)" — not retried |
   | 429 | limiter waits (above) |
@@ -883,8 +903,8 @@ these same limits (§9.8).
 | running → completed | All work done, nothing missing |
 | running → completed_with_gaps | Finished with something missing (failed pages or items, page cap, truncated variants); **or stopped by the store (S5, S6) after saving some data** |
 | paused → completed_with_gaps | Not resumed within its window (24 h from the last checkpoint for catalog-type jobs, F5 step 6): "Not resumed in time"; or saved in an older cursor format (§5.3, D70). Only "Start fresh" is offered (old and new pages are never mixed); the partial data stays, labelled |
-| running → paused (asking) | A fallback load about to pass 50 requests (`needs-approval`, §5.3, V245) |
-| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229); a Storefront API load whose first page fails or is too large (`graphql-unavailable`), a sitemap load whose sitemap or every product file can't be read (`sitemap-unavailable`), or whose first products all fail (`catalog-unavailable`, D72) (V245); a collection list whose first page fails (`collections-unavailable`), a collection whose first page fails (`collection-unavailable`) or answers 404 — not published to the online store, after one request (`collection-not-published`) (V260) |
+| running → paused (asking) | A fallback load about to pass 50 requests (`needs-approval`, §5.3, V245), or a step after the list (V568) |
+| running → failed | **Nothing usable was saved** — e.g. the first page refused or failed (`catalog-unavailable`, D71), Shopify's answer changed before any page was saved (`format-changed`, §6.7), S5/S6 at the start, an error that can't be retried (V229); a Storefront API load whose first page fails or is too large (`graphql-unavailable`), a sitemap load whose sitemap or every product file can't be read (`sitemap-unavailable`), or whose first products all fail (`catalog-unavailable`, D72) (V245); a collection list whose first page fails (`collections-unavailable`), a headless store whose sitemap was read but whose first three products gave nothing (`headless-unavailable`, V567), any of these with a plain 403 (`refused`, V562), a collection whose first page fails (`collection-unavailable`) or answers 404 — not published to the online store, after one request (`collection-not-published`) (V260) |
 | queued, running or paused → cancelled | Cancel click; a tab-bound job whose tab closed or left the site (B7); a queued or paused job whose data "Delete all history" removed (§7.2) |
 
 - **Partial data is never thrown away silently:** after `completed_with_gaps` or `cancelled` it
@@ -949,8 +969,8 @@ these same limits (§9.8).
 | `collectionsPage` | `/[prefix]collections.json?limit=250&page=N` | F6 | Essential fields `id` and `handle`; `products_count` kept as the store's hint; the image's `src` and `alt`; `updated_at` left out, as on products (V261) |
 | `collectionProductsPage` | `/[prefix]collections/{handle}/products.json?limit=250&page=N` | F6 | The shape of `products.json`, read by its converter, source `collection-products.json`; collection order; a 404 means not published to the online store (V261) |
 | `productJs` | `/[prefix]products/{handle}.js` | F5 enrich, F5-FB | Integer prices, 100 × the `products.json` price in every currency (spike 13) → converted exactly (§6.2); in enrichment only barcode, weight and stock tracking (`inventory_management`) are taken, each where the list's is blank, and the price is compared (V288). Served as `text/javascript` (`expect: "ajax"`, V231); `weight` is in grams; alt text and image sizes come from `media`, images only (not videos or 3D models), or from the plain `images` addresses when there is no `media`; an image's own id and its variants only from the variants' `featured_image` (V236) |
-| `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB) |
-| `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`; `sitemap_collections_N.xml` isn't read in v1 (D75) | F5-FB, F5 step 7 | Parsed as XML (§6.5); rules in §6.6 |
+| `storefrontGraphql` | `/api/{version}/graphql.json`, no token | F5-FB | `gid` ids; amount + currency code; cursor paging; one pinned version, the market set with `@inContext` only when needed (§6.3); on a headless store, one try (F5-FB); also the variants past 250 of single products (V564) |
+| `sitemap` | `/sitemap.xml` → `sitemap_products_N.xml`, on a Hydrogen store `/sitemap/products/N.xml`; `sitemap_collections_N.xml` isn't read in v1 (D75) | F5-FB, F5 step 7 | Parsed as XML (§6.5); rules in §6.6 |
 | `pageHtml` | Home, product, collection, cart, best-selling pages | F2 fallback, F4, F7b | Parsed as HTML (§6.5); requested under the viewing prefix, not the job's (D66). F2's home page is read only when `/meta.json` shows an online store and the page gave no `Shopify.shop`, never for S4 (SRS R233, V175) |
 
 - **The viewing prefix** (D67, V176), `core/shopify/prefix.ts` `viewingRoot`: the page's
@@ -982,7 +1002,7 @@ collection's `products.json`, GraphQL, `.js`), and the sitemap names it by handl
   | Variant image (the variant's own) | `products.json` → `.js` → GraphQL | GraphQL's `ProductVariant.image` "falls back to the product image if no image is available", and its schema has no other variant image field (no `media`; checked for 2026-10): a link to the product's first image is left blank, every other link kept (P1, D73, V252). `products.json` and `.js` give `null` for no image of its own |
   | Variant position | `products.json` | Neither fallback gives it: blank, never worked out from the order (V256) |
   | Tags | `products.json` → GraphQL | Spike 9, and both stores in the fallbacks' live check (V257): GraphQL returned tags without a token; refused → blank, labelled (§6.3) |
-  | Variants past 250 | GraphQL, only once its cursor paging finished for that product | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
+  | Variants past 250 | GraphQL, only once its cursor paging finished for that product, and only when it repeats the list's own 250 (§6.3, V564) | Otherwise the 250 stay, flagged "truncated by Shopify" (F5) |
   | Updated date | GraphQL `updatedAt` | Never `products.json`: its `updated_at` is the time of the response (spike 12). Whether GraphQL's is the product's own date `[confirm in M2]` |
   | Everything else | The product's main source | |
 
@@ -1067,6 +1087,15 @@ What we do:
     cost sizes the next query to fit 900 of the 1,000 points, at most doubling it (up to
     Storefront's 250). `MAX_COMPLEXITY_EXCEEDED` halves it. A product with more than 100
     variants reads the rest 250 at a time by its own cursor.
+- **Variants past 250 of a listed product** (V564, SRS R496; `core/catalog/variants.ts`): one product at a
+  time, 250 variants a page and at most 9 pages (Shopify allows 2,048 variants). Under a market prefix the
+  query names the visit's country; at the root no country first, then the visit's, because the list's
+  prices there may have been answered for either. After each page, `sameMarket` compares what was read with
+  the list: one currency, the same price (digit by digit) and the same option values for every variant both
+  have. So a wrong market costs one request, and the market that fitted is asked first for the next product.
+  `addVariants` then wants every listed variant repeated, and adds only what is missing, its prices written as
+  the list writes them, its links to the product's first image left blank (D73). The 250 aren't touched.
+- **On a headless store** (V567) no market is named: the page doesn't say which one its address is for.
 - **Version:** each release pins **one** stable Storefront API version in
   `core/shopify/versions.ts`, reviewed at every release (§14.4); the recorded fixtures use that
   version (§13.3). No guessing among several versions — each guess would be another request to a
@@ -1107,6 +1136,22 @@ What we do:
   is counted as a product that couldn't be read and the next is tried, without counting toward
   a stop; two other failures in a row stop the load. The rules are `settleGraphqlPage` and
   `settleItem` in `core/catalog/fallback.ts`.
+- **Past 25,000 products** (D91, V565, SRS R497; `core/catalog/beyond.ts`, `app/pages-load.ts`), when page
+  100 was full:
+  1. **What is missing.** The sitemap's index and product files, less the handles saved; then the store's
+     collection list, at most 20 pages. When nothing is missing, the list isn't read and the load is complete.
+  2. **The way with fewer requests.** The collections' lists cost one request per 250 products by the store's
+     own counts, which are a hint only; the other way costs one `.js` per missing product. Without a sitemap
+     there is only the first.
+  3. **Collections** in the store's order, each to its short page, until nothing is missing. A 404 is a
+     collection that isn't published; two others failing in a row end this way, as does a refusal or a
+     changed format, and the products one by one follow.
+  4. **One by one**, by the rules of the sitemap load: two failures in a row stop it, a 404 counts as gone.
+  The missing handles are the job's `jobItems`, and the collections to read are too, so a paused load goes on
+  where it was. New products take the next `fetchIndex`. The report's `beyond` holds how many products the
+  sitemap names that the list lacked, how many came from where, and how many are missing, the first 20 by name.
+  **Measured** with 26,000 made-up products in Vitest's Chromium, without network time: the list 2.2 s, the
+  rest 2.8 s, 110 requests in all.
 - **The fallbacks' report** (V246, V330, SRS R264, R318) adds five counts to every load's report:
   `failedProducts`, `failedFiles` (the sitemap's product files that couldn't be read),
   `otherCurrency`, `variantsUnread` (products whose variants past 100 couldn't all be read) and
@@ -1158,6 +1203,8 @@ What we do:
   root's otherwise. Index entries that aren't product files are skipped; a product file's other
   addresses (its first is the home page) are counted, not read. The XML is parsed by
   `panel/dom/xml.ts`, which keeps each entry's `<loc>` and `<lastmod>` only.
+- **Hydrogen's files** (V566): `/sitemap/products/N.xml`, one set for all languages. They count as the
+  root's own; the addresses inside are read as below.
 - **Only addresses on the connected origin are used.** A sitemap can list another domain — the
   store's primary domain, or a per-country domain. Those addresses are counted in the report ("the
   sitemap lists N addresses on another domain") and never requested (B8, §5.5).
@@ -1173,7 +1220,8 @@ What we do:
   `sitemap-unavailable`. Then one `.js` per item, up to 4 asked at once (the store limiter
   decides), each saved only after every item before it, like catalog pages (§5.3). A product's
   `page` in the snapshot is its item number + 1, so the report and store order read as for
-  `products.json`.
+  `products.json`. On a headless store the first three products are asked for before any question about
+  the rest; when all three fail, the job ends `headless-unavailable` (V567).
 
 ### 6.7 When Shopify's answers change (D41)
 
@@ -1213,11 +1261,11 @@ What we do:
 | `stores` | `storeKey` | `lastUsedAt`, `myshopifyDomain` | Store (B10) and its history flag |
 | `snapshots` | `id` | `[storeKey, kind, finishedAt]`, `pinned`, `deleteAfter` | Profile, catalog, collection and collection-list snapshot headers (B10), incl. the report (V263) |
 | `productRecords` | `hash` (`v1:<SHA-256>`) | — | One normalised product with its variants and images, **shared by every snapshot with identical content** (F13) |
-| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source`; `enriched` (`{source: "product.js", at, fields}`) once F5's enrichment read the product (D78) |
+| `snapshotProducts` | `[snapshotId, productId]` | `hash`, `[snapshotId, fetchIndex]` | Which record a snapshot holds, plus store order and `source`; `enriched` (`{source: "product.js", at, fields}`) once F5's enrichment read the product (D78); `moreVariants` (`{source: "storefront-graphql", at, added}`) once the variants past 250 were asked for, `added` 0 when the product has exactly 250 (V564) |
 | `collections` | `[snapshotId, collectionId]` | — | A collection list's Collection (B10): `listIndex` (the store's order), `foundVia` (`list` in v1, D75) and the record (V263) |
 | `memberships` | `[snapshotId, collectionId, productId]` | `[snapshotId, productId]` | Which products each collection holds, with `position` (collection order), on the collection-list snapshot of a `membership` run (F6 step 4, D77, V278) |
 | `jobs` | `id` | `state`, `storeKey` | §5.1 |
-| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8), or retried (V399); `copies` for its single files, each with its `downloadId` and the name it was saved under (§9.6). Item 0 has the products chosen and the chosen folder's handle. For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248); for an enrichment, one chosen product each: `productId`, `handle`, `status` and `reason` (V286) |
+| `jobItems` | `[jobId, seq]` | `[jobId, part]`, `[jobId, status]` | A job's planned work and its result — SavedFile (B10) for image jobs. `status`: planned, in part N (pending), saved, failed (§9.1 step 8), or retried (V399); `copies` for its single files, each with its `downloadId` and the name it was saved under (§9.6). Item 0 has the products chosen and the chosen folder's handle. For a sitemap load, one product each: `handle`, `lastmod`, `status` planned, saved or failed, and the failure's `reason` (V248); for a load past 25,000, one missing product each, the same way, then one collection each: `collection` and the `pages` its count plans for (V565); for an enrichment, one chosen product each: `productId`, `handle`, `status` and `reason` (V286) |
 | `hostGrants` | `origin` | — | HostGrant (B10), plus the ids of the jobs using that site (§12.2) |
 | `fingerprints` | `"active"` | — | The app and theme list in use — the bundled copy seeded at start-up (§4.6), or a newer signed update — as `{list, source, storedAt}`, `source` being `bundled` or `updated`; and `lastCheck {time, result}` once a check has started (F15, V187, V347) |
 | `diagnostics` | `id` | `time` | DiagnosticEntry, pruned to 1 MB / 7 days on every write (F14) |
@@ -2831,7 +2879,9 @@ panel gets the focus back, so a change made there shows on return.
   (`--host-resolver-rules=MAP *.test 127.0.0.1`), and each store answer has its own host
   (`STORES` in `tests/e2e/server.ts`): an online store's JSON with `Access-Control-Allow-Origin:
   *`, a Hydrogen 404 with `powered-by`, a 200 password page, a 302 to `/password`, a 403
-  challenge, a 430, a 429 with `Retry-After: 600`, and a 301 to another host. The server records
+  challenge, a 430, a 429 with `Retry-After: 600`, and a 301 to another host; also a store that refuses its
+  product list with a plain 403, a headless one that answers the Storefront API, and one that only names its
+  products in a sitemap (V562, V567). The server records
   each `/meta.json` request's `Cookie` and `Referer`, so tests check that neither was sent.
 - **Pages of images** (V404, V416, V424), all on `gallery.test`: `gallery.html` has every kind the scan
   looks for; `shelves.html` has links over its pictures, hides whatever it doesn't know, and notes
@@ -3492,6 +3542,7 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D88 | The panel warns with less than 1 GB free on the disk, beside B7's 80 % | 80 % is only reached when the disk is all but full (V325); the largest store takes about 80 MB (25,000 products at 3 KB), so 1 GB leaves room for several loads and their exports | 80 % alone; a share of the disk (says nothing about whether a load fits) | Agreed 2026-12-28 (M6 slice A) |
 | D89 | `npm run package` builds in a temporary folder of its own instead of emptying `dist/` (changes D61's first step), and there is no build flag, because no test-only code exists (V513); the rest of D61 stays | `dist/` may be loaded in Chrome, and emptying it breaks the open panel (V341); a new folder can't hold stale files either | Emptying `dist/`, as D61 has it | Agreed 2026-12-28 (M6 slice G) |
 | D90 | A store's view is **six tabs**, one section at a time, all of them mounted; evidence and explanations are folded; one filled button per card; the icon's orange as the only accent (§12.5) | The user asked for a design as easy to use as ShopScan's. One long page hid the later flows below the earlier ones. Mounted sections keep their jobs, dialogs and what was typed | One long page with folding sections (still long, and each must be opened and closed) · unmounting hidden sections (loses dialogs and scrolling, and each visit reads the database again) · a menu first and one screen per flow (one press more for everything) · a UI kit (D17) | Agreed 2026-12-28 |
+| D91 | Past 25,000 products a load goes on **by itself**: it reads the store's **sitemap first**, to learn which products are missing, then takes the way with fewer requests, the collections' lists or one `.js` per product, and names what is still missing (§6.4). Each step asks by itself above the user's request limit | Only the sitemap says what is missing. With it, a store with 300 products past the limit costs about 300 requests or fewer, not every page of every collection, and the collections stop as soon as nothing is missing. It is one load and one snapshot, so browsing, export and comparison need nothing new | Collections first, then the sitemap, as F5-FB had it (reads thousands of pages before it knows whether anything is missing) · a button after the load (a second job writing into a finished snapshot; the user would have to know about the limit) · the whole store by sitemap (25,000 requests and more, and loses the list's own values) | **Proposed 2026-12-30** |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -3586,6 +3637,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | A sandboxed description frame can show a `blob:` image the panel created (else `data:`) | §11.3 | M2 |
 | An empty `externally_connectable` blocks every other extension (yes, for messages and connections, V516) | §11.8 | M6 — answered |
 | The checks on GitHub pass on its machines: speed limits, window sizes, time (yes: all five jobs in one run on 2026-12-29, V545) | §14.5 | M6 — answered |
+| A real headless store answers the Storefront API at its own address, and gives its products' data (newer Hydrogen stores should, V567; not tried on a real store) | §6.3 | When live checks are wanted again |
+| On a real store, the Storefront API repeats the list's own 250 variants, so that those past 250 are taken (V564) | §6.3 | When live checks are wanted again |
 | "Delete" works on a disk with no room at all (yes, V544) | §7.2, §7.4 | M6 — answered |
 | A job left `running` by a closed panel is shown as paused when the next panel opens on a disk that is still full (yes, V547) | §4.6, §7.4 | M6 — answered |
 | A test can grant and remove an optional host permission without Chrome's prompt (no: the question waits for a person, so tests put a stand-in in `chrome.permissions`' place, V397) | §13.2 | M4 — answered |
@@ -4160,3 +4213,12 @@ R numbers.
 | V559 | Requirements check, item 16: "oldest product date" was in no view | §12.5. A day of another century is a slip and doesn't count, as in the statistics. Tests: `stats.test.ts`, `catalog.spec.ts`. |
 | V560 | Item 18: the limiter has said since M1 what it waits for (`onWait`), but no load listened | §5.4. Tests: `job-waits.test.ts`; `collection-only.test.ts` checks that every request of every kind of load can say it; `catalog.spec.ts` has a store that asks to wait and then takes 10 s. |
 | V561 | Item 21: products that only a collection showed were a number beside the collection filter | §7.2, `app/collection-only.ts`. Tests: `collection-only.test.ts`, `collections.spec.ts`. |
+| V562 | Item 15: after a plain 403 no other way was offered. A refusal was saved as "not available", so the panel couldn't tell it from a store that stops answering | §5.4, §5.6: `refused` is an ending of its own for every load, and the panel offers the other ways after it. SRS R493. Tests: `load-endings.test.ts` (each kind of load), `catalog.spec.ts`. |
+| V563 | Items 12 and 13 add steps after a load's list | §5.1: `app/asking-load.ts` and `app/pages-load.ts`; what the fallbacks and the list's load share is written once. The report is saved as unfinished until the last step ends. |
+| V564 | Item 13: the first 250 variants come from the list, the rest from another source, and a store can answer the two for different markets | §6.2, §6.3: taken only when the API repeats the list's own variants, checked after every page; `moreVariants` on the row (P8). SRS R496. Tests: `variants.test.ts`, `further-variants.test.ts`, `catalog.spec.ts`. |
+| V565 | Item 12: F5-FB's order, collections then sitemap, can't know what is missing before the end | D91 (proposed), §6.4, §7.2. SRS R497. Tests: `beyond.test.ts`, `past-the-cap.test.ts`. A run of 26,000 made-up products with the real limits took 110 requests and about 5 s without network time. |
+| V566 | Item 11: how Hydrogen names its sitemap files. Shopify's source (`packages/hydrogen/src/sitemap/sitemap.ts`, branch 2026-04): `{origin}/sitemap/products/{page}.xml` | §6.1, §6.6. Test: `sitemap.test.ts`. |
+| V567 | Item 11: headless stores had no way to load products. Read in Shopify's documentation and source on 2026-12-30, no store asked: Hydrogen passes the Storefront API on at the store's own address, by default since December 2025 and always since its April 2026 release (https://shopify.dev/docs/storefronts/hydrogen/request-handlers, https://shopify.dev/changelog/posts/hydrogen-april-2026-release.md); it doesn't answer `/products/{handle}.js` (https://shopify.dev/docs/api/hydrogen/2026-10/request-handling/handle-shopify-routes) | §5.1, §5.4 (`once`), §5.6, §6.3, §6.6: one job, the API then the sitemap, three products to see whether the sitemap's have data. The Products tab shows on such a store; best-selling order, enrichment and collections don't. SRS R494, R495. Tests: `headless.test.ts`, `catalog.spec.ts` (two stores). |
+| V568 | The same three items: what does one OK cover? | §5.3: each step counts and asks by itself, under a unit of its own. SRS R498. |
+| V569 | A load paused under the version before has a cursor that ends with its list | §5.3: `catalog` and `collection` cursors are at format 2, so such a load ends as `older-version` with its products kept (D70). SRS R500. |
+| V570 | Found on the way: a store with more than 25,000 products read "25,000 of 25,001" | `isCapped` in `core/catalog/beyond.ts`; the panel and the report say "more than 25,000"; the JSON file keeps the store's own number. SRS R499. |

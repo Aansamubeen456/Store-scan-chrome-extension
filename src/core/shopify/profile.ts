@@ -96,6 +96,3 @@ export function buildProfile({ page, meta, home }: ProfileInput): StoreProfile |
 export function sameProfile(a: StoreProfile, b: StoreProfile): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
-
-/** Store-reported counts stop at 25,001, which stands for "more than 25,000" (R203). */
-export const COUNT_CAP = 25_001;

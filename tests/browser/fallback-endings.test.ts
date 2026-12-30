@@ -3,9 +3,9 @@
 // product. Against a real IndexedDB, Web Locks and XML parser, and a made-up store.
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogDeps, CatalogJobs } from '../../src/app/catalog';
-import { askOf } from '../../src/core/catalog/fallback';
+import { askOf } from '../../src/core/catalog/asking';
 import type { CatalogReport, FallbackReader } from '../../src/core/catalog/load';
-import type { JobRecord } from '../../src/core/jobs/job';
+import { CURSOR_VERSIONS, type JobRecord } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
 import { clampSettings } from '../../src/core/settings/schema';
 import { STOREFRONT_API_VERSION } from '../../src/core/shopify/versions';
@@ -308,7 +308,10 @@ describe('the sitemap (SRS F5-FB (b); DESIGN §6.6)', () => {
       state: 'failed',
       stateReason: 'data-deleted',
     });
-    await test.db.put('jobs', { ...job, cursor: { v: 1, reader: 'sitemap' } });
+    await test.db.put('jobs', {
+      ...job,
+      cursor: { v: CURSOR_VERSIONS.catalog, reader: 'sitemap' },
+    });
     expect(await goOn(catalog, job)).toMatchObject({ stateReason: 'older-version' });
   });
 

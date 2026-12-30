@@ -431,6 +431,29 @@ describe('limitedRequest', () => {
     return { result: limitedRequest(deps), attempt, sleeps, deps };
   }
 
+  it('[F5-FB] one try, where one was asked for: a failure or an odd answer isn’t asked about again', async () => {
+    const failures: [Answer, string][] = [
+      [{ kind: 'server-error' }, 'failed'],
+      [{ kind: 'network-error' }, 'failed'],
+      [{ kind: 'timeout' }, 'failed'],
+      [{ kind: 'unexpected-answer' }, 'unexpected-answer'],
+    ];
+    for (const [answer, kind] of failures) {
+      const { result, attempt } = run([answer, answer], { once: true });
+      expect((await result).kind, answer.kind).toBe(kind);
+      expect(attempt).toHaveBeenCalledTimes(1);
+    }
+    // A store that asks to wait is still waited for: that is no failure (§5.4).
+    const limited = run(
+      [
+        { kind: 'rate-limited', retryAfterMs: 1_000 },
+        { kind: 'json', value: {}, poweredBy: null },
+      ],
+      { once: true },
+    );
+    expect((await limited.result).kind).toBe('json');
+  });
+
   it('[F5] waits for Retry-After, then succeeds; the wait is shared', async () => {
     const share = vi.fn();
     const { result, sleeps, deps } = run(

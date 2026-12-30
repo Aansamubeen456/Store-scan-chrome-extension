@@ -1,18 +1,19 @@
 // The store's product list (SRS F5): the market choice, the Load button, this store's jobs with
 // Pause, Resume and Cancel (docs/DESIGN.md §5.6, §5.7), and the latest load's report (P2). When the
 // product list doesn't work, the two other ways in (F5-FB), each asking first before it makes more
-// than 50 requests. Store-supplied text is shown as plain text only (F2).
+// than 50 requests. A store without the Online Store (S4) has one button for both. Store-supplied text
+// is shown as plain text only (F2).
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
-import { graphqlMarket } from '../../core/catalog/fallback';
+import { isCapped } from '../../core/catalog/beyond';
+import { graphqlMarket, visitMarket } from '../../core/catalog/fallback';
 import type { EnrichmentReport } from '../../core/catalog/enrich';
 import { catalogLines, enrichmentLines } from '../../core/catalog/lines';
 import type { CatalogReport, FallbackReader } from '../../core/catalog/load';
-import type { JobRecord } from '../../core/jobs/job';
+import { FINAL_STATES, type JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
 import type { CatalogSnapshotRow } from '../../db/schema';
-import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { CanAskContext, CatalogContext, type CatalogTools } from '../catalog';
 import { useCollectionOnly } from '../collection-only';
@@ -35,18 +36,22 @@ const COLLECTION_ONLY_SHOWN = 50;
 /** This store's catalog jobs, newest first, followed through every window's changes (§5.7). */
 function useStoreData(tools: CatalogTools, storeKey: string) {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  /** The newest load of the store's own list, however many jobs came after it. */
+  const [listLoad, setListLoad] = useState<JobRecord | null>(null);
   const [snapshots, setSnapshots] = useState<CatalogSnapshotRow[]>([]);
 
   const refresh = useCallback(() => {
     void tools.engine.jobsOf(storeKey).then(
-      (all) =>
-        setJobs(
-          all
-            // Loads, their enrichments, exports and images: all of this store's product list.
-            .filter((job) => sectionOfJob(job) === 'products')
-            .sort((a, b) => b.createdAt - a.createdAt)
-            .slice(0, JOBS_SHOWN),
-        ),
+      (all) => {
+        // Loads, their enrichments, exports and images: all of this store's product list.
+        const own = all
+          .filter((job) => sectionOfJob(job) === 'products')
+          .sort((a, b) => b.createdAt - a.createdAt);
+        setJobs(own.slice(0, JOBS_SHOWN));
+        setListLoad(
+          own.find((job) => job.type === 'catalog' && readerOf(job) === undefined) ?? null,
+        );
+      },
       () => undefined,
     );
     void catalogSnapshotsOf(tools.db, storeKey).then(setSnapshots, () => undefined);
@@ -57,7 +62,7 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
     return tools.engine.follow(refresh);
   }, [tools, refresh]);
 
-  return { jobs, snapshots };
+  return { jobs, listLoad, snapshots };
 }
 
 function ReportLines({ report, currency }: { report: CatalogReport; currency: string | null }) {
@@ -235,6 +240,7 @@ export function CatalogSection({
   storeKey,
   origin,
   canAsk,
+  headless,
   viewingPrefix,
   reported,
   collectionsReported,
@@ -245,6 +251,8 @@ export function CatalogSection({
   storeKey: string;
   origin: string;
   canAsk: boolean;
+  /** A store without the Online Store (S4): its products come another way, its collections don't. */
+  headless: boolean;
   /** The page's market prefix (`/` at the root). */
   viewingPrefix: string;
   reported: number | null;
@@ -268,6 +276,7 @@ export function CatalogSection({
           tools={tools}
           storeKey={storeKey}
           origin={origin}
+          headless={headless}
           viewingPrefix={viewingPrefix}
           reported={reported}
           collectionsReported={collectionsReported}
@@ -281,17 +290,21 @@ export function CatalogSection({
 }
 
 /**
- * Whether the store's product list failed to serve: its newest `products.json` load found no list,
- * or an empty one beside a count of products (F5-FB), or the reader is off (§6.7).
+ * Whether the store's product list failed to serve: its newest `products.json` load found no list, was
+ * refused it, also half-way (a 403), or found an empty one beside a count of products (F5-FB), or the
+ * reader is off (§6.7).
  */
-function productsFailed(jobs: JobRecord[], snapshots: CatalogSnapshotRow[]): boolean {
+function productsFailed(load: JobRecord | null, snapshots: CatalogSnapshotRow[]): boolean {
   if (isProductsReaderOff()) return true;
-  const lastJob = jobs.find((job) => readerOf(job) === undefined);
-  if (
-    lastJob?.state === 'failed' &&
-    (lastJob.stateReason === 'catalog-unavailable' || lastJob.stateReason === 'format-changed')
-  ) {
-    return true;
+  if (load !== null && FINAL_STATES.has(load.state)) {
+    const { stateReason } = load;
+    if (stateReason === 'refused') return true;
+    if (
+      load.state === 'failed' &&
+      (stateReason === 'catalog-unavailable' || stateReason === 'format-changed')
+    ) {
+      return true;
+    }
   }
   const lastLoad = snapshots.find((row) => row.source.includes('products.json'));
   return lastLoad?.report.emptyButReported === true;
@@ -301,6 +314,7 @@ function CatalogPanel({
   tools,
   storeKey,
   origin,
+  headless,
   viewingPrefix,
   reported,
   collectionsReported,
@@ -311,6 +325,7 @@ function CatalogPanel({
   tools: CatalogTools;
   storeKey: string;
   origin: string;
+  headless: boolean;
   viewingPrefix: string;
   reported: number | null;
   collectionsReported: number | null;
@@ -319,12 +334,13 @@ function CatalogPanel({
   visitLocale: string | null;
 }) {
   const canAsk = use(CanAskContext);
-  const { jobs, snapshots } = useStoreData(tools, storeKey);
+  const { jobs, listLoad, snapshots } = useStoreData(tools, storeKey);
+  const askAbove = useSetting('askBeforeRequests');
   const latest = snapshots[0] ?? null;
   const [useRoot, setUseRoot] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const readerOff = isProductsReaderOff();
+  const readerOff = !headless && isProductsReaderOff();
   const busy = jobs.some(
     (job) => job.type === 'catalog' && (job.state === 'running' || job.state === 'queued'),
   );
@@ -340,11 +356,14 @@ function CatalogPanel({
   const savingImages = jobs.some(
     (job) => job.type === 'product-images' && (job.state === 'running' || job.state === 'queued'),
   );
-  const overCap = reported !== null && reported > PRODUCTS_PAGE_SIZE * PRODUCTS_PAGES_MAX;
+  const overCap = isCapped(reported);
 
-  const offerFallbacks = canAsk && !busy && productsFailed(jobs, snapshots);
-  // The market chosen here also applies to the collections below (P8).
-  const prefix = viewingPrefix !== '/' && !useRoot ? viewingPrefix : '/';
+  const offerFallbacks = canAsk && !headless && !busy && productsFailed(listLoad, snapshots);
+  // The market chosen here also applies to the collections below (P8). A headless store's address
+  // doesn't say which market its other ways in answer for: the store's default.
+  const choosesMarket = canAsk && !headless && viewingPrefix !== '/';
+  const prefix = viewingPrefix !== '/' && !headless && !useRoot ? viewingPrefix : '/';
+  const market = headless ? undefined : visitMarket(visitCountry, visitLocale);
 
   const start = (reader?: FallbackReader): void => {
     setStarting(true);
@@ -352,7 +371,7 @@ function CatalogPanel({
     const where =
       reader === 'storefront-graphql'
         ? graphqlMarket(prefix, visitCountry, visitLocale)
-        : { prefix };
+        : { prefix, ...(market === undefined ? {} : { market }) };
     const said = where.prefix === prefix ? null : STRINGS.catalog.fallback.defaultMarket;
     void readSettings()
       .then((settings) =>
@@ -363,6 +382,7 @@ function CatalogPanel({
             ...where,
             reported,
             ...(reader === undefined ? {} : { reader }),
+            ...(headless ? { headless: true } : {}),
           },
           settings,
         ),
@@ -381,7 +401,8 @@ function CatalogPanel({
           <div className="card">
             <h2 className="panel__heading">{STRINGS.catalog.heading}</h2>
             {canAsk ? null : <p>{STRINGS.catalog.keptOnly}</p>}
-            {canAsk && viewingPrefix !== '/' ? (
+            {headless ? <p>{STRINGS.catalog.headless.how}</p> : null}
+            {choosesMarket ? (
               <fieldset className="catalog__prefix">
                 <legend>{STRINGS.catalog.prefixLegend}</legend>
                 <label>
@@ -422,6 +443,9 @@ function CatalogPanel({
                 {busy ? null : (
                   <SaveSize tools={tools} latestId={latest?.id ?? null} reported={reported} />
                 )}
+                {headless && askAbove !== null ? (
+                  <p className="panel__muted">{STRINGS.catalog.headless.askRule(askAbove)}</p>
+                ) : null}
               </>
             )}
             {offerFallbacks ? (
@@ -439,6 +463,7 @@ function CatalogPanel({
               key={latest.id}
               tools={tools}
               snapshot={latest}
+              headless={headless}
               viewingPrefix={viewingPrefix}
               enrichBusy={enrichBusy || busy}
               exportBusy={busy ? 'loading' : exporting ? 'exporting' : null}
@@ -449,13 +474,17 @@ function CatalogPanel({
         </section>
       </SectionPanel>
       <SectionPanel id="collections">
-        <CollectionsBlock
-          tools={tools}
-          storeKey={storeKey}
-          origin={origin}
-          prefix={prefix}
-          reported={collectionsReported}
-        />
+        {/* A headless store has no collection list to read: what was loaded before stays in reach. */}
+        <CanAskContext value={canAsk && !headless}>
+          <CollectionsBlock
+            tools={tools}
+            storeKey={storeKey}
+            origin={origin}
+            prefix={prefix}
+            market={market}
+            reported={collectionsReported}
+          />
+        </CanAskContext>
       </SectionPanel>
     </>
   );

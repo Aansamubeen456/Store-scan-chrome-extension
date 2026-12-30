@@ -1,6 +1,7 @@
 // What a history backup may hold, field by field (docs/DESIGN.md §7.5, §11.2; SRS F13): the values the
 // converters (§6) and the jobs' reports once wrote. What the database keeps around them is checked by
 // `db/backup-rows.ts`.
+import type { BeyondReport } from '../catalog/beyond';
 import { readCollectionRef, type CollectionsListReport } from '../catalog/collections';
 import type { EnrichmentReport, EnrichStop } from '../catalog/enrich';
 import type { CatalogReport, CatalogStop, FailedPage, PageFailure } from '../catalog/load';
@@ -136,6 +137,7 @@ const STOPS: Record<CatalogStop, true> = {
   'ignored-paging': true,
   'pages-failing': true,
   'stopped-by-store': true,
+  refused: true,
   'format-changed': true,
   'product-too-large': true,
 };
@@ -156,6 +158,19 @@ export const catalogReport: Check<CatalogReport> = shape<CatalogReport>({
   failedFiles: maybe(count),
   otherCurrency: maybe(count),
   variantsUnread: maybe(listOf(digits)),
+  variantsRead: maybe(count),
+  beyond: maybe(
+    shape<BeyondReport>({
+      listed: orNull(count),
+      failedFiles: count,
+      fromCollections: count,
+      fromProducts: count,
+      collectionsUnread: count,
+      missing: orNull(count),
+      named: listOf(text),
+      done: flag,
+    }),
+  ),
   listed: maybe(count),
 });
 
@@ -190,6 +205,7 @@ export const membershipReport: Check<MembershipReport> = shape<MembershipReport>
   stop: orNull(
     oneOf<MembershipStop>({
       'stopped-by-store': true,
+      refused: true,
       'format-changed': true,
       'pages-failing': true,
     }),
@@ -202,7 +218,12 @@ export const enrichmentReport: Check<EnrichmentReport> = shape<EnrichmentReport>
   listed: count,
   at: time,
   stop: orNull(
-    oneOf<EnrichStop>({ 'last-product': true, 'products-failing': true, 'stopped-by-store': true }),
+    oneOf<EnrichStop>({
+      'last-product': true,
+      'products-failing': true,
+      'stopped-by-store': true,
+      refused: true,
+    }),
   ),
   checked: count,
   filledProducts: count,

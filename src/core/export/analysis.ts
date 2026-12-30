@@ -13,6 +13,8 @@ export interface ProductFacts {
   fetchedAt: number;
   /** Fields F5's enrichment filled from the product's own `.js` (D78). */
   enriched?: { source: ProductSource; at: number; fields: readonly string[] };
+  /** Variants past the 250 the list gave, and where they came from (F5 step 2b). */
+  moreVariants?: { source: ProductSource; at: number; added: number };
   variantsMayBeCut?: true;
 }
 
@@ -50,12 +52,13 @@ const money = (value: string | undefined): Cell =>
 const yesNo = (value: boolean | undefined): string =>
   value === undefined ? '' : value ? 'Yes' : 'No';
 
-/** Both sources when enrichment filled something: its values are the `.js`'s (P8). */
+/** Every source of the product's values: its load's, its further variants', enrichment's (P8). */
 function sourceOf(facts: ProductFacts): string {
-  const filled = facts.enriched !== undefined && facts.enriched.fields.length > 0;
-  return filled && facts.enriched !== undefined
-    ? `${facts.source} + ${facts.enriched.source}`
-    : facts.source;
+  const { source, moreVariants, enriched } = facts;
+  const sources = [source];
+  if (moreVariants !== undefined && moreVariants.added > 0) sources.push(moreVariants.source);
+  if (enriched !== undefined && enriched.fields.length > 0) sources.push(enriched.source);
+  return [...new Set(sources)].join(' + ');
 }
 
 function options(product: ProductRecord, variant: VariantRecord | null): Cell[] {

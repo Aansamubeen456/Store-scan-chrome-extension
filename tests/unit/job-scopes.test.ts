@@ -29,8 +29,18 @@ describe('a saved scope', () => {
     const market = { country: 'FR', language: null };
     const graphql = { ...at, reader: 'storefront-graphql', market };
     const collection = { ...at, collection: { handle: 'sale' } };
-    for (const good of [at, { ...at, prefix: '/en-fr/', reported: 12 }, graphql, collection]) {
-      expect(readCatalogScope(good)).toEqual(good);
+    const good = [
+      at,
+      { ...at, prefix: '/en-fr/', reported: 12 },
+      graphql,
+      collection,
+      // The visit's market is for further variants too, whatever the load reads (F5 step 2b).
+      { ...at, market },
+      { ...collection, market },
+      { ...at, headless: true },
+    ];
+    for (const value of good) {
+      expect(readCatalogScope(value)).toEqual(value);
     }
     expect(readCatalogScope({ ...graphql, market: { country: 'BR', language: 'PT_BR' } })).toEqual({
       ...graphql,
@@ -42,10 +52,13 @@ describe('a saved scope', () => {
         prefix: ['en', null],
         reported: ['12', 1.5],
         reader: ['atom'],
-        // A market belongs to Storefront GraphQL only.
-        market: [market],
+        market: ['FR', { country: 'fr', language: null }],
         collection: [{ handle: '' }],
+        headless: [false, 1],
       }),
+      // A store without the Online Store has no list to name, and its job tries both other ways.
+      { ...collection, headless: true },
+      { ...graphql, headless: true },
       ...damaged(graphql, {
         market: [null, { country: 'fr', language: null }, { country: 'FR', language: 'english' }],
         // A collection is read from its own list only.

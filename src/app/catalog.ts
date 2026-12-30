@@ -1,38 +1,19 @@
-// The catalog load as a job (SRS F5 steps 0–5; docs/DESIGN.md §5, §6.1, §6.4, §6.7, §12.3; D56).
-// The currency first (`/cart.js`), then `products.json` page 1, then the rest with up to four
-// requests out at once — the host's limiter decides how many really run (§5.4). Answers are settled
-// strictly in page order, each page saved with the cursor in one checkpoint (§5.3), so a resumed
-// load ends exactly like an uninterrupted one.
-import {
-  catalogReport,
-  firstCursor,
-  isComplete,
-  plannedPages,
-  readCatalogCursor,
-  settlePage,
-  type CatalogCursor,
-  type CatalogReport,
-  type CatalogScope,
-  type FallbackReader,
-  type SettledPage,
-} from '../core/catalog/load';
-import type { ProductSource } from '../core/catalog/record';
-import { addError, type JobProgress, type JobReason } from '../core/jobs/job';
+// The catalog load as a job (SRS F5; docs/DESIGN.md §5): which way its scope says to load
+// (`app/pages-load.ts`, `app/catalog-fallback.ts`), and the panel's start, resume, pause and cancel.
+import type { CatalogScope, FallbackReader } from '../core/catalog/load';
 import { storeConcurrency, type Settings } from '../core/settings/schema';
 import type { GraphqlMarket } from '../core/shopify/graphql';
 import { readCollectionRef, type CollectionRef } from '../core/catalog/collections';
-import { collectionProductsUrl } from '../core/shopify/collections';
 import { isRoot } from '../core/shopify/prefix';
-import { isProductsPage, productsPageUrl, readProductsPage } from '../core/shopify/products';
-import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import { collectionsListRun } from './collections';
 import { enrichRun } from './enrich';
 import { membershipRun } from './membership';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
 import { pinCeiling } from './net';
+import { PagesLoad } from './pages-load';
 import { SelfResume } from './self-resume';
-import { PAUSED, SnapshotLoad, turnReaderOff, type CatalogDeps, type Step } from './snapshot-load';
+import type { CatalogDeps } from './snapshot-load';
 
 export type { CatalogDeps } from './snapshot-load';
 export { isProductsReaderOff, isReaderOff } from './snapshot-load';
@@ -56,7 +37,10 @@ function readMarket(value: unknown): GraphqlMarket | null {
 /** A job's scope as saved, checked before use: it comes back from the database. */
 export function readCatalogScope(value: unknown): CatalogScope | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { origin, prefix, reported, reader, market, collection } = value as Record<string, unknown>;
+  const { origin, prefix, reported, reader, market, collection, headless } = value as Record<
+    string,
+    unknown
+  >;
   if (typeof origin !== 'string' || typeof prefix !== 'string' || !isRoot(prefix)) return null;
   try {
     const url = new URL(origin);
@@ -76,8 +60,13 @@ export function readCatalogScope(value: unknown): CatalogScope | null {
   }
   if (market !== undefined) {
     const checked = readMarket(market);
-    if (checked === null || scope.reader !== 'storefront-graphql') return null;
+    if (checked === null) return null;
     scope.market = checked;
+  }
+  if (headless !== undefined) {
+    // Its one job tries both other ways by itself (R209).
+    if (headless !== true || scope.reader !== undefined || collection !== undefined) return null;
+    scope.headless = true;
   }
   if (collection !== undefined) {
     const checked = readCollectionRef(collection);
@@ -100,6 +89,8 @@ export function catalogRun(deps: CatalogDeps): JobRun {
     // Stops this run's own requests once it has settled, even while others are still out.
     const own = new AbortController();
     try {
+      if (scope.headless === true)
+        return await headlessRun(deps, ctx, scope, snapshotId, own.signal);
       const load =
         scope.reader === 'storefront-graphql'
           ? new GraphqlLoad(deps, ctx, scope, snapshotId, own.signal)
@@ -115,158 +106,34 @@ export function catalogRun(deps: CatalogDeps): JobRun {
 }
 
 /**
- * F5's primary path: `products.json` page by page; or, for a `collection` job, the collection's own
- * `products.json` in its order (F6 step 2) — the same pages, rules and converter.
+ * A store without the Online Store (S4; F5-FB, R209): its Storefront API, tried once, and when that gives
+ * no product at all, its sitemap — in the same job, which carries on where its cursor says.
  */
-class PagesLoad extends SnapshotLoad<CatalogCursor> {
-  protected readonly sources: ProductSource[];
-  private readonly source: ProductSource;
-  private readonly collection: CollectionRef | undefined;
-
-  constructor(
-    deps: CatalogDeps,
-    ctx: JobContext,
-    scope: CatalogScope,
-    snapshotId: string,
-    own: AbortSignal,
-  ) {
-    super(deps, ctx, scope, snapshotId, own, firstCursor(null));
-    this.collection = scope.collection;
-    this.source = this.collection === undefined ? 'products.json' : 'collection-products.json';
-    this.sources = [this.source];
+async function headlessRun(
+  deps: CatalogDeps,
+  ctx: JobContext,
+  scope: CatalogScope,
+  snapshotId: string,
+  own: AbortSignal,
+): Promise<JobOutcome> {
+  const { cursor } = ctx.job;
+  let { errorSummary } = ctx.job;
+  if (cursor?.reader === 'sitemap') {
+    return await new SitemapLoad(deps, ctx, scope, snapshotId, own).run();
   }
-
-  protected report(cursor: CatalogCursor): CatalogReport {
-    // A collection's `products_count` is a hint only (F6 step 1): its report trusts no count, and
-    // the hint stays with the collection on the snapshot.
-    return catalogReport(
-      this.collection === undefined ? this.scope : { ...this.scope, reported: null },
-      cursor,
-    );
+  // Paused after the API gave nothing and before the sitemap's first answer was saved: on to that.
+  const apiDone = cursor !== null && cursor.saved === false && typeof cursor.stop === 'string';
+  if (!apiDone) {
+    const api = new GraphqlLoad(deps, ctx, scope, snapshotId, own);
+    const outcome = await api.run();
+    const gaveNothing =
+      outcome.state === 'failed' &&
+      (outcome.reason === 'graphql-unavailable' || outcome.reason === 'format-changed');
+    if (!gaveNothing) return outcome;
+    errorSummary = api.errorsSoFar;
   }
-
-  protected override progress(cursor: CatalogCursor): JobProgress {
-    if (this.collection === undefined) return super.progress(cursor);
-    return { done: cursor.received, unit: 'products' };
-  }
-
-  private pageUrl(page: number): string {
-    const { origin, prefix } = this.scope;
-    return this.collection === undefined
-      ? productsPageUrl(origin, prefix, page)
-      : collectionProductsUrl(origin, prefix, this.collection.handle, page);
-  }
-
-  protected complete(report: CatalogReport): boolean {
-    return isComplete(report);
-  }
-
-  protected async load(): Promise<JobOutcome> {
-    if (this.ctx.job.cursor === null) {
-      // Step 0: the currency of `products.json` prices, from `/cart.js` in the same request mode.
-      const checked = await this.cartCurrency();
-      if (!('currency' in checked)) return checked;
-      this.cursor = firstCursor(checked.currency);
-    } else {
-      const cursor = readCatalogCursor(this.ctx.job.cursor);
-      if (cursor === null) return { state: 'completed_with_gaps', reason: 'older-version' };
-      const resumed = await this.restore(cursor, true);
-      if (resumed !== null) return resumed;
-    }
-    return this.readPages();
-  }
-
-  private async readPages(): Promise<JobOutcome> {
-    // A collection's hint only plans how many pages to ask for at once, never when to stop.
-    const planned = plannedPages(this.collection?.productsCountReported ?? this.scope.reported);
-    // Page 1 first, alone: it shows results fast and tells whether the list exists (F5 step 1).
-    let limit = this.cursor.nextPage === 1 ? 1 : Math.max(this.cursor.nextPage, planned);
-    let issued = this.cursor.nextPage - 1;
-    const out = new Map<number, Promise<Step>>();
-
-    while (this.cursor.stop === null) {
-      while (issued < limit && out.size < STORE_REQUESTS_MAX) {
-        issued += 1;
-        out.set(
-          issued,
-          this.ask(this.pageUrl(issued), {
-            expect: 'json',
-            accept: isProductsPage,
-          }),
-        );
-      }
-      const page = this.cursor.nextPage;
-      const step = await (out.get(page) as Promise<Step>);
-      out.delete(page);
-
-      if (step.kind === 'cancelled') return PAUSED;
-      if (step.kind === 'pause') return this.pause(step.reason, step.until);
-      if (step.kind === 'stopped-by-store') return this.stoppedByStore(`page ${page}`);
-
-      const settled: SettledPage =
-        step.kind === 'json'
-          ? { kind: 'read', page: readProductsPage(step.value) }
-          : { kind: 'failed', reason: step.kind === 'xml' ? 'unexpected-answer' : step.reason };
-      const ended = await this.settle(page, settled);
-      if (ended !== null) return ended;
-      if (this.cursor.stop === null) limit = Math.max(limit, page + 1, planned);
-    }
-    return this.outcome();
-  }
-
-  /** Settles one page and saves it with the cursor. Returns an outcome if the load ended early. */
-  private async settle(page: number, settled: SettledPage): Promise<JobOutcome | null> {
-    const firstPageFailed = page === 1 && settled.kind === 'failed';
-    const { cursor, added } = settlePage(this.cursor, this.seen, settled);
-    const next: CatalogCursor = firstPageFailed ? { ...cursor, stop: 'pages-failing' } : cursor;
-    if (settled.kind === 'failed') {
-      this.errors = addError(this.errors, settled.reason, `page ${page}`);
-    }
-    // A collection's page changing turns off collections only: the product list may still work.
-    if (next.stop === 'format-changed') {
-      turnReaderOff(this.source, this.scope.origin, 'products.format-changed');
-    }
-
-    // Nothing usable from the first page: no snapshot is made (§5.6 "failed").
-    if (
-      !this.headerSaved &&
-      added.length === 0 &&
-      next.stop !== null &&
-      next.stop !== 'last-page'
-    ) {
-      return this.fail(next, this.unavailable(next, settled));
-    }
-
-    const products =
-      settled.kind === 'read'
-        ? added.flatMap(({ index, fetchIndex }) => {
-            const product = settled.page.products[index];
-            return product === undefined
-              ? []
-              : [
-                  {
-                    record: product.record,
-                    fetchIndex,
-                    page,
-                    variantsMayBeCut: product.variantsMayBeCut,
-                  },
-                ];
-          })
-        : [];
-    const { records, rows } = await this.rowsFor(products, this.source);
-    await this.save(next, records, rows);
-    return null;
-  }
-
-  /** Why a load ended with nothing saved. */
-  private unavailable(next: CatalogCursor, settled: SettledPage): JobReason {
-    if (next.stop === 'format-changed') return 'format-changed';
-    if (this.collection === undefined) return 'catalog-unavailable';
-    // A 404 for a collection: it isn't published to the online store (F6), not a fault.
-    return settled.kind === 'failed' && settled.reason === 'not-available'
-      ? 'collection-not-published'
-      : 'collection-unavailable';
-  }
+  const next: JobContext = { ...ctx, job: { ...ctx.job, cursor: null, errorSummary } };
+  return await new SitemapLoad(deps, next, scope, snapshotId, own).run();
 }
 
 /** What the panel knows when the user starts a load (F5, P8). */
@@ -279,8 +146,10 @@ export interface CatalogStart {
   reported: number | null;
   /** A fallback's reader (F5-FB); absent for `products.json`. */
   reader?: FallbackReader;
-  /** GraphQL, viewing prefix only: the visit's country and language (§6.3). */
+  /** The visit's country and language, for the Storefront API (§6.3). */
   market?: GraphqlMarket;
+  /** A store without the Online Store (S4): the other ways in, in one job (R209). */
+  headless?: true;
 }
 
 /** What the panel knows when the user loads the collection list (F6 step 1, P8). */
@@ -346,9 +215,8 @@ export class CatalogJobs {
       reported: input.reported,
     };
     if (input.reader !== undefined) scope.reader = input.reader;
-    if (input.reader === 'storefront-graphql' && input.market !== undefined) {
-      scope.market = input.market;
-    }
+    if (input.market !== undefined) scope.market = input.market;
+    if (input.headless === true) scope.headless = true;
     const { result } = await this.engine.start(
       {
         type: 'catalog',
@@ -429,7 +297,10 @@ export class CatalogJobs {
 
   /** Loads one collection's products, in its own order (F6 step 2). */
   async startCollection(
-    input: Omit<CollectionsStart, 'reported'> & { collection: CollectionRef },
+    input: Omit<CollectionsStart, 'reported'> & {
+      collection: CollectionRef;
+      market?: GraphqlMarket;
+    },
     settings: Settings,
   ): Promise<StartResult> {
     const scope: CatalogScope = {
@@ -438,6 +309,7 @@ export class CatalogJobs {
       reported: null,
       collection: input.collection,
     };
+    if (input.market !== undefined) scope.market = input.market;
     const { result } = await this.engine.start(
       {
         type: 'collection',

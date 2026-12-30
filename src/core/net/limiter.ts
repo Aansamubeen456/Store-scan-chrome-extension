@@ -136,6 +136,8 @@ export interface LimitedRequestDeps {
   /** True for a JSON answer that is the host's "slow down" inside a 200 (GraphQL `THROTTLED`, §6.3). */
   throttled?(value: unknown): boolean;
   now(): number;
+  /** One try: a failure isn't asked about again (a headless store's Storefront API, R209). */
+  once?: boolean;
   /** Resolves false if the request was cancelled while waiting. */
   sleep(ms: number): Promise<boolean>;
   random(): number;
@@ -180,7 +182,8 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
           return { kind: 'access-ended' };
         }
         retries += 1;
-        if (retries > RETRIES_MAX) return { kind: 'failed', last: answer.kind };
+        if (retries > RETRIES_MAX || deps.once === true)
+          return { kind: 'failed', last: answer.kind };
         const delay = backoffMs(retries, deps.random);
         deps.onWait?.('retry', deps.now() + delay);
         if (!(await deps.sleep(delay))) return { kind: 'cancelled' };
@@ -188,7 +191,7 @@ export async function limitedRequest(deps: LimitedRequestDeps): Promise<Outcome>
       }
       case 'unexpected-answer':
       case 'unexpected-page':
-        if (!retriedUnexpected) {
+        if (!retriedUnexpected && deps.once !== true) {
           retriedUnexpected = true;
           continue;
         }

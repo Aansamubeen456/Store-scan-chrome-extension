@@ -6,8 +6,11 @@
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { CURSOR_VERSIONS, type JobCursor } from '../jobs/job';
 import type { GraphqlMarket } from '../shopify/graphql';
-import type { CollectionRef } from './collections';
 import type { ProductWarning, ProductsPage } from '../shopify/products';
+import { NOTHING_ASKED, type AskingCursor } from './asking';
+import { isCapped, type BeyondCursor, type BeyondReport } from './beyond';
+import type { CollectionRef } from './collections';
+import { NO_VARIANTS_READ, type VariantsCursor } from './variants';
 
 /** F5's fallbacks (F5-FB): the readers a load can use when `products.json` doesn't serve. */
 export type FallbackReader = 'storefront-graphql' | 'sitemap';
@@ -22,10 +25,16 @@ export interface CatalogScope {
   /** A fallback load's reader (F5-FB); absent for `products.json`. */
   reader?: FallbackReader;
   /**
-   * GraphQL only: the visit's country and language, named with `@inContext` when the job's prefix
-   * is the one the user is viewing (§6.3).
+   * The visit's country and language, for the Storefront API's `@inContext` (§6.3): a load through
+   * it reads that market's products; any other load only its products' variants past 250, and only
+   * when they are priced as its own.
    */
   market?: GraphqlMarket;
+  /**
+   * A store without the Online Store (S4): the Storefront API, tried once, and then the sitemap, in
+   * one job (F5-FB, R209).
+   */
+  headless?: true;
   /** A `collection` job (F6 step 2): this collection's `products.json`, in its own order. */
   collection?: CollectionRef;
 }
@@ -34,14 +43,16 @@ export interface CatalogScope {
 export type CatalogStop =
   /** A page with fewer than 250 products, or an empty one: the normal end (F5 step 2). */
   | 'last-page'
-  /** Page 100 was full: Shopify lists no more than 25,000 products this way. */
+  /** Page 100 was full: Shopify lists no more than 25,000 products this way (`beyond` goes on). */
   | 'page-cap'
   /** A page added no new ids: the store ignored `page=` (§6.4). */
   | 'ignored-paging'
   /** Two pages in a row failed: the store isn't serving its product list. */
   | 'pages-failing'
-  /** A password page, a challenge, a 430 or a 403 (S5, S6). */
+  /** A password page, a challenge or a 430 (S5, S6). */
   | 'stopped-by-store'
+  /** A plain 403: the store refuses this way in, and another may still work (§5.4). */
+  | 'refused'
   /** Records listed but none usable: Shopify's format changed (§6.7, D41). */
   | 'format-changed'
   /** GraphQL: one product alone was over the complexity limit, so the cursor can't pass it (§6.3). */
@@ -63,7 +74,7 @@ export interface FailedPage {
 }
 
 /** The catalog job's cursor (§5.3): everything needed to carry on, and the report so far. */
-export interface CatalogCursor extends JobCursor {
+export interface CatalogCursor extends JobCursor, AskingCursor, VariantsCursor {
   v: number;
   /** From `/cart.js` in the same request mode, or null: "Currency not confirmed" (F5 step 0). */
   currency: string | null;
@@ -74,10 +85,10 @@ export interface CatalogCursor extends JobCursor {
   /** Products met again on a later page (pages shift while a store changes, F5 step 4). */
   duplicates: number;
   failedPages: FailedPage[];
-  /** Products listed with exactly 250 variants (F5 step 2b). */
-  variantsMayBeCut: string[];
   warnings: Partial<Record<ProductWarning, number>>;
   stop: CatalogStop | null;
+  /** Past a full page 100: the products beyond 25,000 (F5-FB); null before that. */
+  beyond: BeyondCursor | null;
 }
 
 export function firstCursor(currency: string | null): CatalogCursor {
@@ -88,9 +99,11 @@ export function firstCursor(currency: string | null): CatalogCursor {
     received: 0,
     duplicates: 0,
     failedPages: [],
-    variantsMayBeCut: [],
     warnings: {},
     stop: null,
+    beyond: null,
+    ...NO_VARIANTS_READ,
+    ...NOTHING_ASKED,
   };
 }
 
@@ -101,6 +114,7 @@ export function readCatalogCursor(value: JobCursor | null): CatalogCursor | null
   if (
     typeof cursor.nextPage !== 'number' ||
     typeof cursor.received !== 'number' ||
+    typeof cursor.requests !== 'number' ||
     !Array.isArray(cursor.failedPages) ||
     !Array.isArray(cursor.variantsMayBeCut)
   ) {
@@ -225,12 +239,16 @@ export interface CatalogReport {
   otherCurrency?: number;
   /** GraphQL: products with more variants than could be read (F5-FB). */
   variantsUnread?: string[];
+  /** Products whose variants past 250 were read through the Storefront API and added (F5 step 2b). */
+  variantsRead?: number;
+  /** What was read past the first 25,000 products (F5-FB). */
+  beyond?: BeyondReport;
   /** Sitemap: the products it listed (F5-FB (b)). */
   listed?: number;
 }
 
 export function catalogReport(scope: CatalogScope, cursor: CatalogCursor): CatalogReport {
-  return {
+  const report: CatalogReport = {
     reported: scope.reported,
     received: cursor.received,
     pagesRead: cursor.nextPage - 1 - cursor.failedPages.length,
@@ -245,12 +263,19 @@ export function catalogReport(scope: CatalogScope, cursor: CatalogCursor): Catal
       scope.reported !== null &&
       scope.reported > 0,
   };
+  if (cursor.variantsRead > 0) report.variantsRead = cursor.variantsRead;
+  if (cursor.beyond !== null) report.beyond = cursor.beyond.report;
+  return report;
 }
+
+/** Past 25,000 products, the sitemap says what there is: all of it was loaded (F5-FB). */
+const nothingBeyond = (beyond: BeyondReport | undefined): boolean =>
+  beyond !== undefined && beyond.done && beyond.missing === 0 && beyond.failedFiles === 0;
 
 /** Whether a finished load is complete: read to its last page with nothing missing (§5.6). */
 export function isComplete(report: CatalogReport): boolean {
   return (
-    report.stop === 'last-page' &&
+    (report.stop === 'last-page' || (report.stop === 'page-cap' && nothingBeyond(report.beyond))) &&
     report.failedPages.length === 0 &&
     report.variantsMayBeCut.length === 0 &&
     !report.emptyButReported &&
@@ -263,8 +288,13 @@ export function isComplete(report: CatalogReport): boolean {
 
 /**
  * A complete load whose count isn't the store's own (SRS F5-FB, R260): the panel says why, so
- * "229 of 331" beside "Complete" doesn't read as a contradiction.
+ * "229 of 331" beside "Complete" doesn't read as a contradiction. A count of 25,001 says no number.
  */
 export function countDiffers(report: CatalogReport): boolean {
-  return isComplete(report) && report.reported !== null && report.reported !== report.received;
+  return (
+    isComplete(report) &&
+    report.reported !== null &&
+    !isCapped(report.reported) &&
+    report.reported !== report.received
+  );
 }

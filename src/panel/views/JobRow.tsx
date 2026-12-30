@@ -10,7 +10,8 @@ import {
   savedFilesOf,
   type ImportAsk,
 } from '../../app/export';
-import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
+import { askOf, type FallbackAsk } from '../../core/catalog/asking';
+import { laterStep } from '../../core/catalog/later';
 import type { FallbackReader } from '../../core/catalog/load';
 import type { JobWait } from '../../app/job-waits';
 import { isImageJob, readImageCursor, readImageScope } from '../../core/images/job';
@@ -72,6 +73,17 @@ function askText(ask: FallbackAsk): string {
       return STRINGS.catalog.ask.collections(ask.requests ?? 0, ask.collections ?? 0, minutes);
     case 'enrichment':
       return STRINGS.catalog.ask.enrichment(ask.requests ?? 0, minutes);
+    case 'variants':
+      return STRINGS.catalog.ask.variants(ask.requests ?? 0, ask.products ?? 0, minutes);
+    case 'beyond-list':
+      return STRINGS.catalog.ask.beyondList(ask.requests ?? 0);
+    case 'beyond':
+      return STRINGS.catalog.ask.beyond(
+        ask.requests ?? 0,
+        ask.products ?? null,
+        ask.collections ?? null,
+        minutes,
+      );
   }
 }
 
@@ -243,6 +255,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   const reason = reasonOf(job);
   const resumeAt = job.state === 'paused' ? pausable.resumeTime(job.id) : null;
   const wait = job.state === 'running' ? tools.engine.waitOf(job.id) : null;
+  const step = job.state === 'running' ? laterStep(job) : null;
   const waiting = job.state === 'paused' || job.state === 'queued';
   const live = waiting || job.state === 'running';
   const held = waiting && !newer && !canAsk && ASKS_STORE.has(job.type);
@@ -263,6 +276,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
       </p>
       {live ? <Bar done={job.progress.done} total={job.progress.total} /> : null}
       {reason ? <p className="panel__muted">{reason}</p> : null}
+      {step === null ? null : <p className="panel__muted">{STRINGS.catalog.step[step]}</p>}
       {wait === null ? null : <p className="panel__muted">{waitText(wait)}</p>}
       {savedFilesOf(job).map((name) => (
         <p key={name} className="panel__muted">

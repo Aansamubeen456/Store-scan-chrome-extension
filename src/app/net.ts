@@ -123,6 +123,8 @@ export interface StoreRequestOptions {
   accept?(value: unknown): boolean;
   /** GraphQL's `THROTTLED` inside a 200: treated like a 429 (§6.3). */
   throttled?(value: unknown): boolean;
+  /** One try, whatever goes wrong (R209). */
+  once?: boolean;
   onWait?(reason: 'limited' | 'retry', until: number): void;
   /** A job's requests: whether the click's access to the store has ended (§12.3). */
   accessEnded?(): boolean;
@@ -164,6 +166,7 @@ export async function storeRequest(url: string, options: StoreRequestOptions): P
     },
     accept: options.accept,
     throttled: options.throttled,
+    once: options.once,
     onWait: options.onWait,
     now: Date.now,
     sleep: (ms) => sleep(ms, signal),

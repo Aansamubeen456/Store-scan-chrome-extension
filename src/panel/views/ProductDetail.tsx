@@ -94,6 +94,9 @@ function Variants({ saved, currency }: { saved: SavedProduct; currency: string |
     <>
       <h4 className="browse__subheading">{D.variants}</h4>
       {row.variantsMayBeCut ? <p>{D.variantsCut}</p> : null}
+      {row.moreVariants !== undefined ? (
+        <p className="panel__muted">{D.moreVariants(row.moreVariants.added)}</p>
+      ) : null}
       {row.enriched !== undefined ? (
         <p className="panel__muted">
           {D.enriched(timeOf(row.enriched.at), row.enriched.fields.length > 0)}
@@ -147,6 +150,8 @@ export function ProductDetail({
 }) {
   const { db } = tools;
   const { id: snapshotId, origin, currency } = snapshot;
+  // The load may still be adding this product's variants past 250 (F5 step 2b).
+  const cut = snapshot.report.variantsMayBeCut.includes(productId);
   const [saved, setSaved] = useState<SavedProduct | null | 'reading' | 'failed'>('reading');
   /** Null until the user says so: then the setting decides (F14). */
   const [chosen, setFormatted] = useState<boolean | null>(null);
@@ -172,7 +177,7 @@ export function ProductDetail({
     return () => {
       current = false;
     };
-  }, [db, snapshotId, productId]);
+  }, [db, snapshotId, productId, cut]);
 
   // The view replaces the list: focus moves to its first control, not back to the page's top.
   useEffect(() => back.current?.focus(), []);

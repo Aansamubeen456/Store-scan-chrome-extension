@@ -170,6 +170,22 @@ describe('the analysis CSV (SRS F8 format 2)', () => {
     expect(sourceOf([])).toBe('products.json');
   });
 
+  it('[F8] [F5] [P8] names the Storefront API too when variants past 250 came from there', () => {
+    const sourceOf = (added: number, fields: string[] = []) => {
+      const text = analysis();
+      const all = {
+        ...facts,
+        moreVariants: { source: 'storefront-graphql' as const, at: AT, added },
+        enriched: { source: 'product.js' as const, at: AT, fields },
+      };
+      return readBack(text.head() + text.product(shirt, all))[0]?.['Source'];
+    };
+    expect(sourceOf(350)).toBe('products.json + storefront-graphql');
+    expect(sourceOf(350, ['barcode'])).toBe('products.json + storefront-graphql + product.js');
+    // Asked, and there was nothing past 250: every value is the list's.
+    expect(sourceOf(0)).toBe('products.json');
+  });
+
   it('[F8] counts text that can’t be written as it is, or can’t be seen, by product (§8.7)', () => {
     expect(brokenCharacters('a\uD800b\uDC00')).toBe(2);
     expect(brokenCharacters('fine 😀')).toBe(0);
@@ -230,6 +246,7 @@ describe('the JSON export (SRS F8 format 3)', () => {
       text.product(odd, {
         ...facts,
         variantsMayBeCut: true,
+        moreVariants: { source: 'storefront-graphql', at: AT, added: 3 },
         enriched: { source: 'product.js', at: AT, fields: ['barcode'] },
       }) +
       text.tail();
@@ -249,6 +266,7 @@ describe('the JSON export (SRS F8 format 3)', () => {
         source: 'products.json',
         fetchedAt: at,
         variantsMayBeCut: true,
+        moreVariants: { source: 'storefront-graphql', at, added: 3 },
         enriched: { source: 'product.js', at, fields: ['barcode'] },
       },
     ]);
@@ -482,6 +500,10 @@ None.
       );
     expect(reported(1_204)).toContain(
       'Products the store reports in all (its own count, a hint only): 1204\n',
+    );
+    // Shopify's own count stops there: the number itself would be wrong (R203).
+    expect(reported(25_001)).toContain(
+      'Products the store reports in all (its own count, a hint only): more than 25,000',
     );
     expect(reported(null)).not.toContain('Products the store reports');
   });

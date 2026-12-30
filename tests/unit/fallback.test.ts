@@ -2,17 +2,14 @@
 // names, the fallback cost rule's estimate, what each answer adds, and the report. Every value here
 // is made up.
 import { describe, expect, it } from 'vitest';
+import { approved, askFor, askOf, mustAsk } from '../../src/core/catalog/asking';
 import {
-  askFor,
-  askOf,
-  approved,
   fallbackReport,
   firstGraphqlCursor,
   firstSitemapCursor,
   graphqlMarket,
   graphqlPagesLeft,
   languageCode,
-  mustAsk,
   readFallbackCursor,
   settleGraphqlPage,
   settleItem,

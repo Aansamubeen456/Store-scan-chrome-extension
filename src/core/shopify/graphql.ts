@@ -71,8 +71,12 @@ export function productsQueryBody(
   });
 }
 
-/** One product's further variants, after the cursor its products query left (F5-FB). */
-export function variantsQueryBody(productId: string, after: string, market: GraphqlMarket): string {
+/** One product's variants after `after`: where its products query left off, or null: from the first. */
+export function variantsQueryBody(
+  productId: string,
+  after: string | null,
+  market: GraphqlMarket,
+): string {
   return JSON.stringify({
     query: VARIANTS_QUERY,
     variables: {

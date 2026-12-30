@@ -1,4 +1,5 @@
 // Every UI string in one English catalogue, so translation is possible later (SRS B8).
+import { COUNT_CAP } from './limits';
 
 const number = (n: number): string => n.toLocaleString();
 const requests = (n: number): string => (n === 1 ? '1 request' : `${number(n)} requests`);
@@ -732,7 +733,7 @@ export const STRINGS = {
     about: 'About this load',
     requestMode: 'Loaded as a public visitor: no cookies, no sign-in.',
     overCap:
-      'The store reports more products than Shopify lists this way (25,000). Loading stops at 25,000; the other ways to list the rest come in a later build.',
+      'The store has more than 25,000 products, the most Shopify lists in one place. After those, the load goes on by itself: it looks up what is missing in the store’s sitemap and collections, and asks you first when that takes many requests.',
     readerOff:
       'Shopify’s answer for the product list changed — loading products is off for now. Close and reopen the panel to try again.',
     queued: 'Waiting for another scan to finish first.',
@@ -742,7 +743,9 @@ export const STRINGS = {
     count: (received: number, reported: number | null): string =>
       reported === null
         ? `${received.toLocaleString()} products loaded.`
-        : `${received.toLocaleString()} of ${reported.toLocaleString()} products loaded (the count is the store’s own).`,
+        : reported === COUNT_CAP
+          ? `${received.toLocaleString()} products loaded (the store’s own count only says “more than 25,000”).`
+          : `${received.toLocaleString()} of ${reported.toLocaleString()} products loaded (the count is the store’s own).`,
     complete: 'Complete: every page was read.',
     incomplete: 'Incomplete — see below.',
     inProgress: 'Not finished yet.',
@@ -799,12 +802,45 @@ export const STRINGS = {
       'pages-failing': 'The store stopped serving its product list; loading stopped.',
       'stopped-by-store':
         'The store stopped the load (a password page or bot protection). What was loaded is kept.',
+      refused:
+        'The store refused to send more of its products this way (error 403). What was loaded is kept.',
       'format-changed': 'Shopify’s answer for the product list changed; loading stopped.',
       'product-too-large':
         'One product was too large for Shopify’s Storefront API to send; loading stopped there.',
     },
+    /** Products past 25,000 (F5-FB). */
+    beyond: {
+      limit: 'Shopify lists at most 25,000 products in one place.',
+      read: (fromCollections: number, fromProducts: number): string => {
+        const ways = [
+          ...(fromCollections > 0
+            ? [`${fromCollections.toLocaleString()} from the store’s collections`]
+            : []),
+          ...(fromProducts > 0
+            ? [`${fromProducts.toLocaleString()} one by one from its sitemap`]
+            : []),
+        ];
+        return `Read after those: ${ways.join(', ')}. They come last in store order.`;
+      },
+      all: 'Every product the store’s sitemap lists is loaded.',
+      missing: (n: number, named: readonly string[]): string => {
+        const more = n - named.length;
+        const list = `${named.join(', ')}${more > 0 ? ` and ${more.toLocaleString()} more` : ''}`;
+        return `${n.toLocaleString()} ${n === 1 ? 'product' : 'products'} in the store’s sitemap ${n === 1 ? 'isn’t' : 'aren’t'} loaded: ${list}.`;
+      },
+      unknown:
+        'The store’s sitemap couldn’t be read, so Store Scan can’t say how many products are missing.',
+      collectionsUnread: (n: number): string =>
+        n === 1
+          ? '1 collection’s products couldn’t all be read.'
+          : `${n.toLocaleString()} collections’ products couldn’t all be read.`,
+    },
     duplicates: (n: number): string =>
       `${n.toLocaleString()} products appeared twice because the store changed during the load; each is kept once.`,
+    variantsRead: (n: number): string =>
+      n === 1
+        ? '1 product has more than 250 variants, the most Shopify lists: the rest were read through its Storefront API.'
+        : `${n.toLocaleString()} products have more than 250 variants, the most Shopify lists: the rest were read through its Storefront API.`,
     variantsCut: (n: number): string =>
       n === 1
         ? '1 product lists exactly 250 variants; Shopify may have cut the rest.'
@@ -839,6 +875,7 @@ export const STRINGS = {
       stop: {
         'products-failing': 'Stopped early: the store stopped answering for its products.',
         'stopped-by-store': 'Stopped early: the store stopped answering.',
+        refused: 'Stopped early: the store refused the request (error 403).',
       },
       unfinished: (left: number): string =>
         `${left.toLocaleString()} chosen ${left === 1 ? 'product' : 'products'} not read yet.`,
@@ -874,6 +911,14 @@ export const STRINGS = {
           : `Each asks you first before it makes more than ${requests(limit)}.`,
       readerOff: 'Shopify’s answer changed for this way — it’s off until the panel reopens.',
     },
+    /** A store without Shopify's online store pages (S4): one button for both ways. */
+    headless: {
+      how: 'Shopify’s product list isn’t available on this site. Store Scan asks Shopify’s Storefront API here once and, if that gives nothing, the site’s sitemap. Not every store like this answers.',
+      askRule: (limit: number): string =>
+        limit === 0
+          ? 'It asks you first, once it knows how many requests it takes.'
+          : `It asks you first before it makes more than ${requests(limit)}.`,
+    },
     ask: {
       pages: (
         requests: number | null,
@@ -905,7 +950,34 @@ export const STRINGS = {
         `Reading which products each collection holds needs about ${requests.toLocaleString()} more requests for ${collections.toLocaleString()} collections — one for every 250 products in each, as the store counts them${
           minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`
         }.`,
+      variants: (requests: number, products: number, minutes: number | null): string =>
+        `${products.toLocaleString()} ${products === 1 ? 'product lists' : 'products list'} exactly 250 variants, the most Shopify lists, and may have more. Reading those through Shopify’s Storefront API needs at least ${requests.toLocaleString()} more requests${
+          minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`
+        }. Without them the products stay as listed.`,
+      beyondList: (requests: number): string =>
+        `Shopify lists at most 25,000 products in one place. Finding out which ones are missing needs up to ${requests.toLocaleString()} more requests, for the store’s sitemap and its collection list. Store Scan asks you again if reading them takes many more.`,
+      beyond: (
+        requests: number,
+        products: number | null,
+        collections: number | null,
+        minutes: number | null,
+      ): string => {
+        const time =
+          minutes === null ? '' : `, about ${minutes.toLocaleString()} min at the pace so far`;
+        const missing =
+          products === null
+            ? 'There may be more products than the first 25,000.'
+            : `${products.toLocaleString()} ${products === 1 ? 'product' : 'products'} past the first 25,000 ${products === 1 ? 'is' : 'are'} still missing.`;
+        return collections === null
+          ? `${missing} Reading them needs ${requests.toLocaleString()} more requests, one for each${time}.`
+          : `${missing} Looking through the store’s ${collections.toLocaleString()} collections needs up to about ${requests.toLocaleString()} more requests${time}. Products that are in none of them are asked for one by one after that${products === null ? ' where possible' : ', and Store Scan asks you again if there are many'}.`;
+      },
       continue: 'Continue',
+    },
+    /** What a load does after its list, while it goes on (F5-FB). */
+    step: {
+      beyond: 'Reading the products past the first 25,000.',
+      variants: 'Reading the variants past 250 that Shopify’s list leaves out.',
     },
   },
   collections: {
@@ -934,6 +1006,7 @@ export const STRINGS = {
       'pages-failing': 'The store stopped serving its collection list; loading stopped.',
       'stopped-by-store':
         'The store stopped the load (a password page or bot protection). What was loaded is kept.',
+      refused: 'The store refused to send more of its list (error 403). What was loaded is kept.',
       'format-changed': 'Shopify’s answer for the collection list changed; loading stopped.',
       'product-too-large': '',
     },
@@ -979,6 +1052,7 @@ export const STRINGS = {
     membershipStop: {
       'stopped-by-store':
         'The store stopped the run (a password page or bot protection). What was read is kept.',
+      refused: 'The store refused to go on (error 403). What was read is kept.',
       'format-changed': 'Shopify’s answer for a collection’s products changed; the run stopped.',
       'pages-failing': 'The store stopped serving its collections’ products; the run stopped.',
     },
@@ -1204,6 +1278,10 @@ export const STRINGS = {
       no: 'No',
       notGiven: 'Not given',
       variantsCut: 'Listed with exactly 250 variants: Shopify may have cut the rest.',
+      moreVariants: (added: number): string =>
+        added === 0
+          ? 'It has exactly 250 variants: Shopify’s Storefront API lists no more.'
+          : `Shopify’s list stops at 250 variants: the last ${number(added)} here were read through its Storefront API.`,
       enriched: (day: string, filled: boolean): string =>
         filled
           ? `Barcodes, weights and stock tracking filled from the product’s own data on ${day}, where the list had none.`
@@ -1422,6 +1500,7 @@ export const STRINGS = {
       collection: 'Collection',
       storeCount: 'Products the store reports for it (a hint only)',
       storeCountAll: 'Products the store reports in all (its own count, a hint only)',
+      storeCountCapped: 'more than 25,000',
       store: 'Store',
       shopDomain: 'myshopify.com address',
       shopDomainUnknown: 'not known',
@@ -2278,6 +2357,7 @@ export const STRINGS = {
       'folder-unavailable':
         'Store Scan can’t save to the folder you chose. Check that it is still there, then Resume.',
       'stopped-by-store': 'The store stopped it (a password page or bot protection).',
+      refused: 'The store refused it (error 403).',
       'not-resumed-in-time': 'Not resumed in time.',
       'older-version': 'Made by an older Store Scan.',
       'data-deleted': 'Its data was deleted.',
@@ -2285,6 +2365,8 @@ export const STRINGS = {
       'needs-approval': 'Waiting for your OK before it makes more requests.',
       'graphql-unavailable': 'Shopify’s Storefront API gave no product list for this store.',
       'sitemap-unavailable': 'The store’s sitemap couldn’t be read.',
+      'headless-unavailable':
+        'Neither Shopify’s Storefront API nor the store’s sitemap gave its products’ details.',
       'collections-unavailable': 'The store’s collection list couldn’t be read.',
       'collection-unavailable': 'This collection’s product list couldn’t be read.',
       'collection-not-published':

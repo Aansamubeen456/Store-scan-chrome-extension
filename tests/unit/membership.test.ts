@@ -2,7 +2,7 @@
 // products are made up.
 import { describe, expect, it } from 'vitest';
 import { firstListCursor } from '../../src/core/catalog/collections';
-import { askOf } from '../../src/core/catalog/fallback';
+import { askOf } from '../../src/core/catalog/asking';
 import {
   approvedMembers,
   firstMembershipCursor,

@@ -3,6 +3,7 @@
 // text goes in through `forReport`, one value per line, so a title can't fake a line (§8.6).
 import { EXPORT_NAMED_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
+import { isCapped } from '../catalog/beyond';
 import { catalogLines, enrichmentLines, listLines, membershipLines } from '../catalog/lines';
 import type { ExportCounts, ExportFormat } from './build';
 import {
@@ -203,7 +204,8 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
     }
   } else if (source.report.reported !== null) {
     // What the load is measured against (P2): of a filtered or selected export too.
-    facts.push([R.storeCountAll, String(source.report.reported)]);
+    const { reported } = source.report;
+    facts.push([R.storeCountAll, isCapped(reported) ? R.storeCountCapped : String(reported)]);
   }
   facts.push(
     [R.store, source.origin],

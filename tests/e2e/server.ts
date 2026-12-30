@@ -338,7 +338,17 @@ function answerCatalog(
  */
 export const HIDDEN_COUNT = 60;
 
+const GRAPHQL_PATH = `/api/${STOREFRONT_API_VERSION}/graphql.json`;
+
 const SITEMAP_NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+
+/** Stores whose products are only reached the other ways in (F5-FB), as `answerHidden` answers. */
+const hiddenStores = (): readonly string[] => [
+  STORES.hidden,
+  STORES.refusing,
+  STORES.headless,
+  STORES.named,
+];
 
 function hiddenProduct(n: number) {
   return {
@@ -367,15 +377,30 @@ function hiddenProduct(n: number) {
   };
 }
 
-/** The hidden store's catalog, by path; `body` is a POST's JSON. */
-function answerHidden(path: string, port: number, body: string, response: ServerResponse): void {
-  const origin = `http://${STORES.hidden}:${port}`;
+/** A hidden store's catalog, by path; `body` is a POST's JSON. */
+function answerHidden(
+  host: string,
+  path: string,
+  port: number,
+  body: string,
+  response: ServerResponse,
+): void {
+  const origin = `http://${host}:${port}`;
+  const headless = host === STORES.headless || host === STORES.named;
+  if (path === '/products.json' && host === STORES.refusing) {
+    return send(response, 'text/plain', 'Forbidden', 403);
+  }
+  // Hydrogen has no product list, and answers a product's `.js` only where the store added it.
+  const absent = path === '/products.json' || path.endsWith('.js') || path.startsWith('/api/');
+  if (absent && (host === STORES.named || (headless && !path.startsWith('/api/')))) {
+    return send(response, 'text/html', '<h1>Not found</h1>', 404);
+  }
   switch (path) {
     case '/cart.js':
       return send(response, 'text/javascript; charset=utf-8', JSON.stringify({ currency: 'PKR' }));
     case '/products.json':
       return send(response, 'application/json; charset=utf-8', JSON.stringify({ products: [] }));
-    case `/api/${STOREFRONT_API_VERSION}/graphql.json`: {
+    case GRAPHQL_PATH: {
       const variables = (JSON.parse(body) as { variables: { first: number; after: string | null } })
         .variables;
       const from = variables.after === null ? 0 : Number(variables.after);
@@ -449,7 +474,13 @@ export const STORES = {
   online: 'shop.test',
   /** Reports products, lists none in `products.json` (R204). */
   hidden: 'hidden.test',
+  /** Refuses its `products.json` with a plain 403; the other ways in answer (F5-FB). */
+  refusing: 'refusing.test',
   hydrogen: 'hydrogen.test',
+  /** A Hydrogen store whose own address answers the Storefront API. */
+  headless: 'headless.test',
+  /** A Hydrogen store whose sitemap names its products, and nothing gives their details. */
+  named: 'named.test',
   password: 'password.test',
   locked: 'locked.test',
   /** Closed, yet `/meta.json` still answers with the store's details (store matrix row 6). */
@@ -465,6 +496,32 @@ export const STORES = {
 /** The addresses the panel asks for to look for apps on a store's other pages (F4). */
 export const isAppPage = (path: string): boolean =>
   path === '/' || /^\/(?:products|collections)\/[^/.]+$/.test(path);
+
+/** A variant as `products.json` writes it: what a Storefront API answer is made of. */
+export type FixtureVariant = Pick<
+  (typeof FIXTURE_PRODUCTS)[number]['variants'][number],
+  'id' | 'title' | 'price' | 'option1'
+>;
+
+/** One page of a product's variants (F5 step 2b), in the store's own currency. */
+function variantsPage(variants: readonly FixtureVariant[], body: string): string {
+  const { first, after } = (
+    JSON.parse(body) as { variables: { first: number; after: string | null } }
+  ).variables;
+  const from = Number(after ?? 0);
+  const nodes = variants.slice(from, from + first).map((variant) => ({
+    id: `gid://shopify/ProductVariant/${variant.id}`,
+    title: variant.title,
+    price: { amount: variant.price.replace(/0$/, ''), currencyCode: FIXTURE_META.currency },
+    compareAtPrice: null,
+    selectedOptions: [{ name: 'Size', value: variant.option1 }],
+  }));
+  const pageInfo = {
+    hasNextPage: from + first < variants.length,
+    endCursor: String(from + first),
+  };
+  return JSON.stringify({ data: { product: { variants: { pageInfo, nodes } } } });
+}
 
 export interface SeenRequest {
   host: string;
@@ -489,6 +546,11 @@ export interface PageServer {
   moveElsewhere(address: string | null): void;
   /** What the online store's product list holds from now on; null puts `FIXTURE_PRODUCTS` back. */
   listProducts(products: readonly unknown[] | null): void;
+  /**
+   * What the online store's Storefront API answers for one product's variants, from now on: all of
+   * them, as `products.json` would write each; null: the store has no such API.
+   */
+  listVariants(variants: readonly FixtureVariant[] | null): void;
   /** The online store's collections from now on; null puts `FIXTURE_COLLECTIONS` back. */
   listCollections(collections: readonly FixtureCollection[] | null): void;
   /** Rewrites the online store's pages and its `/meta.json` from now on; null stops that. */
@@ -531,19 +593,22 @@ function answerMeta(
       });
     }
     case STORES.hidden:
+    case STORES.refusing:
       return send(
         response,
         'application/json; charset=utf-8',
         JSON.stringify({
           ...FIXTURE_META,
-          domain: STORES.hidden,
-          url: `https://${STORES.hidden}`,
+          domain: host,
+          url: `https://${host}`,
           published_products_count: HIDDEN_COUNT,
         }),
         200,
         { 'powered-by': 'Shopify' },
       );
     case STORES.hydrogen:
+    case STORES.headless:
+    case STORES.named:
       return send(response, 'text/html', '<h1>Not found</h1>', 404, {
         'powered-by': 'Shopify, Oxygen, Hydrogen',
       });
@@ -582,6 +647,7 @@ export async function startPageServer(): Promise<PageServer> {
   let elsewhere: string | null = null;
   let listed: readonly unknown[] = FIXTURE_PRODUCTS;
   let collections: readonly FixtureCollection[] = FIXTURE_COLLECTIONS;
+  let variants: readonly FixtureVariant[] | null = null;
   let shows: ListingShows = 'data';
   let change: ((text: string) => string) | null = null;
   const changed = (text: string): string => change?.(text) ?? text;
@@ -630,7 +696,8 @@ export async function startPageServer(): Promise<PageServer> {
       seen.push({ host, path, cookie, referer });
       if (answerGallery(path, referer, response)) return;
     }
-    const hidden = host === STORES.hidden && path !== '/meta.json' && !path.endsWith('.html');
+    const hidden =
+      hiddenStores().includes(host) && path !== '/meta.json' && !path.endsWith('.html');
     const appPage = host === STORES.apps && isAppPage(path);
     if (
       path === '/meta.json' ||
@@ -645,7 +712,16 @@ export async function startPageServer(): Promise<PageServer> {
     if (hidden && path !== '/') {
       let body = '';
       request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
-      request.on('end', () => answerHidden(path, port, body, response));
+      request.on('end', () => answerHidden(host, path, port, body, response));
+      return;
+    }
+    const all = variants;
+    if (host === STORES.online && all !== null && path === GRAPHQL_PATH) {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      request.on('end', () =>
+        send(response, 'application/json; charset=utf-8', variantsPage(all, body)),
+      );
       return;
     }
     const limited = limits.get(`${host}${path}`);
@@ -723,6 +799,9 @@ export async function startPageServer(): Promise<PageServer> {
     },
     listProducts: (products) => {
       listed = products ?? FIXTURE_PRODUCTS;
+    },
+    listVariants: (now) => {
+      variants = now;
     },
     showListing: (now) => {
       shows = now;

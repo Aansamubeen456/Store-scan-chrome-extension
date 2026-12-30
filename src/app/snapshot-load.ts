@@ -1,7 +1,7 @@
 // What every catalog load shares (SRS F5, F5-FB; docs/DESIGN.md §5.1 V242, §5.3, §5.6, §7.2, §12.3): one answer
 // as a load sees it, pausing itself, `/cart.js` for the currency, and saving each settled piece with
-// the cursor in one checkpoint. `app/catalog.ts` reads `products.json` pages; `app/catalog-fallback.ts`
-// reads Storefront GraphQL or the sitemap's products.
+// the cursor in one checkpoint. `app/pages-load.ts` reads `products.json` pages; `app/catalog-fallback.ts`
+// reads Storefront GraphQL or the sitemap's products; `app/asking-load.ts` is what they do beyond that.
 import type { CatalogReport, CatalogScope, CatalogStop, PageFailure } from '../core/catalog/load';
 import { recordHash, type ProductRecord, type ProductSource } from '../core/catalog/record';
 import {
@@ -22,7 +22,7 @@ import {
   snapshotProductIds,
   writeCatalogPage,
   type CatalogPageWrite,
-  type SitemapItemRow,
+  type JobItemRow,
 } from '../db/catalog';
 import type { StoreScanDb } from '../db/open';
 import type {
@@ -79,8 +79,16 @@ export type Step =
   | { kind: 'xml'; text: string }
   | { kind: 'pause'; reason: JobReason; until: number | null }
   | { kind: 'stopped-by-store' }
+  /** A plain 403: this address is refused, and asked no more; another way in may work (§5.4). */
+  | { kind: 'refused' }
   | { kind: 'failed'; reason: PageFailure }
   | { kind: 'cancelled' };
+
+/** Why a step that isn't the answer hoped for gave nothing, for a report. */
+export function failureOf(step: Step): PageFailure {
+  if (step.kind === 'failed') return step.reason;
+  return step.kind === 'refused' ? 'not-available' : 'unexpected-answer';
+}
 
 export function stepOf(outcome: Outcome, now: number): Step {
   switch (outcome.kind) {
@@ -105,8 +113,9 @@ export function stepOf(outcome: Outcome, now: number): Step {
     case 'password':
     case 'challenge':
     case 'blocked':
-    case 'refused':
       return { kind: 'stopped-by-store' };
+    case 'refused':
+      return { kind: 'refused' };
     case 'failed':
       return { kind: 'failed', reason: outcome.last };
     case 'server-error':
@@ -135,6 +144,8 @@ export interface AskOptions {
   accept(value: unknown): boolean;
   jsonBody?: string;
   throttled?(value: unknown): boolean;
+  /** One try, whatever goes wrong (R209). */
+  once?: boolean;
 }
 
 /** What every load's cursor holds. */
@@ -152,6 +163,14 @@ export interface ProductToSave {
   variantsMayBeCut?: boolean;
 }
 
+/** What a checkpoint writes beside its new products. */
+export interface AlsoSaved {
+  /** The job's items with their result: a sitemap's products, a load's missing ones. */
+  items?: JobItemRow[];
+  /** Records a row no longer points at: gone when no other row does (V41). */
+  replaced?: string[];
+}
+
 /** One load of one snapshot: the piece every reader's load builds on. */
 export abstract class SnapshotLoad<C extends LoadCursor> {
   protected readonly now: () => number;
@@ -161,6 +180,8 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
   protected headerSaved = false;
   protected startedAt: number;
   protected errors: ErrorSummary;
+  /** This run's answers and how long they took: the pace a question's time is told by (V244). */
+  protected readonly answered = { requests: 0, ms: 0 };
 
   constructor(
     protected readonly deps: CatalogDeps,
@@ -195,9 +216,15 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
     }
   }
 
+  /** For a job that goes on with another way in: what failed so far (R209). */
+  get errorsSoFar(): ErrorSummary {
+    return this.errors;
+  }
+
   protected accessEnded = (): boolean => this.deps.access.hasEnded(this.scope.origin);
 
   protected async ask(url: string, options: AskOptions): Promise<Step> {
+    const started = this.now();
     const outcome = await this.ctx.watch((onWait) =>
       this.request(url, {
         expect: options.expect,
@@ -207,8 +234,11 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
         onWait,
         ...(options.jsonBody === undefined ? {} : { jsonBody: options.jsonBody }),
         ...(options.throttled === undefined ? {} : { throttled: options.throttled }),
+        ...(options.once === true ? { once: true } : {}),
       }),
     );
+    this.answered.requests += 1;
+    this.answered.ms += Math.max(0, this.now() - started);
     return stepOf(outcome, this.now());
   }
 
@@ -238,6 +268,8 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
         return PAUSED;
       case 'stopped-by-store':
         return { state: 'failed', reason: 'stopped-by-store' };
+      // A refused cart says nothing about the products (§5.4): they load, "Currency not confirmed".
+      case 'refused':
       case 'xml':
       case 'failed':
         return { currency: null };
@@ -297,7 +329,7 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
     next: C,
     records: ProductRecordRow[] = [],
     rows: SnapshotProductRow[] = [],
-    items: SitemapItemRow[] = [],
+    { items = [], replaced = [] }: AlsoSaved = {},
   ): Promise<void> {
     const withHeader = this.headerSaved || records.length > 0 || next.stop !== null;
     const update = this.update(next, withHeader);
@@ -317,6 +349,7 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
       headerSaved: this.headerSaved,
       records,
       rows,
+      replaced,
       store: this.ctx.job.settings.keepHistory
         ? { storeKey: this.ctx.job.storeKey, origin: this.scope.origin, at: this.now() }
         : null,
@@ -392,13 +425,22 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
     return progress;
   }
 
-  /** S5 or S6 mid-load: stop at once and keep what was saved, marked incomplete (§5.6). */
-  protected async stoppedByStore(where: string): Promise<JobOutcome> {
-    const next: C = { ...this.cursor, stop: 'stopped-by-store' };
-    this.errors = addError(this.errors, 'stopped-by-store', where);
-    if (!this.headerSaved) return this.fail(next, 'stopped-by-store');
+  /**
+   * S5, S6 or a refusal mid-load: stop at once and keep what was saved, marked incomplete (§5.6). Once
+   * the list itself was read, only what would have followed is left out.
+   */
+  protected async stopped(why: 'stopped-by-store' | 'refused', where: string): Promise<JobOutcome> {
+    this.errors = addError(this.errors, why, where);
+    const next: C =
+      this.cursor.stop === null ? { ...this.cursor, stop: why } : this.leftOff(this.cursor);
+    if (!this.headerSaved) return this.fail(next, why);
     await this.save(next);
-    return { state: 'completed_with_gaps', reason: 'stopped-by-store' };
+    return { state: 'completed_with_gaps', reason: why };
+  }
+
+  /** The cursor with nothing more to ask for after the list. */
+  protected leftOff(cursor: C): C {
+    return cursor;
   }
 
   protected outcome(): JobOutcome {

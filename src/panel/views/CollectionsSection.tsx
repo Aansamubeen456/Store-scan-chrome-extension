@@ -13,6 +13,7 @@ import type { CollectionRef } from '../../core/catalog/collections';
 import { listLines, membershipLines } from '../../core/catalog/lines';
 import type { JobRecord } from '../../core/jobs/job';
 import type { Settings } from '../../core/settings/schema';
+import type { GraphqlMarket } from '../../core/shopify/graphql';
 import { collectionSnapshotsOf, collectionsOf, listSnapshotsOf } from '../../db/collections';
 import type {
   CollectionListSnapshotRow,
@@ -212,6 +213,7 @@ export function CollectionsBlock({
   storeKey,
   origin,
   prefix,
+  market,
   reported,
 }: {
   tools: CatalogTools;
@@ -219,6 +221,8 @@ export function CollectionsBlock({
   origin: string;
   /** The market prefix chosen in the Products section (`/` or `/xx-yy/`). */
   prefix: string;
+  /** The visit's country and language: for a product's variants past 250 (F5 step 2b). */
+  market: GraphqlMarket | undefined;
   /** The store-reported collection count (F2), or null. */
   reported: number | null;
 }) {
@@ -293,7 +297,16 @@ export function CollectionsBlock({
       collection.productsCountReported = productsCountReported;
     }
     begin((settings) =>
-      tools.catalog.startCollection({ storeKey, origin, prefix, collection }, settings),
+      tools.catalog.startCollection(
+        {
+          storeKey,
+          origin,
+          prefix,
+          collection,
+          ...(market === undefined ? {} : { market }),
+        },
+        settings,
+      ),
     );
   };
 

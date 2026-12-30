@@ -51,6 +51,17 @@ describe('sitemap', () => {
     ).toEqual([]);
   });
 
+  it('[F5-FB] a Hydrogen store’s product files are named otherwise, and are the root’s', () => {
+    const files = [1, 2].map((n) => `${ORIGIN}/sitemap/products/${n}.xml`);
+    const xml = index(
+      ...files,
+      `${ORIGIN}/sitemap/collections/1.xml`,
+      `${ORIGIN}/sitemap/products/latest.xml`,
+      `${ORIGIN}/sitemap/products/1.xml/more`,
+    );
+    expect(productSitemapFiles(xml, ORIGIN, '/').files).toEqual(files);
+  });
+
   it('[F5] reads each handle once, with its `lastmod`; other addresses are counted', () => {
     const xml: SitemapXml = {
       root: 'urlset',

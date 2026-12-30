@@ -1,8 +1,8 @@
 // A visit and what it found changed, in words (SRS F13).
 import type { VisitChange } from '../../core/history/visits';
 import type { ProbeTheme } from '../../core/page/probe-result';
-import { COUNT_CAP } from '../../core/shopify/profile';
 import type { SavedVisitLine } from '../../db/saved';
+import { COUNT_CAP } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { dateTimeOf } from './ProfileCard';
 

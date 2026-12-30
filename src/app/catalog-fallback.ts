@@ -2,19 +2,16 @@
 // page by page by cursor, and (b) the sitemap's product addresses, then each product's `.js`. Each
 // makes a snapshot like a `products.json` load, and asks before it goes past 50 requests (the
 // fallback cost rule): it pauses with its estimate, and the user's Continue is the agreement.
+import { askFor, mustAsk } from '../core/catalog/asking';
 import {
-  approved,
-  askFor,
   fallbackReport,
   firstGraphqlCursor,
   firstSitemapCursor,
   graphqlPagesLeft,
-  mustAsk,
   readFallbackCursor,
   settleGraphqlPage,
   settleItem,
   withMoreVariants,
-  type FallbackAsk,
   type GraphqlCursor,
   type GraphqlPageRead,
   type ItemFailure,
@@ -22,118 +19,33 @@ import {
   type SitemapCursor,
 } from '../core/catalog/fallback';
 import { isComplete, type CatalogReport, type CatalogScope } from '../core/catalog/load';
-import type { ProductSource, VariantRecord } from '../core/catalog/record';
-import { addError, type JobProgress } from '../core/jobs/job';
+import type { ProductSource } from '../core/catalog/record';
+import { addError, type JobProgress, type JobReason } from '../core/jobs/job';
 import type { Warnings } from '../core/shopify/convert';
 import {
   DEFAULT_MARKET,
   graphqlProblem,
-  graphqlUrl,
-  isGraphqlAnswer,
-  isThrottled,
   productsQueryBody,
   readGraphqlProductsPage,
-  readGraphqlVariantsPage,
   smallerPageSize,
-  variantsQueryBody,
   type GraphqlProduct,
 } from '../core/shopify/graphql';
-import { isProductJs, productJsUrl, readProductJs } from '../core/shopify/product-js';
-import {
-  productSitemapFiles,
-  readProductsSitemap,
-  sitemapIndexUrl,
-  type SitemapProduct,
-} from '../core/shopify/sitemap';
-import { STOREFRONT_API_VERSION } from '../core/shopify/versions';
+import { readProductJs } from '../core/shopify/product-js';
 import { sitemapItemsFrom, type SitemapItemRow } from '../db/catalog';
-import { logDiagnostic } from '../platform/diagnostics';
-import { STORE_REQUESTS_MAX } from '../shared/limits';
+import { HEADLESS_TRIES } from '../shared/limits';
+import { AskingLoad, VariantsLoad } from './asking-load';
 import type { JobContext, JobOutcome } from './jobs';
-import {
-  PAUSED,
-  SnapshotLoad,
-  turnReaderOff,
-  type CatalogDeps,
-  type ProductToSave,
-  type Step,
-} from './snapshot-load';
+import { failureOf, turnReaderOff, type CatalogDeps, type ProductToSave } from './snapshot-load';
 
-/** A GraphQL answer the load can read; errors alone are an "unexpected answer", retried once (§6.3). */
-const acceptGraphql = (value: unknown): boolean =>
-  isGraphqlAnswer(value) && graphqlProblem(value) !== 'errors-only';
-
-/** How a step that isn't an answer ends the load, or null for an answer or a failure. */
-type Halt = { outcome: JobOutcome } | null;
-
-/** Shared by both fallbacks: the cost rule's pause, the header flag, the report. */
-abstract class FallbackLoad<C extends GraphqlCursor | SitemapCursor> extends SnapshotLoad<C> {
-  /** How many requests the job may make before it asks (F14), as it was when the job started. */
-  protected get askAbove(): number {
-    return this.ctx.job.settings.askBeforeRequests;
-  }
-
-  protected report(cursor: C): CatalogReport {
-    return fallbackReport(this.scope, cursor);
-  }
-
-  protected complete(report: CatalogReport): boolean {
-    return isComplete(report);
-  }
-
-  protected override marked(cursor: C, headerSaved: boolean): C {
-    return { ...cursor, saved: headerSaved };
-  }
-
-  /** Saves the estimate and pauses: the user's Continue is the agreement (F5-FB). */
-  protected async askFirst(ask: FallbackAsk): Promise<JobOutcome> {
-    await this.save({ ...this.cursor, ask });
-    return this.pause('needs-approval', null);
-  }
-
-  /** A resumed cursor: a load paused to ask is resumed only by the user's Continue click. */
-  protected resumed(cursor: C): C {
-    return cursor.ask === null ? cursor : approved(cursor);
-  }
-
-  /** An answer's wait, counted for the time estimate. */
-  protected async timed(step: () => Promise<Step>): Promise<Step> {
-    const started = this.now();
-    const result = await step();
-    const waited = Math.max(0, this.now() - started);
-    this.cursor = {
-      ...this.cursor,
-      requests: this.cursor.requests + 1,
-      waitedMs: this.cursor.waitedMs + waited,
-    };
-    return result;
-  }
-
-  /** Pauses, cancels and stops: how they end the load. */
-  protected async halt(step: Step, where: string): Promise<Halt> {
-    switch (step.kind) {
-      case 'cancelled':
-        return { outcome: PAUSED };
-      case 'pause':
-        return { outcome: await this.pause(step.reason, step.until) };
-      case 'stopped-by-store':
-        return { outcome: await this.stoppedByStore(where) };
-      default:
-        return null;
-    }
-  }
-}
-
-/** What reading one product's further variants came to. */
-type MoreVariants =
-  | { kind: 'read'; variants: VariantRecord[]; currencies: string[]; complete: boolean }
-  | { kind: 'ask' }
-  | { kind: 'halt'; outcome: JobOutcome };
+/** A cursor that records whether the snapshot's header exists (§5.3). */
+const saved = <C extends GraphqlCursor | SitemapCursor>(cursor: C, headerSaved: boolean): C => ({
+  ...cursor,
+  saved: headerSaved,
+});
 
 /** F5-FB (a): the tokenless Storefront API, by cursor (§6.3). */
-export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
+export class GraphqlLoad extends AskingLoad<GraphqlCursor> {
   protected readonly sources: ProductSource[] = ['storefront-graphql'];
-  private versionNoted = false;
 
   constructor(
     deps: CatalogDeps,
@@ -145,36 +57,20 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
     super(deps, ctx, scope, snapshotId, own, firstGraphqlCursor());
   }
 
+  protected report(cursor: GraphqlCursor): CatalogReport {
+    return fallbackReport(this.scope, cursor);
+  }
+
+  protected complete(report: CatalogReport): boolean {
+    return isComplete(report);
+  }
+
+  protected override marked(cursor: GraphqlCursor, headerSaved: boolean): GraphqlCursor {
+    return saved(cursor, headerSaved);
+  }
+
   private get market() {
     return this.scope.market ?? DEFAULT_MARKET;
-  }
-
-  /** One query. */
-  private async query(jsonBody: string): Promise<Step> {
-    const step = await this.timed(() =>
-      this.ask(graphqlUrl(this.scope.origin), {
-        expect: 'json',
-        accept: acceptGraphql,
-        throttled: isThrottled,
-        jsonBody,
-      }),
-    );
-    if (step.kind === 'json') this.noteVersion(step.apiVersion);
-    return step;
-  }
-
-  /**
-   * Shopify answers a version it no longer offers with a newer one, without an error (§6.3). The load
-   * goes on, guarded by the shape checks (§6.7); the log says so, once a load.
-   */
-  private noteVersion(answered: string | undefined): void {
-    if (this.versionNoted || answered === undefined || answered === STOREFRONT_API_VERSION) return;
-    this.versionNoted = true;
-    logDiagnostic({
-      area: 'catalog',
-      code: 'graphql.other-version',
-      storeDomain: new URL(this.scope.origin).hostname,
-    });
   }
 
   protected async load(): Promise<JobOutcome> {
@@ -201,12 +97,17 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
       const page = this.cursor.pages + 1;
       const step = await this.query(
         productsQueryBody(this.cursor.first, this.cursor.after, this.market),
+        // A headless store's is asked once: any failure goes on to its sitemap (R209).
+        this.scope.headless === true && !this.headerSaved,
       );
       const halted = await this.halt(step, `page ${page}`);
       if (halted !== null) return halted.outcome;
+      if (step.kind === 'refused' && this.headerSaved) {
+        return this.stopped('refused', `page ${page}`);
+      }
 
       if (step.kind !== 'json') {
-        const reason = step.kind === 'failed' ? step.reason : 'unexpected-answer';
+        const reason = failureOf(step);
         this.errors = addError(this.errors, reason, `page ${page}`);
         // A cursor can't skip a page: the load stops at the first one that keeps failing.
         const next: GraphqlCursor = {
@@ -249,12 +150,27 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
           products.push(product);
           continue;
         }
-        const more = await this.moreVariants(product, warnings);
+        let ask = false;
+        const more = await this.variantsAfter(
+          product.record,
+          product.moreVariants,
+          this.market,
+          warnings,
+          () => {
+            ask = mustAsk(this.cursor, 1, this.askAbove);
+            return !ask;
+          },
+        );
         if (more.kind === 'halt') return more.outcome;
-        if (more.kind === 'ask') {
+        if (ask) {
           // The page is read again after the OK: its cursor hasn't moved.
           const left = graphqlPagesLeft(this.cursor, this.scope.reported);
           return this.askFirst(askFor(this.cursor, 'pages', left, this.cursor.first));
+        }
+        if (more.kind === 'refused') {
+          products.push(product);
+          unread.add(product.record.id);
+          continue;
         }
         products.push(withMoreVariants(product, more.variants, more.currencies));
         if (!more.complete) unread.add(product.record.id);
@@ -269,6 +185,10 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
         unread,
       };
       const { cursor, added } = settleGraphqlPage(this.cursor, this.seen, pageRead);
+      // An empty list says nothing about a headless store: its products may only be elsewhere (P1).
+      if (this.scope.headless === true && !this.headerSaved && added.length === 0) {
+        return this.fail({ ...cursor, stop: 'pages-failing' }, 'graphql-unavailable');
+      }
       const toSave: ProductToSave[] = added.flatMap(({ index, fetchIndex }) => {
         const product = products[index];
         return product === undefined ? [] : [{ record: product.record, fetchIndex, page }];
@@ -278,35 +198,10 @@ export class GraphqlLoad extends FallbackLoad<GraphqlCursor> {
     }
     return this.outcome();
   }
-
-  private async moreVariants(product: GraphqlProduct, warnings: Warnings): Promise<MoreVariants> {
-    const optionNames = product.record.options.map((option) => option.name);
-    const variants: VariantRecord[] = [];
-    const currencies: string[] = [];
-    let after = product.moreVariants;
-    while (after !== null) {
-      if (mustAsk(this.cursor, 1, this.askAbove)) return { kind: 'ask' };
-      const step = await this.query(variantsQueryBody(product.record.id, after ?? '', this.market));
-      const halted = await this.halt(step, `product ${product.record.handle}`);
-      if (halted !== null) return { kind: 'halt', outcome: halted.outcome };
-      if (step.kind !== 'json' || graphqlProblem(step.value) !== null) {
-        return { kind: 'read', variants, currencies, complete: false };
-      }
-      const read = readGraphqlVariantsPage(step.value, optionNames);
-      variants.push(...read.variants);
-      currencies.push(...read.currencies);
-      for (const [kind, count] of Object.entries(read.warnings)) {
-        const key = kind as keyof Warnings;
-        warnings[key] = (warnings[key] ?? 0) + (count ?? 0);
-      }
-      after = read.after;
-    }
-    return { kind: 'read', variants, currencies, complete: true };
-  }
 }
 
 /** F5-FB (b): the sitemap's product addresses, then each product's `.js` (§6.6, §6.1). */
-export class SitemapLoad extends FallbackLoad<SitemapCursor> {
+export class SitemapLoad extends VariantsLoad<SitemapCursor> {
   protected readonly sources: ProductSource[] = ['product.js'];
 
   constructor(
@@ -317,6 +212,18 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
     own: AbortSignal,
   ) {
     super(deps, ctx, scope, snapshotId, own, firstSitemapCursor(null, []));
+  }
+
+  protected report(cursor: SitemapCursor): CatalogReport {
+    return fallbackReport(this.scope, cursor);
+  }
+
+  protected complete(report: CatalogReport): boolean {
+    return isComplete(report);
+  }
+
+  protected override marked(cursor: SitemapCursor, headerSaved: boolean): SitemapCursor {
+    return saved(cursor, headerSaved);
   }
 
   protected override progress(cursor: SitemapCursor): JobProgress {
@@ -343,7 +250,11 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
       const listed = await this.readFiles();
       if (listed !== null) return listed;
     }
-    return this.readProducts();
+    const ended = await this.readProducts();
+    if (ended !== null) return ended;
+    // A headless store's Storefront API gave nothing a moment ago: it isn't asked again (R209).
+    const further = this.scope.headless === true ? null : await this.readFurtherVariants();
+    return further ?? this.outcome();
   }
 
   /** `/cart.js` for the currency, then `/sitemap.xml`: which product files to read (§6.6). */
@@ -358,50 +269,36 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
       requests: 1,
       waitedMs: Math.max(0, this.now() - started),
     };
-    const step = await this.timed(() =>
-      this.ask(sitemapIndexUrl(this.scope.origin), { expect: 'xml', accept: () => true }),
-    );
-    const halted = await this.halt(step, 'sitemap');
-    if (halted !== null) return halted.outcome;
-    const xml = step.kind === 'xml' ? (this.deps.parseSitemap?.(step.text) ?? null) : null;
-    const files =
-      xml === null || xml.root !== 'index'
-        ? []
-        : productSitemapFiles(xml, this.scope.origin, this.scope.prefix).files;
-    if (files.length === 0) {
-      this.errors = addError(this.errors, 'no-product-sitemap', 'sitemap');
-      return this.fail({ ...this.cursor, stop: 'pages-failing' }, 'sitemap-unavailable');
-    }
+    const files = await this.sitemapFiles();
+    if (!Array.isArray(files)) return files.outcome;
+    if (files.length === 0) return this.fail(this.failing(), this.unavailable('sitemap'));
     await this.save({ ...this.cursor, phase: 'files', files });
     return null;
   }
 
+  private failing(): SitemapCursor {
+    return { ...this.cursor, stop: 'pages-failing' };
+  }
+
+  /** Why the load ended with nothing saved; a headless store had no other way left (R209). */
+  private unavailable(what: 'sitemap' | 'products'): JobReason {
+    if (this.scope.headless === true) return 'headless-unavailable';
+    return what === 'sitemap' ? 'sitemap-unavailable' : 'catalog-unavailable';
+  }
+
   /** Every product file, then the products they name, written once as the job's items. */
   private async readFiles(): Promise<JobOutcome | null> {
-    if (mustAsk(this.cursor, this.cursor.files.length, this.askAbove)) {
-      return this.askFirst(askFor(this.cursor, 'sitemap-files', this.cursor.files.length, null));
+    const { files } = this.cursor;
+    if (mustAsk(this.cursor, files.length, this.askAbove)) {
+      return this.askFirst(askFor(this.cursor, 'sitemap-files', files.length, null));
     }
-    const seen = new Set<string>();
-    const products: SitemapProduct[] = [];
-    let failedFiles = 0;
-    for (const file of this.cursor.files) {
-      const step = await this.timed(() => this.ask(file, { expect: 'xml', accept: () => true }));
-      const halted = await this.halt(step, 'sitemap');
-      if (halted !== null) return halted.outcome;
-      const xml = step.kind === 'xml' ? (this.deps.parseSitemap?.(step.text) ?? null) : null;
-      if (xml === null || xml.root !== 'urlset') {
-        failedFiles += 1;
-        this.errors = addError(this.errors, 'unexpected-answer', new URL(file).pathname);
-        continue;
-      }
-      for (const product of readProductsSitemap(xml, this.scope.origin).products) {
-        if (seen.has(product.handle)) continue;
-        seen.add(product.handle);
-        products.push(product);
-      }
-    }
-    if (failedFiles === this.cursor.files.length) {
-      return this.fail({ ...this.cursor, stop: 'pages-failing' }, 'sitemap-unavailable');
+    const named = await this.sitemapProducts(files);
+    if ('outcome' in named) return named.outcome;
+    const { products, failedFiles } = named;
+    const nothing = failedFiles === files.length;
+    // A headless store whose sitemap names no product: there is nothing to load.
+    if (nothing || (this.scope.headless === true && products.length === 0)) {
+      return this.fail(this.failing(), this.unavailable('sitemap'));
     }
     const jobId = this.ctx.job.id;
     const items: SitemapItemRow[] = products.map((product, seq) => {
@@ -419,75 +316,48 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
       approved: false,
       stop: items.length === 0 ? 'last-page' : null,
     };
-    await this.save(next, [], [], items);
+    await this.save(next, [], [], { items });
     return null;
   }
 
-  private async readProducts(): Promise<JobOutcome> {
-    if (this.cursor.stop !== null) return this.outcome();
-    const left = this.cursor.listed - this.cursor.nextItem;
-    if (mustAsk(this.cursor, left, this.askAbove))
-      return this.askFirst(askFor(this.cursor, 'products', left, null));
-
-    const items = new Map(
-      (await sitemapItemsFrom(this.deps.db, this.ctx.job.id, this.cursor.nextItem)).map((item) => [
-        item.seq,
-        item,
-      ]),
-    );
-    // A handle that would leave the store's origin or prefix is never requested (§6.4).
-    const ask = (item: SitemapItemRow): Promise<Step | null> => {
-      const url = productJsUrl(this.scope.origin, this.scope.prefix, item.handle);
-      return url === null
-        ? Promise.resolve(null)
-        : this.ask(url, { expect: 'ajax', accept: isProductJs });
-    };
-    // Up to four out at once, as the host's limiter allows; settled strictly in the sitemap's order.
-    const out = new Map<number, Promise<Step | null>>();
-    let issued = this.cursor.nextItem;
-
-    while (this.cursor.stop === null) {
-      while (issued < this.cursor.listed && out.size < STORE_REQUESTS_MAX) {
-        const item = items.get(issued);
-        if (item === undefined) break;
-        out.set(issued, ask(item));
-        issued += 1;
-      }
-      const seq = this.cursor.nextItem;
-      const item = items.get(seq);
-      const pending = out.get(seq);
-      if (item === undefined || pending === undefined) break;
-      const step = await pending;
-      out.delete(seq);
-      if (step !== null) {
-        const halted = await this.halt(step, `product ${item.handle}`);
-        if (halted !== null) return halted.outcome;
-      }
-
-      const result: SettledItem =
-        step === null
-          ? { kind: 'failed', reason: 'unusable-handle' }
-          : step.kind === 'json'
-            ? { kind: 'read', ...readProductJs(step.value, 'two-decimals') }
-            : {
-                kind: 'failed',
-                reason: step.kind === 'failed' ? step.reason : 'unexpected-answer',
-              };
-      const ended = await this.settle(item, result, step !== null);
-      if (ended !== null) return ended;
+  private async readProducts(): Promise<JobOutcome | null> {
+    // A headless store may name its products and give none: the first few show it (R209).
+    if (this.scope.headless === true && this.cursor.received === 0) {
+      const tried = await this.readItems(HEADLESS_TRIES);
+      if (tried !== null) return tried;
+      if (this.cursor.received === 0)
+        return this.fail(this.failing(), this.unavailable('products'));
     }
-    return this.outcome();
+    if (this.cursor.stop !== null) return null;
+    const left = this.cursor.listed - this.cursor.nextItem;
+    if (mustAsk(this.cursor, left, this.askAbove)) {
+      return this.askFirst(askFor(this.cursor, 'products', left, null));
+    }
+    return await this.readItems(this.cursor.listed);
   }
 
-  private async settle(
-    item: SitemapItemRow,
-    result: SettledItem,
-    requested: boolean,
-  ): Promise<JobOutcome | null> {
-    const counted: SitemapCursor = requested
-      ? { ...this.cursor, requests: this.cursor.requests + 1 }
-      : this.cursor;
-    const { cursor, add } = settleItem(counted, this.seen, result);
+  /** The products before item `to`, in the sitemap's order. */
+  private async readItems(to: number): Promise<JobOutcome | null> {
+    if (this.cursor.stop !== null) return null;
+    const items = await sitemapItemsFrom(this.deps.db, this.ctx.job.id, this.cursor.nextItem);
+    return await this.readEach(
+      items.filter((item) => item.seq < to),
+      async (item, step) => {
+        if (step?.kind === 'refused') return this.stopped('refused', `product ${item.handle}`);
+        const result: SettledItem =
+          step === null
+            ? { kind: 'failed', reason: 'unusable-handle' }
+            : step.kind === 'json'
+              ? { kind: 'read', ...readProductJs(step.value, 'two-decimals') }
+              : { kind: 'failed', reason: failureOf(step) };
+        const ended = await this.settle(item, result);
+        return ended ?? (this.cursor.stop === null ? null : 'stop');
+      },
+    );
+  }
+
+  private async settle(item: SitemapItemRow, result: SettledItem): Promise<JobOutcome | null> {
+    const { cursor, add } = settleItem(this.cursor, this.seen, result);
     const failure: ItemFailure | null =
       result.kind === 'failed'
         ? result.reason
@@ -504,8 +374,12 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
     };
 
     // The first products all failing: no snapshot is made (§5.6 "failed").
-    if (!this.headerSaved && add === null && cursor.stop === 'pages-failing') {
-      return this.fail(cursor, 'catalog-unavailable');
+    const nothing = !this.headerSaved && add === null;
+    if (
+      nothing &&
+      (cursor.stop === 'pages-failing' || (this.scope.headless === true && cursor.stop !== null))
+    ) {
+      return this.fail(cursor, this.unavailable('products'));
     }
     const toSave: ProductToSave[] =
       add !== null && result.kind === 'read' && result.product !== null
@@ -519,7 +393,7 @@ export class SitemapLoad extends FallbackLoad<SitemapCursor> {
           ]
         : [];
     const { records, rows } = await this.rowsFor(toSave, 'product.js');
-    await this.save(cursor, records, rows, [done]);
+    await this.save(cursor, records, rows, { items: [done] });
     return null;
   }
 }

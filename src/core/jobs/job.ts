@@ -57,11 +57,12 @@ export const JOB_KINDS: Readonly<Record<JobType, JobKind>> = {
  */
 export const CURSOR_VERSIONS: Readonly<Record<JobType, number>> = {
   profile: 1,
-  catalog: 1,
+  // 2: a load goes on past its last page: further variants, products past 25,000, headless stores.
+  catalog: 2,
   enrich: 1,
   verify: 1,
   'collections-list': 1,
-  collection: 1,
+  collection: 2,
   membership: 1,
   export: 1,
   'product-images': 1,
@@ -97,6 +98,8 @@ export type JobReason =
   /** The chosen folder is gone, or Chrome wants the user's OK for it again (F11, §9.4). */
   | 'folder-unavailable'
   | 'stopped-by-store'
+  /** A plain 403 (§5.4): this address is refused, and another way in may still work. */
+  | 'refused'
   | 'not-resumed-in-time'
   | 'older-version'
   | 'data-deleted'
@@ -108,6 +111,8 @@ export type JobReason =
   | 'graphql-unavailable'
   /** The store's sitemap gave no product addresses (F5-FB (b)). */
   | 'sitemap-unavailable'
+  /** A headless store (S4): neither the Storefront API nor the sitemap gave its products. */
+  | 'headless-unavailable'
   /** The store's collection list couldn't be read at all (F6 step 1). */
   | 'collections-unavailable'
   /** A collection's product list couldn't be read at all (F6 step 2). */
