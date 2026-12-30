@@ -7,12 +7,11 @@ import type { StoreScanDb } from '../../db/open';
 import type { FingerprintRow } from '../../db/schema';
 import { STRINGS } from '../../shared/strings';
 import { useSetting } from '../settings';
+import { dayOf } from './day';
 import { UpdatesChoice } from './UpdatesChoice';
 
 const W = STRINGS.appList;
 
-const dayOf = (day: string): string =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString([], { dateStyle: 'medium', timeZone: 'UTC' });
 const timeOf = (at: number): string =>
   new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 

@@ -9,6 +9,7 @@ import type { StoreCheck } from '../../core/shopify/store-check';
 import { viewingRoot } from '../../core/shopify/prefix';
 import { STRINGS } from '../../shared/strings';
 import { useKeptData, type KeptSection } from '../kept-data';
+import { useOldestProduct } from '../oldest-product';
 import { SECTIONS, type SectionId } from '../sections';
 import { AppsSection } from './AppsSection';
 import { CatalogSection } from './CatalogSection';
@@ -169,18 +170,30 @@ function TryAgain({ onRecheck }: { onRecheck(): void }) {
 
 /** This visit's profile, or else the saved one labelled "as of" (F2 step 4). */
 function Profile({
+  storeKey,
   profile,
   saved,
   headless = false,
 }: {
+  storeKey: string;
   profile: StoreProfile | null;
   saved: SavedProfile | null;
   /** This check found a headless store (S4): the view says so in place of a theme (F3). */
   headless?: boolean;
 }) {
-  if (profile !== null) return <ProfileCard profile={profile} headless={headless} />;
+  const oldest = useOldestProduct(storeKey);
+  if (profile !== null) {
+    return <ProfileCard profile={profile} oldest={oldest} headless={headless} />;
+  }
   if (saved === null) return null;
-  return <ProfileCard profile={saved.profile} asOf={saved.lastSeenAt} headless={headless} />;
+  return (
+    <ProfileCard
+      profile={saved.profile}
+      asOf={saved.lastSeenAt}
+      oldest={oldest}
+      headless={headless}
+    />
+  );
 }
 
 /** What the store's answer came to, in the page's head. */
@@ -297,7 +310,7 @@ function StoreView({
       <Sections ids={ids} storeKey={storeKey} chosen={chosen} onChoose={onChoose}>
         {ids.includes('overview') ? (
           <SectionPanel id="overview">
-            <Profile profile={profile} saved={saved} headless={headless} />
+            <Profile storeKey={storeKey} profile={profile} saved={saved} headless={headless} />
             {headless ? (
               <div className="card">
                 <ThemeSection theme={undefined} headless />

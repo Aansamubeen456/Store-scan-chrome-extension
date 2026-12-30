@@ -67,6 +67,19 @@ function topOf({ counts, without }: Tally): Top {
 /** `YYYY-MM` of a day the store can mean: a date of another century is a slip, not a month to draw. */
 const MONTH = /^20\d{2}-(?:0[1-9]|1[0-2])/;
 
+/**
+ * The earliest day a product was created on, by the store's own dates (F2 "oldest product date"); null
+ * when no product has a day the store can mean.
+ */
+export function oldestCreated(items: readonly BrowseItem[]): string | null {
+  let oldest: string | null = null;
+  for (const { createdDay: day } of items) {
+    if (day === null || (oldest !== null && day >= oldest)) continue;
+    if (MONTH.test(day) && !Number.isNaN(Date.parse(day))) oldest = day;
+  }
+  return oldest;
+}
+
 function createdStats(items: readonly BrowseItem[]): ProductStats['created'] {
   const counts = new Map<string, number>();
   let undated = 0;

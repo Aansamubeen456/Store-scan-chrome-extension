@@ -144,6 +144,17 @@ export const STRINGS = {
     // F2 edge case "/meta.json 404": the counts are shown as unknown, not left out.
     unknown: 'unknown',
     unknownTitle: 'The store didn’t report this.',
+    /** From the latest product load (F5); never the store's own age. */
+    oldest: {
+      label: 'Oldest product date',
+      source: (products: number, complete: boolean): string => {
+        const from =
+          products === 1 ? 'the 1 loaded product' : `${products.toLocaleString()} loaded products`;
+        return complete ? `from ${from}` : `from ${from}; some are missing`;
+      },
+      sourceTitle: (when: string): string =>
+        `Source: the earliest creation date among the products loaded on ${when}. It isn’t the day the store was founded.`,
+    },
     saveFailed: 'This visit couldn’t be saved to your history.',
   },
   // Theme (SRS F3). The label wording is part of the requirement: never "is <name>", and nothing
@@ -748,6 +759,24 @@ export const STRINGS = {
       'Every page was read. The store’s own count is different: it may count products it doesn’t list to visitors in your country.',
     emptyButReported: (reported: number): string =>
       `The store reports ${reported.toLocaleString()} products, but its product list came back empty. It may not sell to your country.`,
+    /** Products a collection was found to hold that this load doesn't have (F5 step 7). */
+    collectionOnly: {
+      count: (n: number): string =>
+        n === 1
+          ? '1 product was found in a collection but not in this load'
+          : `${n.toLocaleString()} products were found in collections but not in this load`,
+      why: 'The store may have added, hidden or deleted them in between, or this load missed them.',
+      named: (title: string, handle: string): string => `${title} (${handle})`,
+      unnamed: (id: string): string => `Product number ${id}`,
+      where: (collections: readonly string[], when: string): string => {
+        const [first = '', ...others] = collections;
+        const more = others.length === 0 ? '' : ` and ${others.length.toLocaleString()} more`;
+        return `in ${first}${more}, read ${when}`;
+      },
+      unnamedHint:
+        'For a product with only a number, load its collection in the Collections tab to see what it is.',
+      more: (n: number): string => `and ${n.toLocaleString()} more`,
+    },
     /** `groups`: the pages by the reason each couldn't be read, in words. */
     failedPages: (groups: readonly (readonly [string, readonly number[]])[]): string =>
       `Pages that couldn’t be read: ${groups
@@ -2225,6 +2254,13 @@ export const STRINGS = {
       completed_with_gaps: 'Finished with gaps',
       failed: 'Didn’t finish',
       cancelled: 'Cancelled',
+    },
+    /** What a load that is running waits for (B7). */
+    wait: {
+      limited: (time: string): string =>
+        `The store asked Store Scan to wait. It goes on by itself at ${time}.`,
+      retry: 'The store didn’t answer. Store Scan is trying again.',
+      slow: 'The store is slow to answer: more than 10 seconds. Store Scan goes on by itself.',
     },
     reason: {
       'user-paused': 'You paused it.',

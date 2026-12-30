@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.59 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.60 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -52,7 +52,8 @@ M6 slice F found while building the Settings screen with About (R458–R467); v1
 M6 slice G found while getting ready for the Web Store (R468–R473); v1.58 gives the panel a new look,
 with a store's view in tabs, as the user asked (R474–R479); v1.59 says more exactly what ten faults
 showed was unclear, found by comparing the extension with this document (R480–R489,
-`docs/qa/requirements-audit.md`).
+`docs/qa/requirements-audit.md`); v1.60 says more exactly three small parts that comparison found
+missing, now built (R490–R492).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -60,7 +61,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489) · three of its missing parts (R490–R492).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -300,7 +301,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   currency, locale/market, product and collection counts (labelled "store-reported"; a
   product count of exactly 25,001 means "more than 25,000" and is shown that way, R203), theme
   (F3), apps (F4), **oldest product date** (after F5; labelled as exactly that — it is not the
-  store's founding date).
+  store's founding date: the earliest creation day among the latest load's products, in the store's own
+  time, with how many products that was and whether some are missing, R490).
 - **Special cases (not a store, or not the storefront):**
   | Case | How recognised | Behaviour |
   |---|---|---|
@@ -523,7 +525,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
      product sitemap (`sitemap_products_N.xml`). List "possibly missed: N" and offer to fetch them
      one by one. This catches products skipped when pages shifted mid-scan, which dedupe can't.
      The report also lists products found through a collection load (F6) but missing from this
-     scan.
+     scan: under the same market prefix, with the collections that hold them and when those were read. One
+     that only F6 step 4's run saw has no product data (R282), so it shows by its number (R492).
 - **Shared limiter:** one polite limiter per host, shared by every request to that host (F2
   `/meta.json` and homepage HTML, F4 static pages, F5 incl. `/cart.js`, F6, F7b, F9, F10). The 2–4 limit holds for the total, however many jobs run.
   Shopify's image CDN is not the store's server and has its own limiter (at most 6 at once, F9).
@@ -1593,7 +1596,7 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
 | Area | Case | Fallback / rule |
 |---|---|---|
 | Network | Offline / flaky | Pause job, retry with backoff, resume button; partial data kept. |
-| Network | Slow store (>10 s per page) | Timeout: 30 s without progress (no answer, or no new data while downloading), then retry; show slow-store note (R176). |
+| Network | Slow store (>10 s per page) | Timeout: 30 s without progress (no answer, or no new data while downloading), then retry; show slow-store note (R176). The row of a running load of products or collections says so when an answer takes more than 10 s, until one comes in time; also that the store asked us to wait, and until when, and that it didn't answer and is asked again (R491). |
 | Network | Redirects to another domain (store moved, or a domain per country) | Never follow silently: say that the store sends our requests to another address, and ask the user to open the store at the address they want and click the icon there (same rule as F2, R173). |
 | Shopify | Password page / B2B login wall | S5: stop, no bypass. |
 | Shopify | Bot challenge; repeated 429 | Challenge: S6, stop politely, keep partial data. Repeated 429 inside a job: pause, keep partial data, resume once by itself when the store's wait is over (F5, R255). |
@@ -2207,6 +2210,9 @@ max 1 MB, 7 days.
 | R487 | The check: too large images, more than 3 options and the upload tool's warnings showed only in the report, after saving, though F8 checks limits "before export" | F8: the first two need "Save anyway"; the warnings show in the export's row. |
 | R488 | The check: the report said the store's cart confirmed the currency of loads that never ask the cart | F8 report: what confirmed it. |
 | R489 | The check: a Storefront API load under a market prefix named no country when the page gave none, and saved the default market's prices under that prefix (P8) | F5-FB: such a load is one of the default market, and says so. |
+| R490 | The check: the store's card never showed F2's "oldest product date", and F2 didn't say which date, or what it means after a load with gaps | F2 Output: the earliest creation day, how many products it comes from, and whether some are missing. |
+| R491 | The check: while a load waited or tried again, its row said nothing. B7's "slow-store note" didn't say when it shows | B7: what a running load says, and until when. |
+| R492 | The check: products that only a collection showed were counted beside the filter and listed nowhere (F5 step 7) | F5 step 7: which are listed, with what, and how those without product data show. |
 
 ## B13. Milestones (after SRS sign-off)
 

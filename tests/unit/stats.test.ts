@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProductRecord } from '../../src/core/catalog/record';
 import { toBrowseItem, type BrowseItem } from '../../src/core/model/browse';
-import { statsOf } from '../../src/core/model/stats';
+import { oldestCreated, statsOf } from '../../src/core/model/stats';
 import { STRINGS } from '../../src/shared/strings';
 
 const S = STRINGS.browse.stats;
@@ -115,6 +115,36 @@ describe('the commonest vendors, types and tags (F7)', () => {
       ['new', 2],
       ['Été', 1],
     ]);
+  });
+});
+
+describe('the oldest product date (F2)', () => {
+  it('[F2] is the earliest day a product was created on, by the store’s own dates', () => {
+    expect(
+      oldestCreated([
+        item({ createdAt: '2026-05-01T00:00:00Z' }),
+        // Still the 30th where the store is, though it is the 1st in UTC.
+        item({ createdAt: '2019-11-30T23:59:00-08:00' }),
+        item({ createdAt: '2019-12-01T00:10:00+05:00' }),
+        // Published earlier than it was created: that isn't what is asked.
+        item({ createdAt: '2026-06-01T00:00:00Z', publishedAt: '2015-01-01T00:00:00Z' }),
+        item(),
+      ]),
+    ).toBe('2019-11-30');
+  });
+
+  it('[F2] a date that is a slip doesn’t count; none at all is none', () => {
+    expect(
+      oldestCreated([
+        item({ createdAt: '0001-01-01T00:00:00Z' }),
+        item({ createdAt: '1970-01-01T00:00:00Z' }),
+        item({ createdAt: '2010-13-01T00:00:00Z' }),
+        item({ createdAt: '2010-01-99T00:00:00Z' }),
+        item({ createdAt: '2026-05-01T00:00:00Z' }),
+      ]),
+    ).toBe('2026-05-01');
+    expect(oldestCreated([item()])).toBeNull();
+    expect(oldestCreated([])).toBeNull();
   });
 });
 

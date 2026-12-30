@@ -12,6 +12,7 @@ import {
 } from '../../app/export';
 import { askOf, type FallbackAsk } from '../../core/catalog/fallback';
 import type { FallbackReader } from '../../core/catalog/load';
+import type { JobWait } from '../../app/job-waits';
 import { isImageJob, readImageCursor, readImageScope } from '../../core/images/job';
 import { FINAL_STATES, madeByNewer, type JobReason, type JobRecord } from '../../core/jobs/job';
 import type { SiteAsk } from '../../app/site-access';
@@ -72,6 +73,13 @@ function askText(ask: FallbackAsk): string {
     case 'enrichment':
       return STRINGS.catalog.ask.enrichment(ask.requests ?? 0, minutes);
   }
+}
+
+/** Why a load that is running doesn't get on (B7): it goes on by itself, so there is nothing to click. */
+function waitText(wait: JobWait): string {
+  return wait.kind === 'limited'
+    ? STRINGS.jobs.wait.limited(timeOf(wait.until))
+    : STRINGS.jobs.wait[wait.kind];
 }
 
 const IMAGE_REASONS: Partial<Record<JobReason, string>> = STRINGS.images.jobReasons;
@@ -234,6 +242,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
   };
   const reason = reasonOf(job);
   const resumeAt = job.state === 'paused' ? pausable.resumeTime(job.id) : null;
+  const wait = job.state === 'running' ? tools.engine.waitOf(job.id) : null;
   const waiting = job.state === 'paused' || job.state === 'queued';
   const live = waiting || job.state === 'running';
   const held = waiting && !newer && !canAsk && ASKS_STORE.has(job.type);
@@ -254,6 +263,7 @@ function JobRow({ job, tools }: { job: JobRecord; tools: CatalogTools }) {
       </p>
       {live ? <Bar done={job.progress.done} total={job.progress.total} /> : null}
       {reason ? <p className="panel__muted">{reason}</p> : null}
+      {wait === null ? null : <p className="panel__muted">{waitText(wait)}</p>}
       {savedFilesOf(job).map((name) => (
         <p key={name} className="panel__muted">
           {isImages ? STRINGS.images.saved(name) : STRINGS.export.saved(name)}

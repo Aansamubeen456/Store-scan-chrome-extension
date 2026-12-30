@@ -1,6 +1,6 @@
 # Store Scan — Technical Design
 
-**Version:** 1.73 · **Date:** 2026-12-30 · **Implements:** SRS v1.59
+**Version:** 1.74 · **Date:** 2026-12-30 · **Implements:** SRS v1.60
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`).
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`), and three of the parts it found missing in V559–V561.
 
 ---
 
@@ -790,6 +790,12 @@ these same limits (§9.8).
     failed requests **don't use up retries**; running jobs pause with "You're offline" and resume
     by themselves on the `online` event, if the panel is still open.
   - **430, or a challenge page:** stop every job on that host (S6).
+  - **What a running load waits for** (V560, SRS R491): a load of products, collections, membership or
+    barcodes sends each request through `JobContext.watch`, and `app/job-waits.ts` keeps what the limiter
+    says before a wait, and whether an answer takes longer than `SLOW_ANSWER_MS` (10 s). The job's row asks
+    `engine.waitOf`. A wait isn't counted as slowness. "Slow" holds until an answer comes in time, or the
+    note would come and go with every page of a store that is always slow. It is in memory only: another
+    window shows the job's progress without it. Image jobs don't use it, since a large image may take long.
   - Limits live in `shared/limits.ts`, and every value from settings or an import is clamped
     there — nothing can exceed them (F14 acceptance).
   - **Where the setting comes from** (V228): each panel reads it once, then follows its changes
@@ -1266,6 +1272,10 @@ What we do:
   collection resumed mid-way reads back the ids it holds. The collection filter (F7) reads the
   newest list snapshot whose report says the run is over (`done`), and its rows only when that
   snapshot changes (`panel/membership.ts`).
+- **Products only a collection showed** (V561, SRS R492): `app/collection-only.ts` holds a finished catalog
+  load's product ids against each collection's newest finished load and the newest finished membership run,
+  all under the load's own market. The headers are read at every job change, the ids only when another
+  snapshot is there. The report lists the first 50, those with saved product data first, and counts them all.
 - **Enrichment writes into its catalog** (D78, V289): for each product it reads, the new
   record (hashed before the transaction, V40), the product's `snapshotProducts` row with its new
   `hash` and `enriched`, the job item, the snapshot header — whose `enrichment` report counts
@@ -2730,6 +2740,9 @@ panel gets the focus back, so a change made there shows on return.
   barcodes or best-selling order, and no Resume for a job that would ask it. Exports, images on Shopify's
   own server, Pause and Cancel stay. Pictures on the store's own address show as they do once the click's
   access has ended (§9.8), so that nothing is asked of a store that stopped us.
+- **The oldest product's date on the store's card** (V559, SRS R490): the product list, which has the loaded
+  products at hand, tells `panel/oldest-product.ts` once a load is over and read, and takes it back when it
+  goes away; the card follows that. It is worked out, not stored, so older loads have it too.
 - **Pages without tabs:** a page that isn't a store shows Images and Screenshots as two cards, and pages that
   can't be read one card with a sign and what to do.
 - **For the keyboard and screen readers:** the ARIA tabs pattern. The tabs are one stop for Tab; arrow keys,
@@ -4144,3 +4157,6 @@ R numbers.
 | V556 | The report knew the store's count, the pages' reasons and where the currency came from, and said none of them right | §8.4, §8.6. |
 | V557 | V50 says warnings are "shown and listed", but they were only listed, and so were two of Shopify's limits | §8.5. Tests: `shopify-export.test.ts`, `job-scopes.test.ts`, `export.test.ts`. |
 | V558 | A GraphQL load under a prefix without the visit's country named no market, and was saved under the prefix | §6.3. Test: `fallback.test.ts`. |
+| V559 | Requirements check, item 16: "oldest product date" was in no view | §12.5. A day of another century is a slip and doesn't count, as in the statistics. Tests: `stats.test.ts`, `catalog.spec.ts`. |
+| V560 | Item 18: the limiter has said since M1 what it waits for (`onWait`), but no load listened | §5.4. Tests: `job-waits.test.ts`; `collection-only.test.ts` checks that every request of every kind of load can say it; `catalog.spec.ts` has a store that asks to wait and then takes 10 s. |
+| V561 | Item 21: products that only a collection showed were a number beside the collection filter | §7.2, `app/collection-only.ts`. Tests: `collection-only.test.ts`, `collections.spec.ts`. |

@@ -175,13 +175,16 @@ class EnrichRun {
     const url = productJsUrl(this.scope.origin, this.scope.prefix, item.handle);
     if (url === null) return null;
     const started = this.now();
-    const outcome = await this.request(url, {
-      expect: 'ajax',
-      signal: this.ctx.signal,
-      accept: isProductJs,
-      // `.js` products go on after the click's access ends; one that then fails pauses (§12.3).
-      accessEnded: () => this.deps.access.hasEnded(this.scope.origin),
-    });
+    const outcome = await this.ctx.watch((onWait) =>
+      this.request(url, {
+        expect: 'ajax',
+        signal: this.ctx.signal,
+        accept: isProductJs,
+        // `.js` products go on after the click's access ends; one that then fails pauses (§12.3).
+        accessEnded: () => this.deps.access.hasEnded(this.scope.origin),
+        onWait,
+      }),
+    );
     return { step: stepOf(outcome, this.now()), ms: Math.max(0, this.now() - started) };
   }
 

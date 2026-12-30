@@ -28,6 +28,7 @@ import { imageQueue } from '../images';
 import { useLastUse } from '../last-use';
 import { rememberScroll, scrollOf, useListView } from '../listView';
 import { useMembership } from '../membership';
+import { useTellOldest } from '../oldest-product';
 import { useSelection } from '../selection';
 import { useSetting } from '../settings';
 import { BestsellersBlock } from './BestsellersBlock';
@@ -525,6 +526,7 @@ export function ProductBrowser({
   const canAsk = use(CanAskContext);
   const loaded = useBrowseRows(db, snapshot);
   const { items } = loaded;
+  useTellOldest(snapshot, loaded);
   const [view, setView] = useListView(snapshot.storeKey);
   const { query, filters, open } = view;
   const saved = useMembership(snapshot.storeKey);

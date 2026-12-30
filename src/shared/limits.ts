@@ -57,6 +57,9 @@ export const HEAVY_JOBS_MAX = 2;
 /** §5.4, B7: a request with no answer, or no new bytes, for this long is stopped (not a total limit). */
 export const REQUEST_STALL_MS = 30_000;
 
+/** §5.4, B7: a load's answer that takes longer than this makes its row say that the store is slow. */
+export const SLOW_ANSWER_MS = 10_000;
+
 /** §5.4: the most a response may hold, counted while it arrives. */
 export const RESPONSE_JSON_MAX_BYTES = 20_000_000;
 export const RESPONSE_HTML_MAX_BYTES = 10_000_000;

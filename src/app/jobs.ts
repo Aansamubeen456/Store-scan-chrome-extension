@@ -31,6 +31,7 @@ import { logDiagnostic } from '../platform/diagnostics';
 import { errorName } from '../shared/diagnostics';
 import { SAVE_END_AGAIN_MS } from '../shared/limits';
 import { isQuotaError } from '../shared/quota';
+import { JobWaits, type JobWait, type OnWait } from './job-waits';
 import { releaseAll, takeJobLocks, tryHold, type BlockedBy, type HeldLock } from './locks';
 
 /** The channel every panel hears "jobs changed" on (§5.7). */
@@ -52,6 +53,8 @@ export interface JobContext {
   ): Promise<void>;
   /** Pauses the job itself, e.g. on a long wait from the store or when offline (§5.6). */
   pause(reason: JobReason): Promise<void>;
+  /** Sends one of the job's requests, so that its row can say what it waits for (B7, §5.4). */
+  watch<T>(send: (onWait: OnWait) => Promise<T>): Promise<T>;
 }
 
 /** How a run ended. A run that returns after its signal aborted is recorded as paused or cancelled. */
@@ -126,6 +129,8 @@ export class JobEngine {
    */
   private readonly unsaved = new Map<string, UnsavedEnd>();
   private saveAgain: ReturnType<typeof setTimeout> | undefined;
+  /** What the runs here wait for: only this panel's views hear of it (B7). */
+  private readonly waits = new JobWaits(() => this.notifyLocal());
   private draining = false;
   /** A lock freed up while the queue was being tried: try it again before stopping (§5.7). */
   private drainAgain = false;
@@ -290,6 +295,11 @@ export class JobEngine {
     return moved(job, end.to, end.reason, end.at) ?? job;
   }
 
+  /** What a job running in this panel waits for, or null (B7). */
+  waitOf(jobId: string): JobWait | null {
+    return this.waits.of(jobId);
+  }
+
   /** Something would pause if this panel were closed. */
   get hasRuns(): boolean {
     return this.running.size > 0;
@@ -307,6 +317,7 @@ export class JobEngine {
   /** Stops the runs, forgets the queue and stops listening, as when the panel's page goes away. */
   close(): void {
     this.stopAll();
+    this.waits.close();
     this.unsaved.clear();
     clearTimeout(this.saveAgain);
     this.queue.splice(0);
@@ -372,6 +383,7 @@ export class JobEngine {
       pause: async (reason) => {
         await this.pause(job.id, reason);
       },
+      watch: (send) => this.waits.watch(job.id, send),
     };
     let outcome: JobOutcome | null = null;
     let threw = false;
@@ -397,6 +409,7 @@ export class JobEngine {
     } finally {
       const entry = this.running.get(job.id);
       this.running.delete(job.id);
+      this.waits.forget(job.id);
       // Others are told only once Chrome has really freed the locks: told sooner, a waiting job
       // could find them still taken and miss its turn (§5.7).
       if (entry !== undefined) await releaseAll(entry.locks);

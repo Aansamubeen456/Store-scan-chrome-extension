@@ -140,14 +140,20 @@ class MembershipLoad extends ListLoad {
       }
       const page = this.members.page;
       const started = this.now();
-      const outcome = await this.request(
-        collectionProductsUrl(this.scope.origin, this.scope.prefix, collection.handle, page),
-        {
+      const url = collectionProductsUrl(
+        this.scope.origin,
+        this.scope.prefix,
+        collection.handle,
+        page,
+      );
+      const outcome = await this.ctx.watch((onWait) =>
+        this.request(url, {
           expect: 'json',
           signal: this.signal,
           accept: isProductsPage,
           accessEnded: () => this.deps.access.hasEnded(this.scope.origin),
-        },
+          onWait,
+        }),
       );
       const step = stepOf(outcome, this.now());
       if (step.kind === 'cancelled') return PAUSED;

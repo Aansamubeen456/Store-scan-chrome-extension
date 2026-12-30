@@ -15,12 +15,13 @@ import type { CatalogSnapshotRow } from '../../db/schema';
 import { PRODUCTS_PAGE_SIZE, PRODUCTS_PAGES_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { CanAskContext, CatalogContext, type CatalogTools } from '../catalog';
+import { useCollectionOnly } from '../collection-only';
 import { sectionOfJob } from '../job-sections';
 import { useSetting } from '../settings';
 import { CollectionsBlock } from './CollectionsSection';
 import { CompareBlock } from './CompareBlock';
 import { Icon } from './Icon';
-import { JobList, readerOf, timeOf } from './JobRow';
+import { JobList, readerOf, timeOf, whenOf } from './JobRow';
 import { Note } from './Message';
 import { OlderLoads } from './OlderLoads';
 import { ProductBrowser } from './ProductBrowser';
@@ -28,6 +29,8 @@ import { SaveSize } from './SaveSize';
 import { SectionPanel } from './Sections';
 
 const JOBS_SHOWN = 5;
+/** Products that only a collection showed, listed at once: the count says how many there are. */
+const COLLECTION_ONLY_SHOWN = 50;
 
 /** This store's catalog jobs, newest first, followed through every window's changes (§5.7). */
 function useStoreData(tools: CatalogTools, storeKey: string) {
@@ -129,6 +132,37 @@ function EnrichmentLines({ report }: { report: EnrichmentReport }) {
   );
 }
 
+/** Products a collection holds that this load doesn't have (F5 step 7), whatever the reason. */
+function CollectionOnlyList({ snapshot }: { snapshot: CatalogSnapshotRow }) {
+  const found = useCollectionOnly(snapshot, COLLECTION_ONLY_SHOWN);
+  if (found === null) return null;
+  const { total, products } = found;
+  const W = STRINGS.catalog.collectionOnly;
+  return (
+    <details className="more">
+      <summary>{W.count(total)}</summary>
+      <p className="panel__muted">{W.why}</p>
+      <ul className="panel__list">
+        {products.map(({ id, known, collections, readAt }) => (
+          <li key={id}>
+            {known === null
+              ? W.unnamed(id)
+              : W.named(
+                  known.title === '' ? STRINGS.browse.untitled : known.title,
+                  known.handle,
+                )}{' '}
+            <span className="panel__muted">{W.where(collections, whenOf(readAt))}</span>
+          </li>
+        ))}
+        {total > products.length ? <li>{W.more(total - products.length)}</li> : null}
+      </ul>
+      {products.some(({ known }) => known === null) ? (
+        <p className="panel__muted">{W.unnamedHint}</p>
+      ) : null}
+    </details>
+  );
+}
+
 const Sources = ({ snapshot }: { snapshot: CatalogSnapshotRow }) =>
   snapshot.source.map((source) => (
     <p key={source} className="panel__muted">
@@ -176,6 +210,7 @@ function LatestLoad({
       )}
       {usual ? null : <Sources snapshot={snapshot} />}
       <ReportLines report={report} currency={snapshot.currency} />
+      <CollectionOnlyList key={snapshot.id} snapshot={snapshot} />
       {snapshot.enrichment !== undefined ? <EnrichmentLines report={snapshot.enrichment} /> : null}
       <details className="more">
         <summary>{STRINGS.catalog.about}</summary>

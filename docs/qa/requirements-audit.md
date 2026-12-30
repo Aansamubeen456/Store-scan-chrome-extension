@@ -39,6 +39,9 @@ match §B9 exactly, and every setting has the default and range F14 gives it.
 
 ## 2. Required, but not built
 
+**Items 16, 18 and 21 were built on 2026-12-30**, in SRS v1.60 (R490–R492) and DESIGN v1.74 (V559–V561).
+The table shows how it was in `0ff089b`.
+
 | # | What is missing | Requirement | Put off by a decision? |
 | --- | --- | --- | --- |
 | 11 ✔ | **Headless stores have no catalog:** no Products or Collections tab, so neither the Storefront API nor the sitemap can be used there. | B5 (S4), F5 fallbacks | R266 said "later"; it never came |
@@ -46,12 +49,12 @@ match §B9 exactly, and every setting has the default and range F14 gives it.
 | 13 ✔ | **A product with 250 variants or more** is marked as maybe cut off, but the rest isn't fetched, except in a full load through the Storefront API. | F5 step 2b | No |
 | 14 ✔ | **The check against the store's sitemap** ("possibly missed: N") after a load. | F5 step 7 (optional) | No |
 | 15 ✔ | **The other ways to load a store aren't offered after a plain refusal (403).** | F5 fallbacks | No |
-| 16 ✔ | **"Oldest product date"** on the store's card. | F2 output | No |
+| 16 ✔ | **Built.** **"Oldest product date"** on the store's card. | F2 output | No |
 | 17 ✔ | **Shopify's own apps "by Shopify":** the label exists, but no entry in the app list uses it. The list also has no page builders, and one currency entry. | F4 | R336 for one builder |
-| 18 ✔ | **A note that a store is slow.** During waits and retries of a product load, the panel says nothing. | B7 | No |
+| 18 ✔ | **Built.** **A note that a store is slow.** During waits and retries of a product load, the panel says nothing. | B7 | No |
 | 19 ✔ | **Page images on Shopify's image server are saved at the largest size the page names.** If a page names only a 600 px one, that is what is saved, without a hint. | F9 "Size label" | R386, for the presets |
 | 20 ✔ | **"Export your history" after a failed database upgrade** has no export behind it. It can't happen while the database is at version 1, but has to exist before version 2. | F0 | R450 |
-| 21 | Products found through a collection but missing from the catalog are counted, not listed. | F5 step 7 | No |
+| 21 | **Built.** Products found through a collection but missing from the catalog are counted, not listed. | F5 step 7 | No |
 | 22 | "Rescan changed pages" after the store changed during a load. | F5 fallbacks | No |
 | 23 | A rescan after the user accepts a cookie notice. The panel only says to scan again. | F4 | No |
 | 24 | A collection can't be browsed by itself in its own order; that needs the whole catalog and the run over all collections. | F6 | No |

@@ -143,14 +143,14 @@ export class ListLoad {
     while (this.cursor.stop === null) {
       const page = this.cursor.nextPage;
       const started = this.now();
-      const outcome = await this.request(
-        collectionsPageUrl(this.scope.origin, this.scope.prefix, page),
-        {
+      const outcome = await this.ctx.watch((onWait) =>
+        this.request(collectionsPageUrl(this.scope.origin, this.scope.prefix, page), {
           expect: 'json',
           signal: this.signal,
           accept: isCollectionsPage,
           accessEnded: () => this.deps.access.hasEnded(this.scope.origin),
-        },
+          onWait,
+        }),
       );
       const step = stepOf(outcome, this.now());
       this.listWaitedMs += Math.max(0, this.now() - started);

@@ -1,12 +1,15 @@
 // The store profile card (SRS F2 Output). Every value names its source, visibly and on hover (F2
 // acceptance, R235); store-written text is shown as plain text only — React escapes it. The
 // counts always show: "unknown" when the store didn't report them (F2 edge case "/meta.json
-// 404"). The theme's labels are F3's; apps come with F4 (M3), the oldest product date with F5 (M2).
+// 404"). The theme's labels are F3's; apps have their own tab (F4). The oldest product date is there
+// once products were loaded (F5).
 import { useContext, useState } from 'react';
 import { COUNT_CAP, type Sourced, type StoreProfile } from '../../core/shopify/profile';
 import { themeLabels, type ThemeLabel } from '../../core/shopify/theme';
 import { STRINGS } from '../../shared/strings';
 import { FingerprintsContext } from '../fingerprints';
+import type { OldestProduct } from '../oldest-product';
+import { dayOf } from './day';
 
 type Row = Exclude<keyof StoreProfile, 'theme'>;
 
@@ -131,13 +134,32 @@ export function ThemeSection({
   );
 }
 
+/** F2's "oldest product date": labelled as exactly that, since it isn't when the store began. */
+function OldestRow({ oldest }: { oldest: OldestProduct }) {
+  const { day, products, complete, at } = oldest;
+  return (
+    <div className="profile__row profile__row--wide">
+      <dt>{STRINGS.profile.oldest.label}</dt>
+      <dd title={STRINGS.profile.oldest.sourceTitle(dateTimeOf(at))}>
+        <span className="profile__value">{dayOf(day)}</span>{' '}
+        <span className="profile__source">
+          ({STRINGS.profile.oldest.source(products, complete)})
+        </span>
+      </dd>
+    </div>
+  );
+}
+
 export function ProfileCard({
   profile,
   asOf,
+  oldest = null,
   headless = false,
 }: {
   profile: StoreProfile;
   asOf?: number;
+  /** From the latest product load; null without one. */
+  oldest?: OldestProduct | null;
   /** S4: the view shows "Headless — no Online Store theme" itself, so the card shows no theme. */
   headless?: boolean;
 }) {
@@ -169,6 +191,7 @@ export function ProfileCard({
             </div>
           );
         })}
+        {oldest === null ? null : <OldestRow oldest={oldest} />}
       </dl>
       {headless ? null : <ThemeSection theme={profile.theme} headless={false} />}
     </section>

@@ -198,14 +198,17 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
   protected accessEnded = (): boolean => this.deps.access.hasEnded(this.scope.origin);
 
   protected async ask(url: string, options: AskOptions): Promise<Step> {
-    const outcome = await this.request(url, {
-      expect: options.expect,
-      signal: this.signal,
-      accept: options.accept,
-      accessEnded: this.accessEnded,
-      ...(options.jsonBody === undefined ? {} : { jsonBody: options.jsonBody }),
-      ...(options.throttled === undefined ? {} : { throttled: options.throttled }),
-    });
+    const outcome = await this.ctx.watch((onWait) =>
+      this.request(url, {
+        expect: options.expect,
+        signal: this.signal,
+        accept: options.accept,
+        accessEnded: this.accessEnded,
+        onWait,
+        ...(options.jsonBody === undefined ? {} : { jsonBody: options.jsonBody }),
+        ...(options.throttled === undefined ? {} : { throttled: options.throttled }),
+      }),
+    );
     return stepOf(outcome, this.now());
   }
 

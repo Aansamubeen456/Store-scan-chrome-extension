@@ -483,6 +483,8 @@ export interface PageServer {
   seen: SeenRequest[];
   /** Holds the host's answers at `path` (by default `/meta.json`) until the returned function is called. */
   hold(host: string, path?: string): () => void;
+  /** The host's next answer at `path` asks to be asked again after `seconds` (429). */
+  limitNext(host: string, path: string, seconds: number): void;
   /** Where product 4's picture is from now on; null puts it back. */
   moveElsewhere(address: string | null): void;
   /** What the online store's product list holds from now on; null puts `FIXTURE_PRODUCTS` back. */
@@ -574,6 +576,7 @@ export async function startPageServer(): Promise<PageServer> {
   const sockets = new Set<Socket>();
   const seen: SeenRequest[] = [];
   const held = new Map<string, Promise<void>>();
+  const limits = new Map<string, number>();
   const hiddenCollections = new Set<string>();
   const missing = new Set<string>();
   let elsewhere: string | null = null;
@@ -645,6 +648,14 @@ export async function startPageServer(): Promise<PageServer> {
       request.on('end', () => answerHidden(path, port, body, response));
       return;
     }
+    const limited = limits.get(`${host}${path}`);
+    if (limited !== undefined) {
+      limits.delete(`${host}${path}`);
+      return send(response, 'text/plain', 'Too many requests', 429, {
+        'retry-after': String(limited),
+        'access-control-allow-origin': '*',
+      });
+    }
     if (catalog) {
       const page = Number(address.searchParams.get('page'));
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
@@ -704,6 +715,9 @@ export async function startPageServer(): Promise<PageServer> {
     url: (host, path) => `http://${host}:${port}${path}`,
     seen,
     missing,
+    limitNext: (host, path, seconds) => {
+      limits.set(`${host}${path}`, seconds);
+    },
     moveElsewhere: (address) => {
       elsewhere = address;
     },

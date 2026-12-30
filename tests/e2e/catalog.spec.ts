@@ -152,6 +152,68 @@ test('[D37] a load cut off by closing the panel is shown as paused on a full dis
   await expect(panel.getByText(STRINGS.catalog.count(total, total))).toBeVisible();
 });
 
+test('[F2] the store’s card names the oldest product’s date once products are loaded', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  const card = panel.getByRole('region', { name: STRINGS.profile.heading });
+  const { label, source, sourceTitle } = STRINGS.profile.oldest;
+  await expect(card).toBeVisible();
+  await expect(card.getByText(label)).toHaveCount(0);
+
+  await showSection(panel, 'products');
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  await showSection(panel, 'overview');
+  // 15 January at the store: the same day whatever this computer's own time zone is.
+  const day = await panel.evaluate(() =>
+    new Date('2026-01-15T00:00:00Z').toLocaleDateString([], {
+      dateStyle: 'medium',
+      timeZone: 'UTC',
+    }),
+  );
+  const value = card.locator('dt', { hasText: label }).locator('xpath=following-sibling::dd');
+  await expect(value).toHaveText(`${day} (${source(FIXTURE_PRODUCTS.length, true)})`);
+  // It says that it isn't when the store began.
+  await expect(value).toHaveAttribute('title', new RegExp(`${sourceTitle('|').split('|')[1]}$`));
+});
+
+test('[F5] a load says that the store asked to wait, and that it is slow, until answers come again', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  test.setTimeout(90_000);
+  const url = unique(server.url(STORES.online, '/store.html'));
+  await openTab(context, url);
+  await clickIcon(context, extensionId, url);
+  await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+  await showSection(panel, 'products');
+  const jobs = panel.locator('.jobs');
+  const { limited, slow } = STRINGS.jobs.wait;
+
+  server.limitNext(STORES.online, '/cart.js', 4);
+  const release = server.hold(STORES.online, '/products.json');
+  await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+  await expect(jobs.getByText(limited('').replace(/\.$/, ''))).toBeVisible();
+  // It goes on by itself; then the list takes longer than 10 seconds.
+  await expect(jobs.getByText(slow)).toBeVisible({ timeout: 30_000 });
+  await expect(jobs.getByText(limited('').replace(/\.$/, ''))).toHaveCount(0);
+  await expect(
+    panel.getByText(`${STRINGS.jobs.catalog} — ${STRINGS.jobs.state.running}`),
+  ).toBeVisible();
+  release();
+  await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+  await expect(jobs.getByText(slow)).toHaveCount(0);
+});
+
 test('[F5] a complete load whose count isn’t the store’s own says why', async ({
   context,
   extensionId,

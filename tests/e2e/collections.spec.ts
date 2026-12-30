@@ -4,7 +4,7 @@
 import { expect } from '@playwright/test';
 import { STRINGS } from '../../src/shared/strings';
 import { clickIcon, heading, openTab, test, unique, showSection } from './page-fixture';
-import { FIXTURE_COLLECTIONS, STORES } from './server';
+import { FIXTURE_COLLECTIONS, FIXTURE_PRODUCTS, STORES } from './server';
 
 test('[F6] lists the collections, finds one, and loads its products in its own order', async ({
   context,
@@ -57,6 +57,49 @@ test('[F6] lists the collections, finds one, and loads its products in its own o
   ]);
   // The product list's own section shows no collection load as its latest (F13).
   await expect(panel.locator('.catalog__latest')).toHaveCount(0);
+});
+
+test('[F5] [F6] the latest load lists the products that only a collection showed', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const url = unique(server.url(STORES.online, '/store.html'));
+  // Products 1 to 3 aren't in the product list, but the collection Shirts still lists them.
+  server.listProducts(FIXTURE_PRODUCTS.slice(3));
+  try {
+    await openTab(context, url);
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+    await showSection(panel, 'products');
+    await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+    await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+    const W = STRINGS.catalog.collectionOnly;
+    const latest = panel.locator('.catalog__latest');
+    await expect(latest.getByText(W.why)).toHaveCount(0);
+
+    await showSection(panel, 'collections');
+    const section = panel.getByRole('region', { name: STRINGS.collections.heading });
+    await section.getByRole('button', { name: STRINGS.collections.load }).click();
+    await section.getByRole('button', { name: STRINGS.collections.loadOne('Shirts') }).click();
+    await expect(section.getByText(STRINGS.collections.loaded(5, true))).toBeVisible();
+
+    await showSection(panel, 'products');
+    await latest.getByText(W.count(3)).click();
+    await expect(latest.getByText(W.why)).toBeVisible();
+    for (const n of [1, 2, 3]) {
+      await expect(
+        latest.getByRole('listitem').filter({
+          hasText: `${W.named(`Fixture product ${n}`, `fixture-product-${n}`)} in Shirts, read `,
+        }),
+      ).toHaveCount(1);
+    }
+    // Every one of them has a name: nothing is said about numbers.
+    await expect(latest.getByText(W.unnamedHint)).toHaveCount(0);
+  } finally {
+    server.listProducts(null);
+  }
 });
 
 test('[F6] a collection the store doesn’t publish says so, and saves nothing', async ({
