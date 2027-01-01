@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { savedFilesOf } from '../../src/app/export';
 import { countImages, isCollectionImages } from '../../src/app/product-images';
-import { PAUSED } from '../../src/app/snapshot-load';
+import { PAUSED } from '../../src/app/store-run';
 import { retryWays, type ImageItem } from '../../src/core/images/job';
 import type { JobRecord } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';

@@ -37,6 +37,8 @@ function jobLabel(job: JobRecord): string {
   if (job.type === 'collections-list') return STRINGS.jobs.collectionsList;
   if (job.type === 'membership') return STRINGS.jobs.membership;
   if (job.type === 'enrich') return STRINGS.jobs.enrich;
+  if (job.type === 'verify') return STRINGS.jobs.verify;
+  if (job.type === 'missed') return STRINGS.jobs.missed;
   if (job.type === 'product-images') return STRINGS.jobs.images;
   if (job.type === 'page-images') return STRINGS.jobs.pageImages;
   if (job.type === 'export') {
@@ -84,6 +86,10 @@ function askText(ask: FallbackAsk): string {
         ask.collections ?? null,
         minutes,
       );
+    case 'check-files':
+      return STRINGS.catalog.ask.checkFiles(ask.requests ?? 0);
+    case 'missed':
+      return STRINGS.catalog.ask.missed(ask.requests ?? 0, minutes);
   }
 }
 
@@ -214,6 +220,8 @@ const TONES: Record<JobRecord['state'], 'good' | 'busy' | 'warn' | 'plain'> = {
 const ASKS_STORE: ReadonlySet<JobRecord['type']> = new Set<JobRecord['type']>([
   'catalog',
   'enrich',
+  'verify',
+  'missed',
   'collections-list',
   'collection',
   'membership',

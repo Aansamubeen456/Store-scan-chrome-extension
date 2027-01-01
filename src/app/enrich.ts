@@ -37,7 +37,7 @@ import { STORE_REQUESTS_MAX } from '../shared/limits';
 import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
 import { storeRequest } from './net';
-import { PAUSED, stepOf, type CatalogDeps, type Step } from './snapshot-load';
+import { PAUSED, stepOf, type CatalogDeps, type Step } from './store-run';
 
 /** What an enrichment job is about: one catalog snapshot, read under its own market. */
 export interface EnrichScope {

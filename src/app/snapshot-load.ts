@@ -1,155 +1,31 @@
-// What every catalog load shares (SRS F5, F5-FB; docs/DESIGN.md §5.1 V242, §5.3, §5.6, §7.2, §12.3): one answer
-// as a load sees it, pausing itself, `/cart.js` for the currency, and saving each settled piece with
-// the cursor in one checkpoint. `app/pages-load.ts` reads `products.json` pages; `app/catalog-fallback.ts`
-// reads Storefront GraphQL or the sitemap's products; `app/asking-load.ts` is what they do beyond that.
-import type { CatalogReport, CatalogScope, CatalogStop, PageFailure } from '../core/catalog/load';
+// What every catalog load shares beyond asking the store (SRS F5, F5-FB; docs/DESIGN.md §5.3, §5.6, §7.2):
+// carrying on from its cursor, and saving each settled piece with the cursor in one checkpoint.
+// `app/pages-load.ts` reads `products.json` pages; `app/catalog-fallback.ts` reads Storefront GraphQL or
+// the sitemap's products; `app/asking-load.ts` is what they do beyond that.
+import type { AskingCursor } from '../core/catalog/asking';
+import type { CatalogReport, CatalogScope, CatalogStop } from '../core/catalog/load';
 import { recordHash, type ProductRecord, type ProductSource } from '../core/catalog/record';
-import {
-  addError,
-  type ErrorSummary,
-  type JobCursor,
-  type JobProgress,
-  type JobReason,
-} from '../core/jobs/job';
-import type { Outcome } from '../core/net/limiter';
-import type { Expect } from '../core/net/request';
-import { cartCurrency, cartUrl, isCartAnswer } from '../core/shopify/products';
-import type { ParseSitemap } from '../core/shopify/sitemap';
+import { addError, type ErrorSummary, type JobProgress, type JobReason } from '../core/jobs/job';
 import {
   CATALOG_PAGE_STORES,
   getProductsSnapshot,
-  SnapshotGone,
   snapshotProductIds,
   writeCatalogPage,
   type CatalogPageWrite,
   type JobItemRow,
 } from '../db/catalog';
-import type { StoreScanDb } from '../db/open';
 import type {
   CatalogSnapshotRow,
   ProductRecordRow,
   ProductsSnapshotRow,
   SnapshotProductRow,
 } from '../db/schema';
-import { logDiagnostic } from '../platform/diagnostics';
-import type { DiagnosticCode } from '../shared/diagnostics';
 import { RESUME_WINDOW_MS } from '../shared/limits';
-import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome } from './jobs';
-import { storeRequest, type StoreRequestOptions } from './net';
-
-export interface CatalogDeps {
-  db: StoreScanDb;
-  /** The panel's record of the click's store access (§12.3). */
-  access: { hasEnded(origin: string): boolean };
-  extensionVersion: string;
-  /** The panel's XML parser (§6.5): only the panel has a DOM. A sitemap load fails without it. */
-  parseSitemap?: ParseSitemap;
-  /** Tests pass their own; the panel's is `storeRequest`. */
-  request?: (url: string, options: StoreRequestOptions) => Promise<Outcome>;
-  pinCeiling?: (host: string, ceiling: number) => () => void;
-  now?: () => number;
-  /** A run paused itself: the panel may resume it once by itself (§5.6). */
-  onSelfPause?(jobId: string, reason: JobReason, until: number | null): void;
-}
-
-/** Readers turned off by a changed format stay off until the panel reopens (§6.7, D41). */
-/** A reader: of products, or of the collection list (F6). */
-export type ReaderName = ProductSource | 'collections.json';
-
-const readersOff = new Set<ReaderName>();
-
-export function isProductsReaderOff(): boolean {
-  return readersOff.has('products.json');
-}
-
-export function isReaderOff(source: ReaderName): boolean {
-  return readersOff.has(source);
-}
-
-/** A reader's answers changed shape: off for this panel, and noted in the diagnostics log. */
-export function turnReaderOff(source: ReaderName, origin: string, code: DiagnosticCode): void {
-  readersOff.add(source);
-  logDiagnostic({ area: 'catalog', code, storeDomain: new URL(origin).hostname });
-}
-
-/** One answer, as a load sees it. */
-export type Step =
-  | { kind: 'json'; value: unknown; apiVersion?: string }
-  | { kind: 'xml'; text: string }
-  | { kind: 'pause'; reason: JobReason; until: number | null }
-  | { kind: 'stopped-by-store' }
-  /** A plain 403: this address is refused, and asked no more; another way in may work (§5.4). */
-  | { kind: 'refused' }
-  | { kind: 'failed'; reason: PageFailure }
-  | { kind: 'cancelled' };
-
-/** Why a step that isn't the answer hoped for gave nothing, for a report. */
-export function failureOf(step: Step): PageFailure {
-  if (step.kind === 'failed') return step.reason;
-  return step.kind === 'refused' ? 'not-available' : 'unexpected-answer';
-}
-
-export function stepOf(outcome: Outcome, now: number): Step {
-  switch (outcome.kind) {
-    case 'json':
-      return outcome.apiVersion === undefined
-        ? { kind: 'json', value: outcome.value }
-        : { kind: 'json', value: outcome.value, apiVersion: outcome.apiVersion };
-    case 'xml':
-      return { kind: 'xml', text: outcome.text };
-    case 'paused':
-      return { kind: 'pause', reason: 'store-limiting', until: outcome.until };
-    case 'rate-limited':
-      // limitedRequest waits or pauses on a 429; this is only reached if it is bypassed.
-      return { kind: 'pause', reason: 'store-limiting', until: now + outcome.retryAfterMs };
-    case 'offline':
-      return { kind: 'pause', reason: 'offline', until: null };
-    case 'access-ended':
-      return { kind: 'pause', reason: 'access-ended', until: null };
-    case 'cancelled':
-      return { kind: 'cancelled' };
-    // S5 and S6: stop at once, no automatic retry (F5 step 1, B5).
-    case 'password':
-    case 'challenge':
-    case 'blocked':
-      return { kind: 'stopped-by-store' };
-    case 'refused':
-      return { kind: 'refused' };
-    case 'failed':
-      return { kind: 'failed', reason: outcome.last };
-    case 'server-error':
-    case 'network-error':
-    case 'timeout':
-    case 'too-large':
-    case 'redirected':
-      return { kind: 'failed', reason: outcome.kind };
-    case 'not-available':
-      return { kind: 'failed', reason: 'not-available' };
-    // A load never asks for an image: neither kind can answer it.
-    case 'unexpected-answer':
-    case 'unexpected-page':
-    case 'html':
-    case 'image':
-    case 'image-file':
-      return { kind: 'failed', reason: 'unexpected-answer' };
-  }
-}
-
-/** What the run returns once it has paused itself: the engine records the pause, not this. */
-export const PAUSED: JobOutcome = { state: 'completed_with_gaps', reason: 'finished-with-gaps' };
-
-export interface AskOptions {
-  expect: Expect;
-  accept(value: unknown): boolean;
-  jsonBody?: string;
-  throttled?(value: unknown): boolean;
-  /** One try, whatever goes wrong (R209). */
-  once?: boolean;
-}
+import { StoreRun, type CatalogDeps } from './store-run';
 
 /** What every load's cursor holds. */
-export interface LoadCursor extends JobCursor {
+export interface LoadCursor extends AskingCursor {
   currency: string | null;
   received: number;
   stop: CatalogStop | null;
@@ -163,6 +39,33 @@ export interface ProductToSave {
   variantsMayBeCut?: boolean;
 }
 
+/** Records and rows for the products to save, prepared before the transaction (§7.2, V40). */
+export async function productRows(
+  snapshotId: string,
+  products: readonly ProductToSave[],
+  source: ProductSource,
+  fetchedAt: number,
+): Promise<{ records: ProductRecordRow[]; rows: SnapshotProductRow[] }> {
+  const records: ProductRecordRow[] = [];
+  const rows: SnapshotProductRow[] = [];
+  for (const { record, fetchIndex, page, variantsMayBeCut } of products) {
+    const hash = await recordHash(record);
+    records.push({ hash, product: record });
+    const row: SnapshotProductRow = {
+      snapshotId,
+      productId: record.id,
+      hash,
+      fetchIndex,
+      page,
+      source,
+      fetchedAt,
+    };
+    if (variantsMayBeCut === true) row.variantsMayBeCut = true;
+    rows.push(row);
+  }
+  return { records, rows };
+}
+
 /** What a checkpoint writes beside its new products. */
 export interface AlsoSaved {
   /** The job's items with their result: a sitemap's products, a load's missing ones. */
@@ -172,109 +75,27 @@ export interface AlsoSaved {
 }
 
 /** One load of one snapshot: the piece every reader's load builds on. */
-export abstract class SnapshotLoad<C extends LoadCursor> {
-  protected readonly now: () => number;
-  private readonly request: NonNullable<CatalogDeps['request']>;
-  protected readonly signal: AbortSignal;
+export abstract class SnapshotLoad<C extends LoadCursor> extends StoreRun<C, CatalogScope> {
   protected seen = new Set<string>();
   protected headerSaved = false;
   protected startedAt: number;
-  protected errors: ErrorSummary;
-  /** This run's answers and how long they took: the pace a question's time is told by (V244). */
-  protected readonly answered = { requests: 0, ms: 0 };
 
   constructor(
-    protected readonly deps: CatalogDeps,
-    protected readonly ctx: JobContext,
-    protected readonly scope: CatalogScope,
+    deps: CatalogDeps,
+    ctx: JobContext,
+    scope: CatalogScope,
     protected readonly snapshotId: string,
     own: AbortSignal,
-    protected cursor: C,
+    cursor: C,
   ) {
-    this.now = deps.now ?? Date.now;
-    this.request = deps.request ?? storeRequest;
-    this.signal = AbortSignal.any([ctx.signal, own]);
+    super(deps, ctx, scope, own, cursor);
     this.startedAt = ctx.job.startedAt ?? this.now();
-    this.errors = ctx.job.errorSummary;
   }
 
   /** The sources the snapshot's header lists (P8). */
   protected abstract readonly sources: ProductSource[];
-  protected abstract load(): Promise<JobOutcome>;
   protected abstract report(cursor: C): CatalogReport;
   protected abstract complete(report: CatalogReport): boolean;
-
-  async run(): Promise<JobOutcome> {
-    try {
-      return await this.load();
-    } catch (error) {
-      if (error instanceof SnapshotGone) return { state: 'failed', reason: 'data-deleted' };
-      // A full disk rolls the whole piece back; the job pauses (§7.4).
-      if (isQuotaError(error)) return this.pause('disk-full', null);
-      // `JobNotRunning` (paused or cancelled meanwhile) and our own faults: the engine decides.
-      throw error;
-    }
-  }
-
-  /** For a job that goes on with another way in: what failed so far (R209). */
-  get errorsSoFar(): ErrorSummary {
-    return this.errors;
-  }
-
-  protected accessEnded = (): boolean => this.deps.access.hasEnded(this.scope.origin);
-
-  protected async ask(url: string, options: AskOptions): Promise<Step> {
-    const started = this.now();
-    const outcome = await this.ctx.watch((onWait) =>
-      this.request(url, {
-        expect: options.expect,
-        signal: this.signal,
-        accept: options.accept,
-        accessEnded: this.accessEnded,
-        onWait,
-        ...(options.jsonBody === undefined ? {} : { jsonBody: options.jsonBody }),
-        ...(options.throttled === undefined ? {} : { throttled: options.throttled }),
-        ...(options.once === true ? { once: true } : {}),
-      }),
-    );
-    this.answered.requests += 1;
-    this.answered.ms += Math.max(0, this.now() - started);
-    return stepOf(outcome, this.now());
-  }
-
-  protected async pause(reason: JobReason, until: number | null): Promise<JobOutcome> {
-    await this.ctx.pause(reason);
-    this.deps.onSelfPause?.(this.ctx.job.id, reason, until);
-    return PAUSED;
-  }
-
-  /**
-   * F5 step 0: the currency of the store's Ajax prices, from `/cart.js` in the same request mode.
-   * Null when it couldn't be read: "Currency not confirmed". An outcome when the load ends here.
-   */
-  protected async cartCurrency(): Promise<{ currency: string | null } | JobOutcome> {
-    // `/cart.js` needs the click's access: most stores don't let other pages read it (§12.3).
-    if (this.accessEnded()) return this.pause('access-ended', null);
-    const step = await this.ask(cartUrl(this.scope.origin, this.scope.prefix), {
-      expect: 'ajax',
-      accept: isCartAnswer,
-    });
-    switch (step.kind) {
-      case 'json':
-        return { currency: cartCurrency(step.value) };
-      case 'pause':
-        return this.pause(step.reason, step.until);
-      case 'cancelled':
-        return PAUSED;
-      case 'stopped-by-store':
-        return { state: 'failed', reason: 'stopped-by-store' };
-      // A refused cart says nothing about the products (§5.4): they load, "Currency not confirmed".
-      case 'refused':
-      case 'xml':
-      case 'failed':
-        return { currency: null };
-    }
-  }
 
   /**
    * Carries on from a saved cursor: its snapshot must still be there if one was written, and the
@@ -294,30 +115,11 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
     return null;
   }
 
-  /** Records and rows for the products to save, prepared before the transaction (§7.2, V40). */
-  protected async rowsFor(
+  protected rowsFor(
     products: ProductToSave[],
     source: ProductSource,
-  ): Promise<{ records: ProductRecordRow[]; rows: SnapshotProductRow[] }> {
-    const fetchedAt = this.now();
-    const records: ProductRecordRow[] = [];
-    const rows: SnapshotProductRow[] = [];
-    for (const product of products) {
-      const hash = await recordHash(product.record);
-      records.push({ hash, product: product.record });
-      const row: SnapshotProductRow = {
-        snapshotId: this.snapshotId,
-        productId: product.record.id,
-        hash,
-        fetchIndex: product.fetchIndex,
-        page: product.page,
-        source,
-        fetchedAt,
-      };
-      if (product.variantsMayBeCut === true) row.variantsMayBeCut = true;
-      rows.push(row);
-    }
-    return { records, rows };
+  ): ReturnType<typeof productRows> {
+    return productRows(this.snapshotId, products, source, this.now());
   }
 
   /**
@@ -325,7 +127,7 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
    * there is something to show — a product, or the load's end — and kept up to date after that
    * (§7.2, V249).
    */
-  protected async save(
+  protected override async save(
     next: C,
     records: ProductRecordRow[] = [],
     rows: SnapshotProductRow[] = [],
@@ -429,7 +231,10 @@ export abstract class SnapshotLoad<C extends LoadCursor> {
    * S5, S6 or a refusal mid-load: stop at once and keep what was saved, marked incomplete (§5.6). Once
    * the list itself was read, only what would have followed is left out.
    */
-  protected async stopped(why: 'stopped-by-store' | 'refused', where: string): Promise<JobOutcome> {
+  protected override async stopped(
+    why: 'stopped-by-store' | 'refused',
+    where: string,
+  ): Promise<JobOutcome> {
     this.errors = addError(this.errors, why, where);
     const next: C =
       this.cursor.stop === null ? { ...this.cursor, stop: why } : this.leftOff(this.cursor);

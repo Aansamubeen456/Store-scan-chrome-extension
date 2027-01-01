@@ -4,6 +4,7 @@
 import { EXPORT_NAMED_MAX } from '../../shared/limits';
 import { STRINGS } from '../../shared/strings';
 import { isCapped } from '../catalog/beyond';
+import { nothingMissed } from '../catalog/check';
 import { catalogLines, enrichmentLines, listLines, membershipLines } from '../catalog/lines';
 import type { ExportCounts, ExportFormat } from './build';
 import {
@@ -235,7 +236,7 @@ export function exportReport(input: ExportReportInput, offset?: number): string 
   const gaps = catalogLines(source.report, source.currency);
   const completeness = [
     ...(source.status === 'complete' && counts.missing === 0
-      ? [R.nothingMissing]
+      ? [nothingMissed(source.report.check) ? STRINGS.catalog.check.complete : R.nothingMissing]
       : source.status === 'in-progress'
         ? [STRINGS.export.unfinished]
         : source.status === 'complete'

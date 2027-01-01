@@ -365,6 +365,73 @@ test('[F5] a product with more than 250 variants is shown with all of them, and 
   }
 });
 
+test('[F5] [P2] [D92] the check for missed products names what the list left out, and one click adds it', async ({
+  context,
+  extensionId,
+  panel,
+  server,
+}) => {
+  const K = STRINGS.catalog.check;
+  const total = FIXTURE_PRODUCTS.length;
+  // The list lost two products between its pages; one of them (the seventh) has left the store since.
+  const [second, seventh] = [FIXTURE_PRODUCTS[1], FIXTURE_PRODUCTS[6]];
+  if (second === undefined || seventh === undefined) throw new Error('seven products');
+  server.listProducts(FIXTURE_PRODUCTS.filter((product) => ![second, seventh].includes(product)));
+  try {
+    const url = unique(server.url(STORES.online, '/store.html'));
+    const page = await openTab(context, url);
+    await page.evaluate(() => {
+      document.cookie = 'cart=shopper-cart; path=/';
+    });
+    await clickIcon(context, extensionId, url);
+    await expect(heading(panel, STRINGS.storeOnline)).toBeVisible();
+    await showSection(panel, 'products');
+    await panel.getByRole('button', { name: STRINGS.catalog.load }).click();
+    // Every page was read: nothing shows that two products are missing.
+    await expect(panel.getByText(STRINGS.catalog.complete)).toBeVisible();
+    const search = panel.getByRole('searchbox', { name: STRINGS.browse.search });
+    await search.fill(second.title);
+    const row = panel.getByRole('button', { name: second.title, exact: true });
+    await expect(panel.getByRole('button', { name: second.title }).first()).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    let before = server.seen.length;
+    await panel.getByRole('button', { name: K.start }).press('Enter');
+    await expect(panel.getByText(K.missing(2, [second.handle, seventh.handle]))).toBeVisible();
+    await expect(panel.getByText(STRINGS.catalog.incomplete)).toBeVisible();
+    const again = panel.getByRole('button', { name: K.again });
+    await expect(again).toBeEnabled();
+    await expect(again).toBeFocused();
+    const asked = () => server.seen.slice(before).filter(({ path }) => !isPicture(path));
+    expect(asked().map(({ path }) => path)).toEqual(['/sitemap.xml', '/sitemap_products_1.xml']);
+    for (const seen of asked())
+      expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+    expect(await violations(panel)).toEqual([]);
+
+    before = server.seen.length;
+    await panel.getByRole('button', { name: K.read(2) }).press('Enter');
+    await expect(panel.getByText(K.complete)).toBeVisible();
+    await expect(panel.getByText(K.added(1))).toBeVisible();
+    await expect(panel.getByText(K.gone(1))).toBeVisible();
+    await expect(panel.getByText(STRINGS.catalog.count(total - 1, total))).toBeVisible();
+    // Its button is gone: the keyboard goes on from the one that is left.
+    await expect(panel.getByRole('button', { name: K.read(2) })).toHaveCount(0);
+    await expect(again).toBeEnabled();
+    await expect(again).toBeFocused();
+    expect(asked().map(({ path }) => path)).toEqual([
+      '/cart.js',
+      `/products/${second.handle}.js`,
+      `/products/${seventh.handle}.js`,
+    ]);
+    for (const seen of asked())
+      expect(seen).toMatchObject({ cookie: undefined, referer: undefined });
+    // The list has it without being opened again.
+    await expect(row).toBeVisible();
+  } finally {
+    server.listProducts(null);
+  }
+});
+
 /** Opens the hidden store, loads its product list, and waits for the empty answer (R204). */
 async function emptyList(
   context: Parameters<typeof openTab>[0],

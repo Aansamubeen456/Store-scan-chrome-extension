@@ -280,11 +280,13 @@ export class HistoryImport {
     { status, report }: ProductsSnapshotRow,
     missing: number,
   ): Partial<SnapshotRow> {
+    // What a check of the whole load found says nothing about what is left of it.
+    const { check: _check, ...unchecked } = report;
     const told =
       missing === 0
         ? report
         : {
-            ...report,
+            ...unchecked,
             received: products,
             failedProducts: (report.failedProducts ?? 0) + missing,
           };

@@ -93,7 +93,7 @@ import { asOtherSite, concurrencyFor, pinCeiling, storeRequest } from './net';
 import type { StoreRequestOptions } from './net';
 import type { BlobRead } from './page-images';
 import type { SiteAccess } from './site-access';
-import { PAUSED } from './snapshot-load';
+import { PAUSED } from './store-run';
 import { ZipFailed, ZipFile } from './zip';
 
 export interface ImageDeps {

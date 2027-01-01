@@ -56,14 +56,8 @@ import {
 import { BEYOND_LIST_PAGES_MAX, STORE_REQUESTS_MAX } from '../shared/limits';
 import { VariantsLoad } from './asking-load';
 import type { JobContext, JobOutcome } from './jobs';
-import {
-  failureOf,
-  isReaderOff,
-  turnReaderOff,
-  type CatalogDeps,
-  type ProductToSave,
-  type Step,
-} from './snapshot-load';
+import type { ProductToSave } from './snapshot-load';
+import { failureOf, isReaderOff, turnReaderOff, type CatalogDeps, type Step } from './store-run';
 
 const settledOf = (step: Step): SettledPage =>
   step.kind === 'json'

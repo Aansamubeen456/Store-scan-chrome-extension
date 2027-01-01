@@ -70,7 +70,7 @@ const large = (more: Parameters<typeof madeUpStore>[0] = {}) =>
   madeUpStore({ products: 510, collections: 12, ...more });
 
 describe('a store with more products than its list gives (SRS F5-FB)', () => {
-  it('[F5] the sitemap names the missing ones, and few are read one by one', async () => {
+  it('[F5] [D91] the sitemap names the missing ones, and few are read one by one', async () => {
     const store = large();
     const { job } = await begin(store);
     expect(job).toMatchObject({ state: 'completed', progress: { done: 510, total: 510 } });
@@ -98,7 +98,7 @@ describe('a store with more products than its list gives (SRS F5-FB)', () => {
     expect(rows[500]?.source).toBe('product.js');
   });
 
-  it('[F5] by collection when that takes fewer requests, and no further than needed', async () => {
+  it('[F5] [D91] by collection when that takes fewer requests, and no further than needed', async () => {
     const holds = [range(1, 20), range(498, 506), range(507, 510), range(1, 5)];
     const store = large({ collections: 4, holds: (n) => holds[n - 1] ?? [] });
     const { job } = await begin(store);
@@ -235,6 +235,25 @@ describe('a store with more products than its list gives (SRS F5-FB)', () => {
       expect(rows.map((row) => row.productId)).toEqual(range(1, 510).map(String));
       expect(store.asked.filter((asked) => asked === '/products.json#1')).toHaveLength(1);
     }
+  });
+
+  it('[F5] what it couldn’t read can be checked for and read later, and the load is then whole', async () => {
+    const store = large();
+    store.script('/products/product-503.js', FAILED);
+    store.script('/products/product-504.js', FAILED);
+    const { catalog, job } = await begin(store);
+    const { id, report } = await snapshotOf(job);
+    expect(report.beyond).toMatchObject({ missing: 8, done: true });
+    const load = { storeKey: STORE_KEY, snapshotId: id, origin: ORIGIN, prefix: '/' };
+    await catalog.startCheck(load, settings());
+    const check = await stopped(test.db, (await newestJob(test.db)).id);
+    expect((await snapshotOf(job)).report.check).toMatchObject({ listed: 510, missing: 8 });
+    await catalog.startMissed({ ...load, checkJobId: check.id }, settings());
+    expect((await stopped(test.db, (await newestJob(test.db)).id)).state).toBe('completed');
+    expect(await snapshotOf(job)).toMatchObject({
+      status: 'complete',
+      report: { received: 510, check: { missing: 0, added: 8 } },
+    });
   });
 
   it('[F6] a single collection past the limit stops there: its order is its own', async () => {

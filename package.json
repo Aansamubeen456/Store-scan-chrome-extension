@@ -15,7 +15,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run --project unit && node scripts/check-upload-core.ts && node scripts/check-trace.ts",
-    "test:browser": "vitest run --project browser",
+    "test:browser": "vitest run --project browser --project browser-full-disk",
     "test:coverage": "vitest run --coverage --testTimeout=60000",
     "check:trace": "node scripts/check-trace.ts",
     "compare:import": "node scripts/compare-import.ts",

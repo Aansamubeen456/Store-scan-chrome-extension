@@ -21,7 +21,11 @@ export type AskUnit =
   /** Products past 25,000: the sitemap's product files and the collection list, to know what is missing. */
   | 'beyond-list'
   /** Products past 25,000 (F5-FB): the collections' product lists, then one `.js` per product left. */
-  | 'beyond';
+  | 'beyond'
+  /** The check for missed products (F5 step 7): the sitemap's product files. */
+  | 'check-files'
+  /** The products that check found missing: one `.js` each. */
+  | 'missed';
 
 /** Asked before a load goes past 50 requests: the estimate the user agrees to (V244). */
 export interface FallbackAsk {
@@ -88,6 +92,8 @@ const ASK_UNITS: readonly AskUnit[] = [
   'variants',
   'beyond-list',
   'beyond',
+  'check-files',
+  'missed',
 ];
 
 const countOrNull = (value: unknown): boolean =>

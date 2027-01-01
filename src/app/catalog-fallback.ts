@@ -35,7 +35,8 @@ import { sitemapItemsFrom, type SitemapItemRow } from '../db/catalog';
 import { HEADLESS_TRIES } from '../shared/limits';
 import { AskingLoad, VariantsLoad } from './asking-load';
 import type { JobContext, JobOutcome } from './jobs';
-import { failureOf, turnReaderOff, type CatalogDeps, type ProductToSave } from './snapshot-load';
+import type { ProductToSave } from './snapshot-load';
+import { failureOf, turnReaderOff, type CatalogDeps } from './store-run';
 
 /** A cursor that records whether the snapshot's header exists (§5.3). */
 const saved = <C extends GraphqlCursor | SitemapCursor>(cursor: C, headerSaved: boolean): C => ({

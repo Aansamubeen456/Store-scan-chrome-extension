@@ -2,6 +2,7 @@
 // converters (§6) and the jobs' reports once wrote. What the database keeps around them is checked by
 // `db/backup-rows.ts`.
 import type { BeyondReport } from '../catalog/beyond';
+import type { SitemapCheck } from '../catalog/check';
 import { readCollectionRef, type CollectionsListReport } from '../catalog/collections';
 import type { EnrichmentReport, EnrichStop } from '../catalog/enrich';
 import type { CatalogReport, CatalogStop, FailedPage, PageFailure } from '../catalog/load';
@@ -172,6 +173,19 @@ export const catalogReport: Check<CatalogReport> = shape<CatalogReport>({
     }),
   ),
   listed: maybe(count),
+  check: maybe(
+    shape<SitemapCheck>({
+      at: count,
+      jobId: text,
+      listed: count,
+      failedFiles: count,
+      missing: count,
+      named: listOf(text),
+      added: count,
+      known: count,
+      gone: count,
+    }),
+  ),
 });
 
 export const listReport: Check<CollectionsListReport> = shape<CollectionsListReport>({

@@ -1,6 +1,6 @@
 # Store Scan — Software Requirements Specification
 
-**Version:** 1.61 · **Date:** 2026-12-30 · **Status:** **signed off by the user on 2026-12-10**
+**Version:** 1.62 · **Date:** 2026-12-31 · **Status:** **signed off by the user on 2026-12-10**
 (v1.0); v1.1 applies the agreed design choices (R170–R172); v1.2 applies the changes the design
 review found (R173–R183); v1.3 applies the first M0.5 spike answers (R184–R191); v1.4 applies
 the checks by hand in branded Chrome (R192–R196); v1.5 applies spike 20 (R197); v1.6 applies
@@ -54,7 +54,8 @@ with a store's view in tabs, as the user asked (R474–R479); v1.59 says more ex
 showed was unclear, found by comparing the extension with this document (R480–R489,
 `docs/qa/requirements-audit.md`); v1.60 says more exactly three small parts that comparison found
 missing, now built (R490–R492); v1.61 says how four gaps in loading products are closed, now built:
-a refused list, headless stores, variants past 250 and products past 25,000 (R493–R500).
+a refused list, headless stores, variants past 250 and products past 25,000 (R493–R500); v1.62 says
+how the check for missed products works, now built (R501–R505).
 From here on, every change is recorded in the Revision Log (§B12); spike answers (M0.5) are
 expected to cause some.
 
@@ -62,7 +63,7 @@ expected to cause some.
 (R163–R168) · open questions all settled (B14) · signed off (R169) · design choices applied
 (R170–R172; see `docs/DESIGN.md`) · design review findings applied (R173–R183) · first spike
 answers applied (R184–R191) · branded-Chrome checks applied (R192–R196) · spike 20 (R197) ·
-spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489) · three of its missing parts (R490–R492) · four gaps in loading products (R493–R500).
+spike 16 (R198–R201) · store matrix (R202–R207) · spikes 8–14 (R208–R216) · M1 scope (R217–R220) · M1 slice A (R221) · M2 scope (R248–R251) · M2 slice A (R252–R254) · M2 slice B (R255–R259) · M2 slice B live check (R260) · M2 slice C (R261–R266) · M2 slice C live check (R267–R270) · M2 slice D (R271–R274) · M2 slice D live check (R275–R276) · M2 slice E1 (R277–R281) · M2 slice E2 (R282–R285) · M2 slice F (R286–R290) · M2 slice G1 (R291–R296) · M2 slice G2 (R297–R303) · the real admin export (R304–R307) · blank columns kept (R308) · M2 slice G3 (R309–R312) · M2 slice G4 (R313–R316) · M2 acceptance check written (R317) · the coverage tests (R318) · M3 slice A (R319–R324) · M3 slice A live check (R325–R327) · M3 slice B (R328–R332) · the app list's host (R333–R334) · app list version 3 (R335–R336) · M3 slice C (R337–R341) · M3 slice D (R342–R347) · M4 slice A (R348–R355) · M4 slice B (R356–R361) · M4 slice C (R362–R370) · M4 slice D (R371–R380) · M4 slice E (R381–R391) · M5 slice A (R392–R399) · M5 slice B (R400–R407) · M5 slice C (R408–R413) · M5 slice D (R414–R420) · M6 slice A (R421–R427) · M6 slice B (R428–R434) · M6 slice C (R435–R442) · M6 slice D (R443–R450) · M6 slice E (R451–R457) · M6 slice F (R458–R467) · M6 slice G (R468–R473) · the panel's new look (R474–R479) · the requirements check's ten faults (R480–R489) · three of its missing parts (R490–R492) · four gaps in loading products (R493–R500) · the check for missed products (R501–R505).
 
 ## B0. Decisions already made (2026-12-10)
 
@@ -528,6 +529,19 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   7. **Verify completeness (optional, a few requests):** compare our product handles with the
      product sitemap (`sitemap_products_N.xml`). List "possibly missed: N" and offer to fetch them
      one by one. This catches products skipped when pages shifted mid-scan, which dedupe can't.
+     It runs only when the user presses "Check for missed products" under the latest load, and changes no
+     product. A second button, "Load the N missed products", reads one `.js` each and adds them to that load,
+     last in store order (R501). A product that answers 404 is gone from the store and no longer counts as
+     missed; one already in the load under another address counts as neither. A failure leaves it missed, and
+     two in a row stop the reading.
+     **When it is offered** (R502): for 24 hours after the load ended, as for resuming one (step 6). Not for a
+     load read from the sitemap itself, one past 25,000 products in which nothing was missing, an empty one,
+     one the store or a changed format stopped, or a headless store's.
+     **The same prices** (R503, P8): before anything is added, `/cart.js` must give the load's own currency.
+     Otherwise nothing is added, and the panel says so.
+     **What "complete" then means** (R504): the check decides. With products possibly missed the load is
+     incomplete, though every page was read. With none missed and every sitemap file read, it is complete,
+     also when a page had failed. A check that couldn't read every file can only find gaps.
      The report also lists products found through a collection load (F6) but missing from this
      scan: under the same market prefix, with the collections that hold them and when those were read. One
      that only F6 step 4's run saw has no product data (R282), so it shows by its number (R492).
@@ -624,7 +638,8 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   files are read — an OK covers only what it showed. The steps a load adds after its own list
   (products past 25,000: finding out what is missing, then reading them; variants past 250) are each
   counted from zero and asked about by themselves. Cancel at such a question keeps everything loaded so
-  far (R498).
+  far (R498). So are the check for missed products, by the sitemap's files, and the reading of those it
+  found, by their number (R505).
 - **One converter per source:** `products.json`, `.js`, Storefront GraphQL and the sitemap return
   different shapes — prices as decimal strings / integer minor units / amount + currency code;
   images as objects / plain URLs; ids as numbers / `gid://shopify/Product/…`. Each source has its
@@ -648,6 +663,9 @@ Flows are reviewed in order; later flows may send changes back to earlier ones (
   says so (R264). A load that went past 25,000 is complete only when no product the sitemap names is missing,
   and every product file of the sitemap was read; the report also says how many products came from the
   collections and how many one by one (R497), and for how many the variants past 250 were read (R496).
+  After a check for missed products (step 7) the report also gives how many are possibly missed, the first 20
+  by name, how many were added, and how many are gone from the store; whether every product is there is then the check's
+  answer (R504).
 
 ### F6 — Collections and collection membership
 - **Request rules:** the same as F5 — no cookies (P9), the shared per-host limiter, the response
@@ -2251,6 +2269,11 @@ max 1 MB, 7 days.
 | R498 | The same: the cost rule didn't say what an OK covers when a load goes on after its own list | F5 cost rule: each further step is counted and asked about by itself; Cancel keeps what is loaded. |
 | R499 | The same: the panel wrote "25,000 of 25,001 products", as if one were missing | F5 step 1: 25,001 is written "more than 25,000" in the panel and the report (R203). |
 | R500 | The same: a load paused under the version before can't go on, since what follows the list has changed its saved place | No change: F5 step 6 has it ("Start fresh", its products kept). It touches loads of products and of one collection. |
+| R501 | The check: F5 step 7's comparison with the sitemap was never built. The step didn't say who starts it, or where the products it finds go | F5 step 7: two buttons, one to compare and one to read what is missing into the same load (DESIGN D92, proposed). |
+| R502 | The same: how long after a load may products be added to it? | F5 step 7: 24 hours, the rule for resuming (R53), and the loads it isn't offered for. |
+| R503 | The same: products read later could be priced in another currency than the load | F5 step 7: the currency is confirmed first; if it isn't the load's own, nothing is added (P8). |
+| R504 | The same: "complete" meant that every page was read, which is just what a shifted page gets past | F5 step 7 and acceptance: once a load is checked, the check decides. Comparisons, the selection and the export warning follow it. |
+| R505 | The same: the cost rule didn't name this step | F5 cost rule: the check and the reading are each counted and asked about by themselves. |
 
 ## B13. Milestones (after SRS sign-off)
 

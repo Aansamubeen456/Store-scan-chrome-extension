@@ -131,16 +131,22 @@ export function askForBeyond(
   };
 }
 
+/** The first of these handles: as many as a report names. */
+export function firstNamed(handles: Iterable<string>): string[] {
+  const named: string[] = [];
+  for (const handle of handles) {
+    if (named.length >= MISSING_NAMED_MAX) break;
+    named.push(handle);
+  }
+  return named;
+}
+
 /** What is still missing, by handle, in the sitemap's order: a set of them, or a map by handle. */
 export function withMissing(
   beyond: BeyondCursor,
   missing: { readonly size: number; keys(): Iterable<string> } | null,
 ): BeyondCursor {
-  const named: string[] = [];
-  for (const handle of missing?.keys() ?? []) {
-    if (named.length >= MISSING_NAMED_MAX) break;
-    named.push(handle);
-  }
+  const named = firstNamed(missing?.keys() ?? []);
   return { ...beyond, report: { ...beyond.report, missing: missing?.size ?? null, named } };
 }
 

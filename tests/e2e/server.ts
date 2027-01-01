@@ -265,6 +265,8 @@ export function isCatalogPath(path: string): boolean {
     path === '/products.json' ||
     path === '/cart.js' ||
     path === '/collections.json' ||
+    path === '/sitemap.xml' ||
+    path === '/sitemap_products_1.xml' ||
     COLLECTION_PRODUCTS.test(path) ||
     PRODUCT_JS.test(path)
   );
@@ -276,6 +278,7 @@ export function isCatalogPath(path: string): boolean {
  * the Dawn demo store's did (2026-12-15); a collection it doesn't have is a 404.
  */
 function answerCatalog(
+  origin: string,
   path: string,
   page: number,
   response: ServerResponse,
@@ -301,6 +304,15 @@ function answerCatalog(
     if (answer === null) return send(response, 'text/html', 'Not found', 404);
     // Shopify sends `.js` products with CORS headers (spike 13).
     return send(response, 'text/javascript; charset=utf-8', JSON.stringify(answer), 200, cors);
+  }
+  // Its sitemap names every product, also those a test's own list leaves out (`listProducts`).
+  if (path === '/sitemap.xml') return sendSitemapIndex(origin, response);
+  if (path === '/sitemap_products_1.xml') {
+    return sendSitemap(
+      origin,
+      FIXTURE_PRODUCTS.map((product) => product.handle),
+      response,
+    );
   }
   if (path === '/collections.json') {
     const onPage = page === 1 ? collections.map(({ listed: _, ...c }) => c) : [];
@@ -341,6 +353,26 @@ export const HIDDEN_COUNT = 60;
 const GRAPHQL_PATH = `/api/${STOREFRONT_API_VERSION}/graphql.json`;
 
 const SITEMAP_NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+
+/** `/sitemap.xml` as Shopify writes it: an index, here of one product file. */
+function sendSitemapIndex(origin: string, response: ServerResponse): void {
+  send(
+    response,
+    'application/xml; charset=utf-8',
+    `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${SITEMAP_NS}><sitemap><loc>${origin}/sitemap_products_1.xml?from=1&amp;to=60</loc></sitemap></sitemapindex>`,
+  );
+}
+
+function sendSitemap(origin: string, handles: readonly string[], response: ServerResponse): void {
+  const urls = handles
+    .map((handle) => `<url><loc>${origin}/products/${handle}</loc></url>`)
+    .join('');
+  send(
+    response,
+    'application/xml; charset=utf-8',
+    `<?xml version="1.0" encoding="UTF-8"?><urlset ${SITEMAP_NS}><url><loc>${origin}/</loc></url>${urls}</urlset>`,
+  );
+}
 
 /** Stores whose products are only reached the other ways in (F5-FB), as `answerHidden` answers. */
 const hiddenStores = (): readonly string[] => [
@@ -426,22 +458,13 @@ function answerHidden(
       );
     }
     case '/sitemap.xml':
-      return send(
+      return sendSitemapIndex(origin, response);
+    case '/sitemap_products_1.xml':
+      return sendSitemap(
+        origin,
+        Array.from({ length: HIDDEN_COUNT }, (_, n) => `hidden-product-${n + 1}`),
         response,
-        'application/xml; charset=utf-8',
-        `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${SITEMAP_NS}><sitemap><loc>${origin}/sitemap_products_1.xml?from=1&amp;to=60</loc></sitemap></sitemapindex>`,
       );
-    case '/sitemap_products_1.xml': {
-      const urls = Array.from(
-        { length: HIDDEN_COUNT },
-        (_, n) => `<url><loc>${origin}/products/hidden-product-${n + 1}</loc></url>`,
-      ).join('');
-      return send(
-        response,
-        'application/xml; charset=utf-8',
-        `<?xml version="1.0" encoding="UTF-8"?><urlset ${SITEMAP_NS}><url><loc>${origin}/</loc></url>${urls}</urlset>`,
-      );
-    }
   }
   const n = Number(/^\/products\/hidden-product-(\d+)\.js$/.exec(path)?.[1] ?? NaN);
   if (Number.isInteger(n) && n >= 1 && n <= HIDDEN_COUNT) {
@@ -735,7 +758,16 @@ export async function startPageServer(): Promise<PageServer> {
     if (catalog) {
       const page = Number(address.searchParams.get('page'));
       void (held.get(`${host}${path}`) ?? Promise.resolve()).then(() =>
-        answerCatalog(path, page, response, hiddenCollections, elsewhere, listed, collections),
+        answerCatalog(
+          `http://${host}:${port}`,
+          path,
+          page,
+          response,
+          hiddenCollections,
+          elsewhere,
+          listed,
+          collections,
+        ),
       );
       return;
     }

@@ -38,7 +38,7 @@ import type { CollectionListSnapshotRow, CollectionRow } from '../db/schema';
 import { RESUME_WINDOW_MS } from '../shared/limits';
 import { isQuotaError } from '../shared/quota';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
-import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './snapshot-load';
+import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './store-run';
 import { storeRequest } from './net';
 
 export function collectionsListRun(deps: CatalogDeps): JobRun {

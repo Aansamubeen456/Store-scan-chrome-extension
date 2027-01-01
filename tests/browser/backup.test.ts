@@ -291,6 +291,38 @@ describe('a file that was changed (F13, §11.2)', () => {
     expect((await all())['productRecords']).toHaveLength(3);
   });
 
+  it('[F13] a check that found nothing missing says nothing of a load that lost a product since', async () => {
+    const check = {
+      at: 1,
+      jobId: 'check-1',
+      listed: 3,
+      failedFiles: 0,
+      missing: 0,
+      named: [],
+      added: 0,
+      known: 0,
+      gone: 0,
+    };
+    await test.db.put('stores', storeRow(SHOP));
+    await seed(test.db, catalog(1, 3, { report: report(3, { check }) }), [
+      product(1),
+      product(2),
+      product(3),
+    ]);
+    const { file } = await backup();
+    await forget();
+    const without = await changed(file, (text) =>
+      text
+        .split('\n')
+        .filter((line) => !line.includes('{"product":{"productId":"3"'))
+        .join('\n'),
+    );
+    expect(await load_(without)).toEqual(imported({ stores: 1, loads: 1, products: 1 }));
+    const row = (await test.db.get('snapshots', id(1))) as CatalogSnapshotRow;
+    expect(row.status).toBe('incomplete');
+    expect(row.report).toEqual(report(3, { received: 2, failedProducts: 1 }));
+  });
+
   it('[F13] rows that are gone count as gaps too, whatever the load says of itself', async () => {
     await test.db.put('stores', storeRow(SHOP));
     await seed(test.db, catalog(1, 3), [product(1), product(2), product(3)]);

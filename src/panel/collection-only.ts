@@ -12,6 +12,8 @@ export function useCollectionOnly(
 ): CollectionOnly | null {
   const tools = use(CatalogContext);
   const { id, storeKey, market, finishedAt } = snapshot;
+  // Products a check found missing may be read into the load later.
+  const { received } = snapshot.report;
   const over = snapshot.status !== 'in-progress';
   const [found, setFound] = useState<CollectionOnly | null>(null);
   useEffect(() => {
@@ -49,6 +51,6 @@ export function useCollectionOnly(
       current = false;
       stop();
     };
-  }, [tools, id, storeKey, market, finishedAt, over, most]);
+  }, [tools, id, storeKey, market, finishedAt, received, over, most]);
   return over && found !== null && found.total > 0 ? found : null;
 }

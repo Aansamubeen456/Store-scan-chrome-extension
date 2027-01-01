@@ -41,14 +41,15 @@ match §B9 exactly, and every setting has the default and range F14 gives it.
 
 **Items 16, 18 and 21 were built on 2026-12-30**, in SRS v1.60 (R490–R492) and DESIGN v1.74 (V559–V561),
 and **items 11, 12, 13 and 15** the same day, in SRS v1.61 (R493–R500) and DESIGN v1.75 (V562–V570). These
-four were tried on made-up stores only, not on a real one. The table shows how it was in `0ff089b`.
+four were tried on made-up stores only, not on a real one. **Item 14** was built on 2026-12-31, in SRS v1.62
+(R501–R505) and DESIGN v1.77 (V572–V578), and tried on made-up stores only as well. The table shows how it was in `0ff089b`.
 
 | # | What is missing | Requirement | Put off by a decision? |
 | --- | --- | --- | --- |
 | 11 ✔ | **Built.** **Headless stores have no catalog:** no Products or Collections tab, so neither the Storefront API nor the sitemap can be used there. | B5 (S4), F5 fallbacks | R266 said "later"; it never came |
 | 12 ✔ | **Built.** **Stores with more than 25,000 products stop at 25,000.** The panel says the other ways "come in a later build". | F5 "Page cap reached" | No |
 | 13 ✔ | **Built.** **A product with 250 variants or more** is marked as maybe cut off, but the rest isn't fetched, except in a full load through the Storefront API. | F5 step 2b | No |
-| 14 ✔ | **The check against the store's sitemap** ("possibly missed: N") after a load. | F5 step 7 (optional) | No |
+| 14 ✔ | **Built.** **The check against the store's sitemap** ("possibly missed: N") after a load. | F5 step 7 (optional) | No |
 | 15 ✔ | **Built.** **The other ways to load a store aren't offered after a plain refusal (403).** | F5 fallbacks | No |
 | 16 ✔ | **Built.** **"Oldest product date"** on the store's card. | F2 output | No |
 | 17 ✔ | **Shopify's own apps "by Shopify":** the label exists, but no entry in the app list uses it. The list also has no page builders, and one currency entry. | F4 | R336 for one builder |

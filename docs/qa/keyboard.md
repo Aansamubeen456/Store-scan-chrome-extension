@@ -57,6 +57,7 @@ whether focus can always be seen, or what a screen reader says (SRS B8).
 | 29  | At the top, **Tab** to "Settings" and press **Enter**; then **Tab** to "App list" and press **Enter**. | The same newer build. It opens and shows the list's version and date. Until an update address is set it says updates aren't set up; then the tick box and "Check now" show focus, and the result is read out. | Not run |
 | 30  | On the tabs, press **End**, **Home** and the arrow keys. With a screen reader, listen to each. | A build with tabs (after 2026-12-28). Each key opens its section; focus stays on the tab. The reader says the tab's name, its place among six and its mark ("working", "paused", or a number), and doesn't read out the whole section. | Not run |
 | 31  | In "Products", press **Enter** on "Load all products", go to "Overview" at once and wait. | The "Products" tab shows "…" while it loads and nothing after. Back in it, the load is finished. | Not run |
+| 32  | Below "Latest load", **Tab** to "Check for missed products" and press **Enter**. If it names some, **Tab** to "Load the N missed products" and press **Enter**. | A build made after 2026-12-31. The button shows focus; the job is announced; the result is above the button, which then says "Check again". The panel doesn't jump to its top when a button goes. | Not run |
 
 ## Record
 

@@ -3,13 +3,14 @@
 // product list doesn't work, the two other ways in (F5-FB), each asking first before it makes more
 // than 50 requests. A store without the Online Store (S4) has one button for both. Store-supplied text
 // is shown as plain text only (F2).
-import { use, useCallback, useEffect, useMemo, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isProductsReaderOff, isReaderOff } from '../../app/catalog';
 import { readSettings } from '../../app/settings';
 import { isCapped } from '../../core/catalog/beyond';
+import { canCheck } from '../../core/catalog/check';
 import { graphqlMarket, visitMarket } from '../../core/catalog/fallback';
 import type { EnrichmentReport } from '../../core/catalog/enrich';
-import { catalogLines, enrichmentLines } from '../../core/catalog/lines';
+import { catalogLines, completeLine, enrichmentLines } from '../../core/catalog/lines';
 import type { CatalogReport, FallbackReader } from '../../core/catalog/load';
 import { FINAL_STATES, type JobRecord } from '../../core/jobs/job';
 import { catalogSnapshotsOf } from '../../db/catalog';
@@ -33,12 +34,21 @@ const JOBS_SHOWN = 5;
 /** Products that only a collection showed, listed at once: the count says how many there are. */
 const COLLECTION_ONLY_SHOWN = 50;
 
+/** Jobs that write into a finished load (F5 step 7, F5 "Enrichment"). */
+const ADDS_TO_LOAD: ReadonlySet<JobRecord['type']> = new Set<JobRecord['type']>([
+  'enrich',
+  'verify',
+  'missed',
+]);
+
 /** This store's catalog jobs, newest first, followed through every window's changes (§5.7). */
 function useStoreData(tools: CatalogTools, storeKey: string) {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   /** The newest load of the store's own list, however many jobs came after it. */
   const [listLoad, setListLoad] = useState<JobRecord | null>(null);
   const [snapshots, setSnapshots] = useState<CatalogSnapshotRow[]>([]);
+  /** When they were read: what is only offered for a while after a load goes by it. */
+  const [readAt, setReadAt] = useState(0);
 
   const refresh = useCallback(() => {
     void tools.engine.jobsOf(storeKey).then(
@@ -54,7 +64,13 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
       },
       () => undefined,
     );
-    void catalogSnapshotsOf(tools.db, storeKey).then(setSnapshots, () => undefined);
+    void catalogSnapshotsOf(tools.db, storeKey).then(
+      (saved) => {
+        setSnapshots(saved);
+        setReadAt(Date.now());
+      },
+      () => undefined,
+    );
   }, [tools, storeKey]);
 
   useEffect(() => {
@@ -62,7 +78,7 @@ function useStoreData(tools: CatalogTools, storeKey: string) {
     return tools.engine.follow(refresh);
   }, [tools, refresh]);
 
-  return { jobs, listLoad, snapshots };
+  return { jobs, listLoad, snapshots, readAt };
 }
 
 function ReportLines({ report, currency }: { report: CatalogReport; currency: string | null }) {
@@ -168,6 +184,80 @@ function CollectionOnlyList({ snapshot }: { snapshot: CatalogSnapshotRow }) {
   );
 }
 
+/**
+ * The check for products the load missed (F5 step 7), then the way to read them into it. Each is a job
+ * of its own, started by its own click.
+ */
+function MissedCheck({
+  tools,
+  snapshot,
+  busy,
+}: {
+  tools: CatalogTools;
+  snapshot: CatalogSnapshotRow;
+  /** Another job of this store's product list is running, waiting or paused. */
+  busy: boolean;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const K = STRINGS.catalog.check;
+  const { check } = snapshot.report;
+  const toRead =
+    check !== undefined && check.missing > 0 && !isReaderOff('product.js') ? check : null;
+  const again = useRef<HTMLButtonElement>(null);
+  const reads = toRead !== null;
+  const could = useRef(reads);
+  useEffect(() => {
+    // The button that had the keyboard is gone, with nothing left to read.
+    if (could.current && !reads && document.activeElement === document.body) {
+      again.current?.focus({ preventScroll: true });
+    }
+    could.current = reads;
+  }, [reads]);
+  const off = busy || starting;
+  const start = (what: 'check' | 'read'): void => {
+    if (off) return;
+    setStarting(true);
+    setNote(null);
+    const { storeKey, id: snapshotId, origin, market: prefix } = snapshot;
+    const load = { storeKey, snapshotId, origin, prefix };
+    void readSettings()
+      .then((settings) =>
+        what === 'read' && toRead !== null
+          ? tools.catalog.startMissed({ ...load, checkJobId: toRead.jobId }, settings)
+          : tools.catalog.startCheck(load, settings),
+      )
+      .then(
+        (result) => setNote(result.kind === 'queued' ? STRINGS.catalog.queued : null),
+        () => setNote(what === 'read' ? K.readFailed : K.startFailed),
+      )
+      .finally(() => setStarting(false));
+  };
+  return (
+    <div className="catalog__check">
+      {toRead === null ? null : (
+        <>
+          <button type="button" className="wide" aria-disabled={off} onClick={() => start('read')}>
+            {K.read(toRead.missing)}
+          </button>
+          <p className="panel__muted">{K.readHint}</p>
+        </>
+      )}
+      <button
+        ref={again}
+        type="button"
+        className="wide"
+        aria-disabled={off}
+        onClick={() => start('check')}
+      >
+        {check === undefined ? K.start : K.again}
+      </button>
+      <p className="panel__muted">{check === undefined ? K.hint : K.checkedAt(timeOf(check.at))}</p>
+      <Note text={note} />
+    </div>
+  );
+}
+
 const Sources = ({ snapshot }: { snapshot: CatalogSnapshotRow }) =>
   snapshot.source.map((source) => (
     <p key={source} className="panel__muted">
@@ -178,16 +268,19 @@ const Sources = ({ snapshot }: { snapshot: CatalogSnapshotRow }) =>
 function LatestLoad({
   snapshot,
   viewingCurrency,
+  check,
 }: {
   snapshot: CatalogSnapshotRow;
   viewingCurrency: string | null;
+  /** The check for missed products, while it can still tell something. */
+  check: ReactNode;
 }) {
   const { report } = snapshot;
   // Shopify's own list at the store's default address is what a load usually is: said on request.
   const usual = snapshot.source.every((source) => source === 'products.json');
   const status =
     snapshot.status === 'complete'
-      ? STRINGS.catalog.complete
+      ? completeLine(report)
       : snapshot.status === 'in-progress'
         ? STRINGS.catalog.inProgress
         : STRINGS.catalog.incomplete;
@@ -215,6 +308,7 @@ function LatestLoad({
       )}
       {usual ? null : <Sources snapshot={snapshot} />}
       <ReportLines report={report} currency={snapshot.currency} />
+      {check}
       <CollectionOnlyList key={snapshot.id} snapshot={snapshot} />
       {snapshot.enrichment !== undefined ? <EnrichmentLines report={snapshot.enrichment} /> : null}
       <details className="more">
@@ -334,7 +428,7 @@ function CatalogPanel({
   visitLocale: string | null;
 }) {
   const canAsk = use(CanAskContext);
-  const { jobs, listLoad, snapshots } = useStoreData(tools, storeKey);
+  const { jobs, listLoad, snapshots, readAt } = useStoreData(tools, storeKey);
   const askAbove = useSetting('askBeforeRequests');
   const latest = snapshots[0] ?? null;
   const [useRoot, setUseRoot] = useState(false);
@@ -344,12 +438,8 @@ function CatalogPanel({
   const busy = jobs.some(
     (job) => job.type === 'catalog' && (job.state === 'running' || job.state === 'queued'),
   );
-  // One enrichment at a time: a paused one is resumed or cancelled first.
-  const enrichBusy = jobs.some(
-    (job) =>
-      job.type === 'enrich' &&
-      (job.state === 'running' || job.state === 'queued' || job.state === 'paused'),
-  );
+  // One job at a time adds to a finished load: a paused one is resumed or cancelled first.
+  const adding = jobs.some((job) => ADDS_TO_LOAD.has(job.type) && !FINAL_STATES.has(job.state));
   const exporting = jobs.some(
     (job) => job.type === 'export' && (job.state === 'running' || job.state === 'queued'),
   );
@@ -454,7 +544,21 @@ function CatalogPanel({
             <Note text={note} />
             <JobList jobs={jobs} tools={tools} />
             {latest !== null ? (
-              <LatestLoad snapshot={latest} viewingCurrency={viewingCurrency} />
+              <LatestLoad
+                snapshot={latest}
+                viewingCurrency={viewingCurrency}
+                check={
+                  canAsk && !headless && canCheck(latest, readAt) ? (
+                    <MissedCheck
+                      // Not the load's id alone: its list of collections' products has that one.
+                      key={`check ${latest.id}`}
+                      tools={tools}
+                      snapshot={latest}
+                      busy={busy || adding}
+                    />
+                  ) : null
+                }
+              />
             ) : null}
             <OlderLoads tools={tools} loads={snapshots} />
           </div>
@@ -465,7 +569,7 @@ function CatalogPanel({
               snapshot={latest}
               headless={headless}
               viewingPrefix={viewingPrefix}
-              enrichBusy={enrichBusy || busy}
+              enrichBusy={adding || busy}
               exportBusy={busy ? 'loading' : exporting ? 'exporting' : null}
               imagesBusy={busy ? 'loading' : savingImages ? 'saving' : null}
             />

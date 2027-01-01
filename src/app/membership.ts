@@ -31,7 +31,7 @@ import type { CollectionListSnapshotRow, MembershipRow } from '../db/schema';
 import { ListLoad } from './collections';
 import type { JobContext, JobOutcome, JobRun } from './jobs';
 import { pinCeiling } from './net';
-import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './snapshot-load';
+import { PAUSED, stepOf, turnReaderOff, type CatalogDeps } from './store-run';
 
 export function membershipRun(deps: CatalogDeps): JobRun {
   return async (ctx) => {

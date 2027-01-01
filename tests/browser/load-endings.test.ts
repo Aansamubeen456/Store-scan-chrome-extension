@@ -3,7 +3,7 @@
 // and the membership run, against a real IndexedDB and Web Locks, and a made-up store.
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogJobs } from '../../src/app/catalog';
-import { isReaderOff, type ReaderName } from '../../src/app/snapshot-load';
+import { isReaderOff, type ReaderName } from '../../src/app/store-run';
 import type { JobReason, JobRecord } from '../../src/core/jobs/job';
 import type { Outcome } from '../../src/core/net/limiter';
 import { clampSettings } from '../../src/core/settings/schema';

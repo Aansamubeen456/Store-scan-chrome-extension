@@ -96,7 +96,7 @@ describe('past the first 25,000 products (SRS F5-FB)', () => {
     expect(C.count(31_000, 25_001)).not.toContain('25,001');
   });
 
-  it('[F5] the way that takes fewer requests is taken', () => {
+  it('[F5] [D91] the way that takes fewer requests is taken', () => {
     const collections = [
       { handle: 'a', pages: plannedCollectionPages(600) },
       { handle: 'b', pages: plannedCollectionPages(undefined) },

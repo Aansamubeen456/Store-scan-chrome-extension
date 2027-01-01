@@ -7,7 +7,10 @@ export type JobType =
   | 'profile'
   | 'catalog'
   | 'enrich'
+  /** A load's products compared with the store's sitemap (F5 step 7, D92). */
   | 'verify'
+  /** The products that comparison found missing, read into the load (F5 step 7, D92). */
+  | 'missed'
   | 'collections-list'
   | 'collection'
   /** Which products each collection holds (F6 step 4; D77). */
@@ -42,6 +45,7 @@ export const JOB_KINDS: Readonly<Record<JobType, JobKind>> = {
   catalog: { heavy: true, resume: 'window', needsTab: 'no' },
   enrich: { heavy: true, resume: 'window', needsTab: 'no' },
   verify: { heavy: false, resume: 're-run', needsTab: 'no' },
+  missed: { heavy: true, resume: 'window', needsTab: 'no' },
   'collections-list': { heavy: false, resume: 'window', needsTab: 'no' },
   collection: { heavy: true, resume: 'window', needsTab: 'no' },
   membership: { heavy: true, resume: 'window', needsTab: 'no' },
@@ -61,6 +65,7 @@ export const CURSOR_VERSIONS: Readonly<Record<JobType, number>> = {
   catalog: 2,
   enrich: 1,
   verify: 1,
+  missed: 1,
   'collections-list': 1,
   collection: 2,
   membership: 1,
@@ -119,6 +124,10 @@ export type JobReason =
   | 'collection-unavailable'
   /** A collection's product list answered 404: not published to the online store (F6). */
   | 'collection-not-published'
+  /** The load a check or its missed products belong to is over a day old (F5 step 7, D92). */
+  | 'load-too-old'
+  /** The store's prices aren't, or may not be, in the load's currency (P8, D92). */
+  | 'other-currency'
   /** Shopify's answer changed: the reader is off until the panel reopens (§6.7, D41). */
   | 'format-changed'
   | 'finished'

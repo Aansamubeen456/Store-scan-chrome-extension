@@ -9,6 +9,7 @@ import type { GraphqlMarket } from '../shopify/graphql';
 import type { ProductWarning, ProductsPage } from '../shopify/products';
 import { NOTHING_ASKED, type AskingCursor } from './asking';
 import { isCapped, type BeyondCursor, type BeyondReport } from './beyond';
+import { nothingMissed, type SitemapCheck } from './check';
 import type { CollectionRef } from './collections';
 import { NO_VARIANTS_READ, type VariantsCursor } from './variants';
 
@@ -245,6 +246,8 @@ export interface CatalogReport {
   beyond?: BeyondReport;
   /** Sitemap: the products it listed (F5-FB (b)). */
   listed?: number;
+  /** The latest check of this load against the store's sitemap (F5 step 7). */
+  check?: SitemapCheck;
 }
 
 export function catalogReport(scope: CatalogScope, cursor: CatalogCursor): CatalogReport {
@@ -272,16 +275,31 @@ export function catalogReport(scope: CatalogScope, cursor: CatalogCursor): Catal
 const nothingBeyond = (beyond: BeyondReport | undefined): boolean =>
   beyond !== undefined && beyond.done && beyond.missing === 0 && beyond.failedFiles === 0;
 
-/** Whether a finished load is complete: read to its last page with nothing missing (§5.6). */
+/** Whether the load read its own list to the end, leaving no product out. */
+const readWhole = (report: CatalogReport): boolean =>
+  (report.stop === 'last-page' || (report.stop === 'page-cap' && nothingBeyond(report.beyond))) &&
+  report.failedPages.length === 0 &&
+  (report.failedProducts ?? 0) === 0 &&
+  (report.failedFiles ?? 0) === 0 &&
+  (report.otherCurrency ?? 0) === 0;
+
+/**
+ * Whether the load has every product. A check against the store's sitemap knows better than the pages
+ * (F5 step 7): a product it names that isn't here is a gap in a list read to its last page, and none
+ * missing makes up for a page that failed. One that couldn't read every file only finds gaps.
+ */
+function hasEveryProduct(report: CatalogReport): boolean {
+  const { check } = report;
+  if (check !== undefined && check.missing > 0) return false;
+  return nothingMissed(check) || readWhole(report);
+}
+
+/** Whether a finished load is complete: every product, each with its variants (§5.6). */
 export function isComplete(report: CatalogReport): boolean {
   return (
-    (report.stop === 'last-page' || (report.stop === 'page-cap' && nothingBeyond(report.beyond))) &&
-    report.failedPages.length === 0 &&
+    hasEveryProduct(report) &&
     report.variantsMayBeCut.length === 0 &&
     !report.emptyButReported &&
-    (report.failedProducts ?? 0) === 0 &&
-    (report.failedFiles ?? 0) === 0 &&
-    (report.otherCurrency ?? 0) === 0 &&
     (report.variantsUnread?.length ?? 0) === 0
   );
 }

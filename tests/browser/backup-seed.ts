@@ -190,6 +190,18 @@ const BEYOND = {
   done: true,
 };
 
+const CHECK = {
+  at: 1_790_000_000_000,
+  jobId: 'check-1',
+  listed: 652,
+  failedFiles: 0,
+  missing: 2,
+  named: ['product-8', 'product-9'],
+  added: 1,
+  known: 1,
+  gone: 3,
+};
+
 export const list = (
   n: number,
   collections: number,
@@ -294,7 +306,7 @@ export async function seedHistory(db: StoreScanDb): Promise<void> {
     db,
     catalog(4, 650, {
       status: 'incomplete',
-      report: report(650, { stop: 'page-cap', variantsRead: 1, beyond: BEYOND }),
+      report: report(650, { stop: 'page-cap', variantsRead: 1, beyond: BEYOND, check: CHECK }),
     }),
     range(1, 651).map((n) => product(n, n % 50 === 0 ? '10.00' : '20.00')),
   );

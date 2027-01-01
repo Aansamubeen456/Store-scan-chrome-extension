@@ -809,6 +809,11 @@ summary:hover {
   border-top: 1px solid var(--line);
 }
 
+/* F5 step 7: the check for missed products, under what the load found. */
+.catalog__check {
+  margin: 14px 0;
+}
+
 /* F6: the collection list, its filter and one Load button per collection. */
 .collections__latest {
   margin-top: 14px;

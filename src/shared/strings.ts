@@ -911,6 +911,39 @@ export const STRINGS = {
           : `Each asks you first before it makes more than ${requests(limit)}.`,
       readerOff: 'Shopify’s answer changed for this way — it’s off until the panel reopens.',
     },
+    /** The check for products the load missed (F5 step 7). */
+    check: {
+      complete: 'Complete: every product the store’s sitemap lists is here.',
+      none: 'Every product the store’s sitemap lists is in this load.',
+      countDiffers:
+        'The store’s own count is different: it may count products it doesn’t list to visitors in your country.',
+      missing: (n: number, named: readonly string[]): string => {
+        const more = n - named.length;
+        const list = `${named.join(', ')}${more > 0 ? ` and ${more.toLocaleString()} more` : ''}`;
+        return `Possibly missed: ${n.toLocaleString()}. The store’s sitemap lists ${n === 1 ? 'a product' : 'products'} this load doesn’t have: ${list}. The store may have added ${n === 1 ? 'it' : 'them'} since, or may not show ${n === 1 ? 'it' : 'them'} in this market.`;
+      },
+      added: (n: number): string =>
+        n === 1
+          ? '1 missed product was read by itself and added. It comes last in store order.'
+          : `${n.toLocaleString()} missed products were read one by one and added. They come last in store order.`,
+      known: (n: number): string =>
+        n === 1
+          ? '1 product of the sitemap was in this load already, under another address.'
+          : `${n.toLocaleString()} products of the sitemap were in this load already, under other addresses.`,
+      gone: (n: number): string =>
+        n === 1
+          ? '1 product of the sitemap has no page any more (error 404).'
+          : `${n.toLocaleString()} products of the sitemap have no page any more (error 404).`,
+      start: 'Check for missed products',
+      again: 'Check again',
+      hint: 'Compares this load with the store’s sitemap, in a few requests. When a store changes while it is being read, a product can slip between two pages.',
+      checkedAt: (time: string): string => `Checked at ${time}.`,
+      read: (n: number): string =>
+        n === 1 ? 'Load the missed product' : `Load the ${n.toLocaleString()} missed products`,
+      readHint: 'One request for each. They are added to this load.',
+      startFailed: 'The check couldn’t start. Try again.',
+      readFailed: 'The missed products couldn’t be loaded. Try again.',
+    },
     /** A store without Shopify's online store pages (S4): one button for both ways. */
     headless: {
       how: 'Shopify’s product list isn’t available on this site. Store Scan asks Shopify’s Storefront API here once and, if that gives nothing, the site’s sitemap. Not every store like this answers.',
@@ -972,6 +1005,12 @@ export const STRINGS = {
           ? `${missing} Reading them needs ${requests.toLocaleString()} more requests, one for each${time}.`
           : `${missing} Looking through the store’s ${collections.toLocaleString()} collections needs up to about ${requests.toLocaleString()} more requests${time}. Products that are in none of them are asked for one by one after that${products === null ? ' where possible' : ', and Store Scan asks you again if there are many'}.`;
       },
+      checkFiles: (requests: number): string =>
+        `Checking for missed products needs ${requests.toLocaleString()} more ${requests === 1 ? 'request' : 'requests'}, one for each file of the store’s sitemap.`,
+      missed: (requests: number, minutes: number | null): string =>
+        `Loading the missed products needs ${requests.toLocaleString()} more ${requests === 1 ? 'request' : 'requests'}, one for each${
+          minutes === null ? '' : ` — about ${minutes.toLocaleString()} min at the pace so far`
+        }.`,
       continue: 'Continue',
     },
     /** What a load does after its list, while it goes on (F5-FB). */
@@ -2316,6 +2355,8 @@ export const STRINGS = {
     collectionsList: 'Collection list',
     membership: 'Which products each collection holds',
     enrich: 'Barcodes and weights',
+    verify: 'Check for missed products',
+    missed: 'Missed products',
     images: 'Product images',
     pageImages: 'Images on a page',
     collection: (title: string): string => `Collection: ${title}`,
@@ -2371,6 +2412,9 @@ export const STRINGS = {
       'collection-unavailable': 'This collection’s product list couldn’t be read.',
       'collection-not-published':
         'This collection isn’t published to the online store, so it has no public product list.',
+      'load-too-old': 'This load is over a day old. Load the products again instead.',
+      'other-currency':
+        'The store’s prices may not be in this load’s currency any more, so nothing was added.',
       'format-changed': 'Shopify’s answer changed.',
       finished: '',
       'finished-with-gaps': 'Something is missing — see the load’s report.',

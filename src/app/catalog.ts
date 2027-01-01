@@ -1,22 +1,24 @@
 // The catalog load as a job (SRS F5; docs/DESIGN.md §5): which way its scope says to load
 // (`app/pages-load.ts`, `app/catalog-fallback.ts`), and the panel's start, resume, pause and cancel.
 import type { CatalogScope, FallbackReader } from '../core/catalog/load';
-import { storeConcurrency, type Settings } from '../core/settings/schema';
+import type { Settings } from '../core/settings/schema';
 import type { GraphqlMarket } from '../core/shopify/graphql';
+import { isStillMissing } from '../core/catalog/check';
 import { readCollectionRef, type CollectionRef } from '../core/catalog/collections';
 import { isRoot } from '../core/shopify/prefix';
+import { sitemapItemsFrom } from '../db/catalog';
 import { GraphqlLoad, SitemapLoad } from './catalog-fallback';
 import { collectionsListRun } from './collections';
 import { enrichRun } from './enrich';
 import { membershipRun } from './membership';
 import type { JobContext, JobEngine, JobOutcome, JobRun, StartResult } from './jobs';
-import { pinCeiling } from './net';
 import { PagesLoad } from './pages-load';
 import { SelfResume } from './self-resume';
-import type { CatalogDeps } from './snapshot-load';
+import { checkRun, missedRun } from './sitemap-check';
+import { askingStore, type CatalogDeps } from './store-run';
 
-export type { CatalogDeps } from './snapshot-load';
-export { isProductsReaderOff, isReaderOff } from './snapshot-load';
+export type { CatalogDeps } from './store-run';
+export { isProductsReaderOff, isReaderOff } from './store-run';
 
 const READERS: readonly FallbackReader[] = ['storefront-graphql', 'sitemap'];
 
@@ -84,24 +86,16 @@ export function catalogRun(deps: CatalogDeps): JobRun {
     if (scope === null || snapshotId === undefined) {
       return { state: 'failed', reason: 'nothing-saved' };
     }
-    const host = new URL(scope.origin).host;
-    const unpin = (deps.pinCeiling ?? pinCeiling)(host, storeConcurrency(ctx.job.settings));
-    // Stops this run's own requests once it has settled, even while others are still out.
-    const own = new AbortController();
-    try {
-      if (scope.headless === true)
-        return await headlessRun(deps, ctx, scope, snapshotId, own.signal);
+    return await askingStore(deps, ctx, scope.origin, async (own) => {
+      if (scope.headless === true) return await headlessRun(deps, ctx, scope, snapshotId, own);
       const load =
         scope.reader === 'storefront-graphql'
-          ? new GraphqlLoad(deps, ctx, scope, snapshotId, own.signal)
+          ? new GraphqlLoad(deps, ctx, scope, snapshotId, own)
           : scope.reader === 'sitemap'
-            ? new SitemapLoad(deps, ctx, scope, snapshotId, own.signal)
-            : new PagesLoad(deps, ctx, scope, snapshotId, own.signal);
+            ? new SitemapLoad(deps, ctx, scope, snapshotId, own)
+            : new PagesLoad(deps, ctx, scope, snapshotId, own);
       return await load.run();
-    } finally {
-      own.abort();
-      unpin();
-    }
+    });
   };
 }
 
@@ -173,11 +167,15 @@ export interface EnrichStart {
   products: readonly { id: string; handle: string }[];
 }
 
+/** What the panel knows when the user has a load checked for missed products (F5 step 7, D92). */
+export type CheckStart = Omit<EnrichStart, 'products'>;
+
 /**
- * The panel's catalog jobs — the product list, its fallbacks, the collection list, a single
- * collection's products and the membership run: start, resume, pause, cancel. A job that paused itself resumes by itself
- * while this panel stays open: on the `online` event, or once when the store's wait is over (§5.4,
- * §5.6). A Resume, Pause or Cancel click cancels that.
+ * The panel's catalog jobs — the product list, its fallbacks, the check for missed products, the
+ * collection list, a single collection's products and the membership run: start, resume, pause,
+ * cancel. A job that paused itself resumes by itself while this panel stays open: on the `online`
+ * event, or once when the store's wait is over (§5.4, §5.6). A Resume, Pause or Cancel click cancels
+ * that.
  */
 export class CatalogJobs {
   private readonly run: JobRun;
@@ -185,7 +183,7 @@ export class CatalogJobs {
 
   constructor(
     private readonly engine: JobEngine,
-    deps: Omit<CatalogDeps, 'onSelfPause'>,
+    private readonly deps: Omit<CatalogDeps, 'onSelfPause'>,
   ) {
     this.waits = new SelfResume((jobId) => this.engine.resume(jobId, this.run, 'write'));
     const withPause: CatalogDeps = { ...deps, onSelfPause: this.waits.later };
@@ -193,6 +191,8 @@ export class CatalogJobs {
     const list = collectionsListRun(withPause);
     const membership = membershipRun(withPause);
     const enrich = enrichRun(withPause);
+    const verify = checkRun(withPause);
+    const missed = missedRun(withPause);
     // One run for every type, so Resume works without knowing which kind of job it is.
     this.run = (ctx) => {
       switch (ctx.job.type) {
@@ -202,6 +202,10 @@ export class CatalogJobs {
           return membership(ctx);
         case 'enrich':
           return enrich(ctx);
+        case 'verify':
+          return verify(ctx);
+        case 'missed':
+          return missed(ctx);
         default:
           return catalog(ctx);
       }
@@ -289,6 +293,41 @@ export class CatalogJobs {
           status: 'planned',
         })),
       },
+      this.run,
+      'write',
+    );
+    return result;
+  }
+
+  /** Compares a load with the store's sitemap: which products did it miss (F5 step 7, D92)? */
+  async startCheck(input: CheckStart, settings: Settings): Promise<StartResult> {
+    return await this.intoLoad('verify', input, settings);
+  }
+
+  /**
+   * Reads the products the load's latest check found missing, one `.js` each, into that load. When what
+   * it found is no longer saved, the check runs again first.
+   */
+  async startMissed(
+    input: CheckStart & { checkJobId: string },
+    settings: Settings,
+  ): Promise<StartResult> {
+    const found = await sitemapItemsFrom(this.deps.db, input.checkJobId, 0);
+    const items = found.filter(isStillMissing).map(({ handle }) => ({ handle, status: 'planned' }));
+    return items.length === 0
+      ? await this.startCheck(input, settings)
+      : await this.intoLoad('missed', input, settings, items);
+  }
+
+  private async intoLoad(
+    type: 'verify' | 'missed',
+    { storeKey, snapshotId, origin, prefix }: CheckStart,
+    settings: Settings,
+    items: readonly Record<string, unknown>[] = [],
+  ): Promise<StartResult> {
+    const scope = { snapshotId, origin, prefix };
+    const { result } = await this.engine.start(
+      { type, storeKey, scope, settings, unit: 'products', snapshotId, items },
       this.run,
       'write',
     );

@@ -21,7 +21,7 @@ const keyOf = ({ stores, loads }: SavedHistory): string =>
       .map((load) => [
         load.id,
         load.status === 'in-progress' ? 0 : load.finishedAt,
-        load.kind === 'catalog' ? load.enrichment?.at : 0,
+        load.kind === 'catalog' ? [load.enrichment?.at, load.report.check?.at] : 0,
       ]),
   ]);
 

@@ -2,6 +2,7 @@
 // the export's own report, so the three never disagree (F8 acceptance).
 import { STRINGS } from '../../shared/strings';
 import type { BeyondReport } from './beyond';
+import { nothingMissed, type SitemapCheck } from './check';
 import { isListComplete, type CollectionsListReport } from './collections';
 import type { EnrichmentReport } from './enrich';
 import { countDiffers, isComplete, type CatalogReport, type FailedPage } from './load';
@@ -23,12 +24,34 @@ const lookedBeyond = (beyond: BeyondReport | undefined): beyond is BeyondReport 
   beyond !== undefined &&
   (beyond.done || beyond.missing !== null || beyond.fromCollections + beyond.fromProducts > 0);
 
-/** Products past 25,000 (F5-FB): what was read of them and how, and what is still missing. */
-function beyondLines(beyond: BeyondReport): string[] {
+/** What a check against the store's sitemap found (F5 step 7), and what was read since. */
+function checkLines(check: SitemapCheck, complete: boolean): string[] {
+  const K = STRINGS.catalog.check;
+  const lines: string[] = [];
+  if (check.missing > 0) lines.push(K.missing(check.missing, check.named));
+  // A complete load's own line says it (`completeLine`).
+  else if (nothingMissed(check) && !complete) lines.push(K.none);
+  if (check.added > 0) lines.push(K.added(check.added));
+  if (check.known > 0) lines.push(K.known(check.known));
+  if (check.gone > 0) lines.push(K.gone(check.gone));
+  if (check.failedFiles > 0) lines.push(STRINGS.catalog.failedFiles(check.failedFiles));
+  return lines;
+}
+
+/** Why a complete load is: its list was read whole, or the store's sitemap names nothing more. */
+export const completeLine = ({ check }: CatalogReport): string =>
+  nothingMissed(check) ? STRINGS.catalog.check.complete : STRINGS.catalog.complete;
+
+/**
+ * Products past 25,000 (F5-FB): what was read of them and how, and what is still missing — which a later
+ * check of the load says instead (`checked`).
+ */
+function beyondLines(beyond: BeyondReport, checked: boolean): string[] {
   const B = STRINGS.catalog.beyond;
   const { listed, fromCollections, fromProducts, missing, named, done } = beyond;
   const lines: string[] = [];
   if (fromCollections + fromProducts > 0) lines.push(B.read(fromCollections, fromProducts));
+  if (checked) return lines;
   if (missing === 0) {
     if (done) lines.push(B.all);
   } else if (missing !== null) {
@@ -54,17 +77,21 @@ export function catalogLines(report: CatalogReport, currency: string | null): st
     // Only when nothing went missing: a file or product that couldn't be read may have been one.
     lines.push(C.noProducts);
   }
-  if (countDiffers(report)) lines.push(C.countDiffers);
+  if (countDiffers(report)) {
+    // Complete by the sitemap, it may have pages that weren't read.
+    lines.push(nothingMissed(report.check) ? C.check.countDiffers : C.countDiffers);
+  }
   if (report.stop === 'ignored-paging') {
     lines.push(C.stop['ignored-paging'](report.received));
   } else if (report.stop === 'page-cap' && lookedBeyond(report.beyond)) {
-    lines.push(C.beyond.limit, ...beyondLines(report.beyond));
+    lines.push(C.beyond.limit, ...beyondLines(report.beyond, report.check !== undefined));
   } else if (report.stop !== null && report.stop !== 'last-page') {
     lines.push(C.stop[report.stop]);
   }
   if (report.failedPages.length > 0) {
     lines.push(failedPagesLine(report.failedPages));
   }
+  if (report.check !== undefined) lines.push(...checkLines(report.check, isComplete(report)));
   if ((report.variantsRead ?? 0) > 0) lines.push(C.variantsRead(report.variantsRead ?? 0));
   if (report.variantsMayBeCut.length > 0) {
     lines.push(C.variantsCut(report.variantsMayBeCut.length));

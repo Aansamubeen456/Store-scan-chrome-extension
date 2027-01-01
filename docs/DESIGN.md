@@ -1,11 +1,11 @@
 # Store Scan — Technical Design
 
-**Version:** 1.75 · **Date:** 2026-12-30 · **Implements:** SRS v1.61
+**Version:** 1.78 · **Date:** 2027-01-01 · **Implements:** SRS v1.62
 (`docs/SRS.md`)
 
 **Review:** reviewed section by section and agreed by the user on 2026-12-10 — §1–§14 (V1–V112),
-then a consistency check of §15–§17 (V113–V117). All decisions D1–D90 are agreed (D19 replaced by
-D36, and D5 by D85; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22, D83 and D84 on 2026-12-23, and D80–D82 and D85–D90 on 2026-12-28); D91 is proposed (2026-12-30) and waits for the user. The SRS changes the review found are applied in SRS v1.2 (R173–R183,
+then a consistency check of §15–§17 (V113–V117). All decisions D1–D92 are agreed (D19 replaced by
+D36, and D5 by D85; D65, D66 and D67 added 2026-12-11, D68 and D69 on 2026-12-14, D70–D75 on 2026-12-15, D76 on 2026-12-16, D77 and D78 on 2026-12-21, D79 on 2026-12-22, D83 and D84 on 2026-12-23, D80–D82 and D85–D90 on 2026-12-28, D91 on 2026-12-30, and D92 on 2027-01-01). The SRS changes the review found are applied in SRS v1.2 (R173–R183,
 §16). Later changes are logged in §18 from V118; the first M0.5 spike answers are applied in
 V122–V131, the checks by hand in branded Chrome in V132–V135, spike 20 in V136, and spike 16 in
 V137–V140 (`docs/spikes.md`), the store matrix in V141–V143 (`docs/MATRIX.md`), spikes 8–14 in V144–V148, M1's planning in V149–V152, M1 slice A in V153–V158, M1 slice B in V159–V165, M1 slice C in V166–V174, M1 slice D in V175–V183, M1 slice E in V184–V192, M1's live acceptance check in
@@ -16,7 +16,7 @@ check in V252–V258 (`docs/qa/m2-fallback-live.md`), M2 slice D's collections i
 (`docs/qa/m2-collections-live.md`), M2 slice E1's product list in V270–V277, M2 slice E2's
 thumbnails, "Formatted" and collection filter in V278–V285, M2 slice F's barcode and weight
 enrichment in V286–V292, M2 slice G1's analysis CSV and JSON exports in V293–V301, and M2 slice
-G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`), and three of the parts it found missing in V559–V561, and the four gaps in loading products in V562–V570.
+G2's Shopify import CSV in V302–V310, and its lock to a real admin export in V311–V313, with its blank columns in V314, and M2 slice G3's collections list export in V315–V319, slice G4's "Collection" column in V320–V323, M2's acceptance check in V324, four of its open checks in V325–V328 (`docs/perf.md`), the coverage limit with the faults its tests found in V329–V332, the focus ring in V333, the icon in V334, and M3 slice A's app detection in V335–V343, with its live check in V344–V346 (`docs/qa/m3-apps-live.md`), and M3 slice B's app-list updates in V347–V352, with the list's address in V353–V354 and its first publication in V355, and version 3 of the list in V356, published in V357, and M3 slice C's pixel frames and other pages in V358–V363, and slice D's apps in history and "Unrecognised" file in V364–V372, and M4 slice A's catalog images as ZIP files in V373–V383, and slice B's conversion in V384–V391, and slice C's single files, chosen folder, site access and "Retry failed" in V392–V402, and slice D's page image scan in V403–V414, and slice E's choosing on the page, auto-scroll and URL rules in V415–V426, and M5 slice A's screenshot of the visible part in V427–V434, and slice B's of the whole page in V435–V443, and slice C's of one element and of an area in V444–V451, and slice D's at the window's full width in V452–V460, and M6 slice A's saved stores in V461–V468, and slice B's comparison of two loads in V469–V475, and slice C's changes between visits, collection lists compared and comparisons saved as files in V476–V483, and slice D's backup and import of the history in V484–V492, and slice E's product statistics and best-selling order in V493–V500, and slice F's Settings screen with About in V501–V511, and slice G's Web Store readiness in V512–V520, the last eight decisions agreed in V521, the panel's new look with its tabs in V522–V530, agreed in V531, the short live check with F15's acceptance in V532–V536, and the first runs of GitHub's checks in V537–V543, with the fault they found on a full disk, deleting on such a disk in V544–V546, and a closed panel's jobs there in V547–V549, and the ten faults the requirements check found in V550–V558 (`docs/qa/requirements-audit.md`), and three of the parts it found missing in V559–V561, and the four gaps in loading products in V562–V570, their decision agreed in V571, and the check for missed products in V572–V578, its decision agreed in V579.
 
 ---
 
@@ -560,6 +560,7 @@ cancelled`. Every final state comes with a report (P2).
 | `catalog` | F5, F5-FB | yes | yes, within 24 h | no |
 | `enrich` (barcodes) | F5 | yes | yes, within 24 h | no |
 | `verify` (sitemap check) | F5 step 7 | no | re-run | no |
+| `missed` (what the check found missing) | F5 step 7 | yes | yes, within 24 h | no |
 | `collections-list` / `collection` | F6 | no / yes | yes, within 24 h | no |
 | `membership` | F6 step 4 | yes | yes, within 24 h | no |
 | `export` | F8 | yes (CPU) | restart | no |
@@ -572,7 +573,7 @@ cancelled`. Every final state comes with a report (P2).
   `storefront-graphql` or `sitemap`; without one, the job reads `products.json`. Each fallback
   writes its own snapshot, whose rows record their `source`, and has its own cursor format
   (`core/catalog/fallback.ts`). The three loads share one runner, `app/snapshot-load.ts` —
-  checkpoints, pause, resume and the report's save — and differ only in what they ask for
+  checkpoints and the report's save, on top of `app/store-run.ts` (below) — and differ only in what they ask for
   (`app/catalog.ts`, `app/catalog-fallback.ts`).
 - **A `collection` job is read by the same page load** (V259): its scope names the collection
   (`handle`, `id`, `title`, the store's `productsCountReported`), and its pages are the
@@ -585,9 +586,10 @@ cancelled`. Every final state comes with a report (P2).
   without knowing which kind of job it is.
 - **What a load does after its list** (V563–V566, D91): the load of `products.json` (`app/pages-load.ts`)
   goes on in the same job, first past a full page 100 (§6.4), then for the products listed with exactly
-  250 variants (§6.3). The shared parts — asking first, the sitemap's files, the `.js` queue, the API's
-  variant pages — are `AskingLoad` and `VariantsLoad` in `app/asking-load.ts`, which the fallbacks build on
-  too. Meanwhile the snapshot is `incomplete` with a report that says so, so a load cancelled at a question,
+  250 variants (§6.3). The shared parts are written once (V573). `StoreRun` in `app/store-run.ts` has what
+  any run at a store needs: pause and resume, asking first, the currency, the sitemap's files and the
+  `.js` queue. `AskingLoad` and `VariantsLoad` in `app/asking-load.ts` add the API's queries and variant
+  pages. The fallbacks build on them too. Meanwhile the snapshot is `incomplete` with a report that says so, so a load cancelled at a question,
   or not resumed, needs no repair. The job's row names the step (`laterStep`, `core/catalog/later.ts`), since
   its count of products then stands still, or passes the store's own.
 - **A headless store's load is one `catalog` job** (V567, SRS R494): its scope says `headless` and names
@@ -627,6 +629,15 @@ cancelled`. Every final state comes with a report (P2).
   store at a time, never while its catalog loads: the panel's button is off while either runs,
   waits or (for an enrichment) is paused. The job holds `snapshot:<snapshotId>` exclusively, as a
   scan writing it does (§5.2), so an export never sees the load change and a delete waits.
+- **The check for missed products is two jobs** (D92, V572; SRS F5 step 7; `app/sitemap-check.ts`,
+  `core/catalog/check.ts`), whose scope is an `enrich` job's: the snapshot, the origin and the prefix.
+  - `verify` reads the sitemap's files (§6.6), takes away the handles the load has, and writes the rest as its
+    own items, with what it found in the load's report. It is short, so it always starts again; of its
+    cursor only the user's OK is kept.
+  - `missed` starts with those items as its own. It confirms the currency, asks each product's `.js` like
+    the sitemap load, and saves each with its row, its item, the report and the cursor.
+  - Both hold `snapshot:<snapshotId>` exclusively and `missed` counts as heavy. The panel starts neither
+    while a load, a check, `missed` or `enrich` of the store is under way.
 - **An `export` job** (V296; SRS F8): its scope names the snapshot, the kind of export, the format
   and how many products are asked for. A filtered or selected export's product ids, in the file's
   order, are its one `jobItems` row, written with the job. Its cursor lists the files saved, by the
@@ -757,7 +768,8 @@ timer throttling can break `[confirm in M2]`.
   product files, then clears `approved` and asks again with the exact number of products.
 - **Each step after the list asks by itself** (V568, SRS R498): it starts with `requests`, `waitedMs` and
   `approved` at zero (`freshCount`), and its question has a unit of its own: `beyond-list` (the sitemap's
-  product files and up to 20 pages of the collection list), `beyond` (the collections, or one request per
+  product files and up to 20 pages of the collection list), `check-files` and `missed` (the check for missed
+  products, V572), `beyond` (the collections, or one request per
   product) and `variants` (at least two requests per product). The rules are in `core/catalog/asking.ts`.
 
 ### 5.4 Requests and limiters
@@ -1157,6 +1169,12 @@ What we do:
   `otherCurrency`, `variantsUnread` (products whose variants past 100 couldn't all be read) and
   `listed` (the sitemap's own count). `isComplete` requires the first four to be zero. A product still too complex for one query at one product per query stops the load
   (`product-too-large`, §6.3).
+- **Once a load is checked, the check decides `isComplete`** (D92, V574, SRS R504): products still missing
+  make it false; none missing, with every sitemap file read, stands for the pages, the failed products and
+  those left out for their currency. A check with unread files only takes "complete" away. The rules for
+  variants and for an empty list stay. Everything that asks whether a load has every product goes through
+  `isComplete` or the header's `status`, which is written from it: comparisons (§7.6), the selection, the
+  export's question.
 
 ### 6.5 Parsing HTML and XML
 
@@ -1222,6 +1240,9 @@ What we do:
   `page` in the snapshot is its item number + 1, so the report and store order read as for
   `products.json`. On a headless store the first three products are asked for before any question about
   the rest; when all three fail, the job ends `headless-unavailable` (V567).
+- **The check for missed products** (D92, V572) reads the same files, and compares by handle. A product listed
+  under two addresses can so be named as missed; its `.js` then has an id the load knows, and it is counted
+  as `known`, not added. No `.js` is asked for by the check itself.
 
 ### 6.7 When Shopify's answers change (D41)
 
@@ -1324,6 +1345,12 @@ What we do:
   load's product ids against each collection's newest finished load and the newest finished membership run,
   all under the load's own market. The headers are read at every job change, the ids only when another
   snapshot is there. The report lists the first 50, those with saved product data first, and counts them all.
+- **The check for missed products writes into its load** (D92, V572; `db/check.ts`): the report's `check`
+  (when, whose items, how many the sitemap lists, unread files, how many are missing with the first 20 by
+  name, added, known, gone), the job's items and cursor, and for each product added its record and row
+  (`source` `product.js`, the next `fetchIndex`), in one transaction. The header keeps its `finishedAt`, so
+  the load keeps its place in History and its 24 hours don't start again; `status` is written anew from the
+  report. A header that is gone or being deleted aborts the write.
 - **Enrichment writes into its catalog** (D78, V289): for each product it reads, the new
   record (hashed before the transaction, V40), the product's `snapshotProducts` row with its new
   `hash` and `enriched`, the job item, the snapshot header — whose `enrichment` report counts
@@ -1531,7 +1558,8 @@ comparison it is no job (V469): it asks no store anything and takes seconds.
   - **hashes are recomputed.** A product whose record doesn't match its hash, or whose id isn't its
     record's, is dropped. Its load then says so as any load with a gap does: `received` is what is there,
     `failedProducts` counts it, `complete` becomes `incomplete`, so no comparison calls it "no longer
-    public" (V488). A load with more products than it says it has can't be believed, and is left out.
+    public" (V488). A check for missed products made before (§7.2) is left out of it, since it counted the
+    lost ones as there (V575). A load with more products than it says it has can't be believed, and is left out.
     A collection list is taken only if every row of it is there: half a list would say products had left
     a collection;
   - rows have to come in the order of their ids, as we write them, so none can be there twice.
@@ -2791,6 +2819,10 @@ panel gets the focus back, so a change made there shows on return.
 - **The oldest product's date on the store's card** (V559, SRS R490): the product list, which has the loaded
   products at hand, tells `panel/oldest-product.ts` once a load is over and read, and takes it back when it
   goes away; the card follows that. It is worked out, not stored, so older loads have it too.
+- **The check for missed products** (D92, V572) is a block under the latest load's lines: "Check for missed
+  products", and once some are missed, "Load the N missed products" above "Check again". It shows while
+  `canCheck` holds, and never where the store can't be asked. After a day only what it found stays. While a job runs the buttons
+  are `aria-disabled`, so the keyboard keeps its place; when the first goes, "Check again" gets the focus.
 - **Pages without tabs:** a page that isn't a store shows Images and Screenshots as two cards, and pages that
   can't be read one card with a sign and what to do.
 - **For the keyboard and screen readers:** the ARIA tabs pattern. The tabs are one stop for Tab; arrow keys,
@@ -2828,6 +2860,8 @@ panel gets the focus back, so a change made there shows on return.
   `db`, enforced in the Vitest configuration. B8 asks for parsers and exporters; the job engine,
   locks, resume and database code carry as much risk, and branch coverage catches untested
   state changes that line coverage misses. Measured over the unit and browser layers together.
+  The full disk's tests run after the other browser tests, in a browser session of their own: Chrome's
+  storage limit, which they lower, still holds for the next file of the same session (V578).
   **Vitest merges the two** (2026-12-22, V326): over all 72 files, the statements and branches
   covered in a joint run were exactly the ones covered by either layer alone, each file listed once.
   **Enforced since 2026-12-23** (V329) by `npm run test:coverage`, which runs both layers and fails
@@ -3542,7 +3576,8 @@ Each script starts with a "Covers:" line naming its decisions and acceptance cri
 | D88 | The panel warns with less than 1 GB free on the disk, beside B7's 80 % | 80 % is only reached when the disk is all but full (V325); the largest store takes about 80 MB (25,000 products at 3 KB), so 1 GB leaves room for several loads and their exports | 80 % alone; a share of the disk (says nothing about whether a load fits) | Agreed 2026-12-28 (M6 slice A) |
 | D89 | `npm run package` builds in a temporary folder of its own instead of emptying `dist/` (changes D61's first step), and there is no build flag, because no test-only code exists (V513); the rest of D61 stays | `dist/` may be loaded in Chrome, and emptying it breaks the open panel (V341); a new folder can't hold stale files either | Emptying `dist/`, as D61 has it | Agreed 2026-12-28 (M6 slice G) |
 | D90 | A store's view is **six tabs**, one section at a time, all of them mounted; evidence and explanations are folded; one filled button per card; the icon's orange as the only accent (§12.5) | The user asked for a design as easy to use as ShopScan's. One long page hid the later flows below the earlier ones. Mounted sections keep their jobs, dialogs and what was typed | One long page with folding sections (still long, and each must be opened and closed) · unmounting hidden sections (loses dialogs and scrolling, and each visit reads the database again) · a menu first and one screen per flow (one press more for everything) · a UI kit (D17) | Agreed 2026-12-28 |
-| D91 | Past 25,000 products a load goes on **by itself**: it reads the store's **sitemap first**, to learn which products are missing, then takes the way with fewer requests, the collections' lists or one `.js` per product, and names what is still missing (§6.4). Each step asks by itself above the user's request limit | Only the sitemap says what is missing. With it, a store with 300 products past the limit costs about 300 requests or fewer, not every page of every collection, and the collections stop as soon as nothing is missing. It is one load and one snapshot, so browsing, export and comparison need nothing new | Collections first, then the sitemap, as F5-FB had it (reads thousands of pages before it knows whether anything is missing) · a button after the load (a second job writing into a finished snapshot; the user would have to know about the limit) · the whole store by sitemap (25,000 requests and more, and loses the list's own values) | **Proposed 2026-12-30** |
+| D91 | Past 25,000 products a load goes on **by itself**: it reads the store's **sitemap first**, to learn which products are missing, then takes the way with fewer requests, the collections' lists or one `.js` per product, and names what is still missing (§6.4). Each step asks by itself above the user's request limit | Only the sitemap says what is missing. With it, a store with 300 products past the limit costs about 300 requests or fewer, not every page of every collection, and the collections stop as soon as nothing is missing. It is one load and one snapshot, so browsing, export and comparison need nothing new | Collections first, then the sitemap, as F5-FB had it (reads thousands of pages before it knows whether anything is missing) · a button after the load (a second job writing into a finished snapshot; the user would have to know about the limit) · the whole store by sitemap (25,000 requests and more, and loses the list's own values) | Agreed 2026-12-30 |
+| D92 | The check for missed products is **two clicks**: one compares the latest load with the store's sitemap (a few requests), the next reads what is missing, one `.js` each, **into that same load**, for 24 hours after it ended and only in the load's own currency. Once a load is checked, the check decides whether it is complete | The step is optional and costs the store requests, so it waits for a click, and the number is known before the dear part. Added to the load, the products are in the list, exports and comparisons without anything new. A load with a gap that looks complete would make comparisons say "removed" of products that are still there | By itself after every load (requests nobody asked for) · one click for both (the number comes too late) · a new load of its own for the missed ones (two halves nobody can use together) · loading everything again (hundreds of requests for one product, and pages can shift again) · leaving "complete" as it was (it would say so beside "possibly missed: 2") | Agreed 2027-01-01 |
 
 ## 16. Design findings that changed the SRS (applied in SRS v1.2)
 
@@ -4222,3 +4257,12 @@ R numbers.
 | V568 | The same three items: what does one OK cover? | §5.3: each step counts and asks by itself, under a unit of its own. SRS R498. |
 | V569 | A load paused under the version before has a cursor that ends with its list | §5.3: `catalog` and `collection` cursors are at format 2, so such a load ends as `older-version` with its products kept (D70). SRS R500. |
 | V570 | Found on the way: a store with more than 25,000 products read "25,000 of 25,001" | `isCapped` in `core/catalog/beyond.ts`; the panel and the report say "more than 25,000"; the JSON file keeps the store's own number. SRS R499. |
+| V571 | D91 was proposed with item 12 | The user agreed on 2026-12-30. D91 is in `docs/trace-milestones.json` with M2, as F5 is, and has its tests. |
+| V572 | Item 14: F5 step 7's check had a row in §5.1's table and nothing else | D92 (proposed); §5.1, §5.3, §6.6, §7.2, §12.5. SRS R501–R503, R505. Tests: `check.test.ts`, `sitemap-check.test.ts`, `catalog.spec.ts`. **Tried on made-up stores only.** |
+| V573 | The same: the check needs what the loads share, but writes into a load that has ended | §5.1: `app/store-run.ts` holds what any run at a store needs; `app/snapshot-load.ts` only what writes a new load. Nothing else changed for the loads. |
+| V574 | The same: a load was complete when every page was read, so a missed product didn't count | §6.4: the check decides. SRS R504. A load whose reading past 25,000 products ended early can be made whole the same way (`past-the-cap.test.ts`). |
+| V575 | The same: a backup that lost a product of a checked load would come back "complete" by its old check | §7.5: the check is dropped from such a load. Test: `backup.test.ts`. |
+| V576 | Found by the end-to-end test: the button stood there twice. The new block and the list of products only a collection showed had the same React key, the load's id | `CatalogSection.tsx`: a key of its own. |
+| V577 | Seen in the panel: a load made whole by the check, with a page that had failed, could say "Every page was read" beside the store's own count | `core/catalog/lines.ts`: that line speaks of the count only. Test: `check.test.ts`. |
+| V578 | The slice's coverage run: two tests in `reads.test.ts` failed once with "storage full", on a disk with 23 GB free | `full-disk.test.ts` lowers Chrome's limit, and the next file of the same browser session still found it low. Which file that is changes from run to run. With the two in that order, 3 of 3 runs failed. It is a Vitest project of its own now (`browser-full-disk`), run after the rest. |
+| V579 | D92 was proposed with item 14 | The user agreed on 2027-01-01. D92 is in `docs/trace-milestones.json` with M2, as F5 is, and its tests carry its tag. |

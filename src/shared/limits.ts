@@ -253,6 +253,9 @@ export const THEME_ENTRY_FRESH_MS = 60 * 24 * 60 * 60 * 1000;
 /** §5.3, SRS F5 step 6: catalog-type jobs resume within this long of their last checkpoint. */
 export const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** SRS F5 step 7: a load is checked for missed products, and added to, this long after it ended. */
+export const CHECK_WINDOW_MS = RESUME_WINDOW_MS;
+
 /** §7.4: while saved products are on the screen, their use is noted again this often. */
 export const USE_NOTED_EVERY_MS = 10 * 60 * 1000;
 

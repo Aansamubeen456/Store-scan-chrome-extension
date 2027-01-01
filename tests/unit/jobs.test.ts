@@ -138,7 +138,7 @@ describe('resuming (DESIGN §5.3, §5.6; SRS F5 step 6, R220)', () => {
 });
 
 describe('heavy jobs and their locks (DESIGN §5.1, §5.2)', () => {
-  it('[D34] catalog, collection, membership, enrich and export jobs are heavy; a collections list is not', () => {
+  it('[D34] catalog, collection, membership, enrich, missed and export jobs are heavy; a collections list and a check are not', () => {
     const heavy = Object.entries(JOB_KINDS)
       .filter(([, kind]) => kind.heavy)
       .map(([type]) => type)
@@ -149,6 +149,7 @@ describe('heavy jobs and their locks (DESIGN §5.1, §5.2)', () => {
       'enrich',
       'export',
       'membership',
+      'missed',
       'page-images',
       'product-images',
     ]);
